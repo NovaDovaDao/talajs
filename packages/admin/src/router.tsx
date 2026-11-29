@@ -5,6 +5,7 @@ import { Loading } from '@/components/states'
 import { basePath } from '@/lib/config'
 import { Invite } from './routes/invite'
 import { NotFound } from './routes/not-found'
+import { OAuthBusinessPicker, OAuthConsent, OAuthSignIn } from './routes/oauth'
 import { ForgotPassword, ResetPassword } from './routes/password'
 import { SignIn } from './routes/sign-in'
 import { TenantLayout } from './routes/tenant-layout'
@@ -22,7 +23,8 @@ const page =
   async () => ({ Component: (await load())[name] as ComponentType })
 
 /** Pages that work signed out: a 401 there must not bounce to sign-in. */
-export const PUBLIC_PATHS = /\/(sign-in|forgot-password|reset-password|invite\/[^/]+)\/?$/
+export const PUBLIC_PATHS =
+  /\/(sign-in|forgot-password|reset-password|invite\/[^/]+|oauth\/(sign-in|business|consent))\/?$/
 
 export function createAppRouter() {
   return createBrowserRouter(
@@ -31,6 +33,9 @@ export function createAppRouter() {
       { path: '/forgot-password', element: <ForgotPassword /> },
       { path: '/reset-password', element: <ResetPassword /> },
       { path: '/invite/:token', element: <Invite /> },
+      { path: '/oauth/sign-in', element: <OAuthSignIn /> },
+      { path: '/oauth/business', element: <OAuthBusinessPicker /> },
+      { path: '/oauth/consent', element: <OAuthConsent /> },
       { path: '/', element: <TenantPicker /> },
       {
         path: '/t/:tenantId',

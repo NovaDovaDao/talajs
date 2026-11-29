@@ -308,6 +308,12 @@ Verified, in `examples/worker/test/spike-db.test.ts` (inside workerd, through a 
     - Register PINs only attribute an action offline; anything that needs a manager is checked online.
     - Operators use a separate, Access-protected hostname on the same Worker, because Access in front of `/admin` would lock merchants out of the sign-in screen.
     - A tenant audit log covers invitations, memberships and PINs. Sign-in history comes from Better Auth's session rows.
+11. **MCP server for merchants (2026-11-29).** A new, optional `@talajs/mcp` lets people manage their business from Claude (custom connectors) and other MCP clients, as themselves. Design: [`docs/design/mcp.md`](design/mcp.md).
+    - **Sign-in:** OAuth 2.1 through `@talajs/auth`, on `@better-auth/oauth-provider`. No API keys.
+    - **Scope of a connection:** each one is bound to one business and to the person's current role. Tools call the REST API in-process as the person, so there's no second permission system.
+    - **Writes (from 0.2.2):** proposals the person confirms in the chat by default. A business can require approval in the admin instead.
+    - **SDK:** the MCP SDK v1 (protocol 2025-11-25) until Claude supports the 2026-07-28 revision.
+    - **Releases:** three patches. 0.2.1 connect and read; 0.2.2 write; 0.2.3 the owner's view of all connections.
 
 ### M2 results (2026-11-19)
 
@@ -463,6 +469,27 @@ Verified, in `examples/worker/test/spike-db.test.ts` (inside workerd, through a 
   - An end-to-end test through the Worker's own export: invite, magic link, accept.
 - **Tests:** contracts 20, db 18, api 94, auth 11, admin 7, example 11.
 
+### MCP, phase 1 results (2026-11-29)
+
+Design: [`docs/design/mcp.md`](design/mcp.md). Guide: [`docs/mcp.md`](mcp.md).
+
+- **Spike: go.**
+  - `@better-auth/oauth-provider` 1.7.27 (matching the pinned Better Auth, so no upgrade) runs in workerd on Tala's Prisma client, with Tala's model names.
+  - The flow works end to end: registration, PKCE, sign-in redirect, business choice, consent, token, rotation and reuse detection.
+  - The MCP SDK v1 (1.32.2) runs stateless in workerd and negotiates protocol 2025-11-25, the newest Claude's connectors document.
+- **Built:**
+  - `createTalaAuth({ oauth })` with opaque 15-minute access tokens and 30-day rotating refresh tokens, bound to the MCP URL and one business;
+  - `@talajs/mcp`, with twelve read tools that call the REST API in-process as the person;
+  - `talaWellKnown`, `cleanupOAuthClients`;
+  - the reports `sales` and `modifier-usage`, and `?q=` name search;
+  - the admin's sign-in, business and consent screens, and Connected apps with Disconnect.
+- **Verified:**
+  - in workerd (auth 18 tests, mcp 6, plus an example test that walks the full Claude-style connection through the Worker's export);
+  - against `wrangler dev` over HTTP with headless Chrome (business picker, consent, callback with `iss`, token) and the MCP SDK client answering "how many espresso beans?";
+  - Disconnect from the account page ending the connection.
+- **Bundle:** the example Worker (API, sign-in, MCP, admin server) is 2.13 MiB gzip, within Workers Free's 3 MiB, but the remaining headroom is under 1 MiB.
+- **Next:** 0.2.2 (proposals and write tools), then 0.2.3 (owner's view of every connection).
+
 ---
 
 ## 8. Open items for the maintainer
@@ -487,6 +514,11 @@ Things only the maintainer can do. Updated at each milestone; tick them off here
 - [x] Push the initial commit to `NovaDovaDao/talajs` (2026-11-23).
 - [x] First publish: 0.1.0 of all four packages, from the maintainer's machine (2026-11-24; no provenance on this version).
 - [x] npm trusted publishing for the four packages (2026-11-24; 0.1.1 was published by GitHub Actions with provenance). The trusted publisher's Environment field must be empty.
+
+**MCP (0.2.1)**
+- [ ] `@talajs/mcp` is a new package: as with `@talajs/auth`, CI publishes the others and then fails on it. Pull `main`, `npm login`, `pnpm release`, then add its trusted publisher (see RELEASING.md, "Adding a package").
+- [ ] After deploying: `tala-db migrate` (migration `0003`), then add `https://<host>/tala/mcp` as a custom connector in Claude and try "how many espresso beans do I have?".
+- [ ] If anything sits in front of the Worker (WAF, Access, bot protection), let Anthropic's range `160.79.104.0/21` reach `/tala/mcp`, `/tala/auth/oauth2/*` and `/.well-known/*`.
 
 **Before 0.2.0 (built-in sign-in)**
 - [ ] `@talajs/auth` is a new package, and npm can only set up trusted publishing for a package that exists. When the 0.2.0 version PR is merged, CI publishes the other four and then fails on `@talajs/auth` (it's published last for this reason). Then pull `main`, `npm login`, and run `pnpm release`: it skips what's already on npm and publishes `@talajs/auth`. Finally add its trusted publisher (Environment empty), as for the others.

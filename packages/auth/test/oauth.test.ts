@@ -311,3 +311,60 @@ describe('OAuth provider for MCP clients', () => {
     }
   })
 })
+
+describe('connected apps', () => {
+  it('lists a person’s connections and disconnects one at once', async () => {
+    const person = await member(1)
+    const tokens = await connect(person)
+    const list = await req('GET', '/tala/auth/tala/oauth-grants', { cookie: person.cookie })
+    expect(list.json.grants).toMatchObject([
+      {
+        clientName: 'Claude',
+        tenantId: person.tenants[0],
+        tenantName: 'Café 0',
+        scopes: ['tala:read', 'tala:write'],
+      },
+    ])
+    const grantId = list.json.grants[0].id
+    const other = await member(1)
+    expect(
+      (
+        await req('POST', '/tala/auth/tala/oauth-grants', {
+          cookie: other.cookie,
+          body: { revoke: grantId },
+        })
+      ).status,
+    ).toBe(404)
+    expect(
+      (
+        await req('POST', '/tala/auth/tala/oauth-grants', {
+          cookie: person.cookie,
+          origin: 'https://evil.example',
+          body: { revoke: grantId },
+        })
+      ).status,
+    ).toBe(403)
+    expect(await resolve(tokens.access_token)).not.toBeNull()
+    expect(
+      (
+        await req('POST', '/tala/auth/tala/oauth-grants', {
+          cookie: person.cookie,
+          body: { revoke: grantId },
+        })
+      ).status,
+    ).toBe(200)
+    expect(await resolve(tokens.access_token)).toBeNull()
+    const refresh = await req('POST', '/tala/auth/oauth2/token', {
+      form: {
+        grant_type: 'refresh_token',
+        refresh_token: tokens.refresh_token,
+        client_id: tokens.clientId,
+        resource: RESOURCE,
+      },
+    })
+    expect(refresh.json.error).toBe('invalid_grant')
+    expect(
+      (await req('GET', '/tala/auth/tala/oauth-grants', { cookie: person.cookie })).json.grants,
+    ).toEqual([])
+  })
+})

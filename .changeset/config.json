@@ -2,7 +2,16 @@
   "$schema": "https://unpkg.com/@changesets/config/schema.json",
   "changelog": "@changesets/cli/changelog",
   "commit": false,
-  "fixed": [["@talajs/contracts", "@talajs/db", "@talajs/api", "@talajs/auth", "@talajs/admin"]],
+  "fixed": [
+    [
+      "@talajs/contracts",
+      "@talajs/db",
+      "@talajs/api",
+      "@talajs/auth",
+      "@talajs/mcp",
+      "@talajs/admin"
+    ]
+  ],
   "linked": [],
   "access": "public",
   "baseBranch": "main",

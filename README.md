@@ -11,6 +11,7 @@
 - **Café-shaped domain.** Sizes, milk choices and extra shots; open tabs; voids and refunds; split tender. Cash is built in; card and crypto processors plug in as payment adapters.
 - **Offline-first registers.** Terminals sell without the cloud and sync later. The server deduplicates every mutation, and conflicts land in a review queue instead of disappearing.
 - **Multi-tenant from the start.** Every row is tenant-scoped, and the scoping is enforced in one place and backed by database constraints.
+- **Ask Claude about your business.** An optional MCP server (`@talajs/mcp`): add it to Claude as a custom connector, sign in through Tala, and ask about stock, the menu, modifier choices and sales. See [`docs/mcp.md`](docs/mcp.md).
 - **Sign-in for the people who use it.** Optional built-in sign-in (`@talajs/auth`, on Better Auth): owners invite staff by email, and people sign in with an emailed link. Nobody has to set up an identity provider.
 - **Pluggable edges.** Auth (built-in sign-in, Cloudflare Access, OIDC or your own), payment processors and email (Resend) are adapters.
 - **Admin included.** A React admin (register, orders and tabs, menu, inventory, customers, registers, review queue, team) ships as a static build you serve from the same Worker.
@@ -65,7 +66,8 @@ npx tala-db migrate --url "$DATABASE_URL"
 | `@talajs/contracts` | Zod schemas and types for the API, money and tax math, and the sync protocol |
 | `@talajs/db` | Prisma schema, SQL migrations, the `tala-db` CLI, and a tenant-scoped client |
 | `@talajs/api` | Hono app factory, queue consumer, and auth/payment/email adapters |
-| `@talajs/auth` | Optional built-in sign-in for merchants and staff (Better Auth) |
+| `@talajs/auth` | Optional built-in sign-in for merchants and staff (Better Auth), and the OAuth server for MCP clients |
+| `@talajs/mcp` | Optional remote MCP server: manage a business from Claude and other MCP clients |
 | `@talajs/admin` | Static admin UI, deployable on Workers static assets |
 
 ## Development

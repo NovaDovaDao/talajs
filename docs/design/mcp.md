@@ -1,6 +1,14 @@
 # Design: an MCP server for merchants (`@talajs/mcp`)
 
-Status: **approved** (2026-11-29), with every recommendation in §10 accepted. Implementation starts with the spike in §9.
+Status: **approved** (2026-11-29), with every recommendation in §10 accepted. Phase 1 (0.2.1, connect and read) is implemented.
+
+Changes made during phase 1:
+- **Tools call the REST API in-process as the person** rather than the domain functions directly. Role checks, validation and response shapes are then exactly the admin's, with nothing duplicated. To support this, the API gained identities bound to one tenant and to read-only scopes, enforced before any route runs.
+- **The chosen business is stored on the sign-in session** (`tala_auth.session.active_tenant_id`). Better Auth's business-choice hook only sees the user and the session.
+- **Refresh tokens carry `offline_access`**, so a connection outlives the browser session it was made in: signing out doesn't disconnect Claude.
+- **Connected apps with Disconnect** moved forward from 0.2.3 to 0.2.1, on the account page: shipping a connection with no way to end it wasn't acceptable. The owner's whole-business view stays in 0.2.3.
+- **Per-IP limits raised** on the OAuth token (120 a minute) and registration (20 a minute) endpoints, because every Claude user connects from Anthropic's small shared IP range.
+- **DCR only.** The admin's sign-in returns to the authorize URL after the emailed link.
 
 ## 1. Goal
 

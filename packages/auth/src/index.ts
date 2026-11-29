@@ -15,7 +15,9 @@ import { type AuthEmailData, renderAuthEmail } from './emails.js'
 import {
   businessesOf,
   chosenBusiness,
+  listGrants,
   type OAuthProviderOptions,
+  revokeGrant,
   talaOAuthProvider,
 } from './oauth.js'
 
@@ -217,15 +219,7 @@ export function createTalaAuth<E>(options: TalaAuthOptions<E>) {
       return Response.json({ businesses, chosenTenantId: chosen?.tenantId ?? null })
     }
     if (request.method !== 'POST') return new Response(null, { status: 405 })
-    // Same CSRF rule as Better Auth's own endpoints: only trusted origins may write.
-    const origin = request.headers.get('origin')
-    const trusted = [
-      new URL(resolve(options.baseURL, env)).origin,
-      ...(options.trustedOrigins ? resolve(options.trustedOrigins, env) : []),
-    ]
-    if (!origin || !trusted.includes(origin)) {
-      return Response.json({ error: 'forbidden' }, { status: 403 })
-    }
+    if (!trustedOrigin(request, env)) return Response.json({ error: 'forbidden' }, { status: 403 })
     const body = (await request.json().catch(() => null)) as { tenantId?: unknown } | null
     const business = businesses.find((b) => b.tenantId === body?.tenantId)
     if (!business) return Response.json({ error: 'not_a_member' }, { status: 403 })
@@ -234,6 +228,40 @@ export function createTalaAuth<E>(options: TalaAuthOptions<E>) {
       data: { activeTenantId: business.tenantId },
     })
     return Response.json({ chosenTenantId: business.tenantId })
+  }
+
+  /** Same CSRF rule as Better Auth's own endpoints: only trusted origins may write. */
+  function trustedOrigin(request: Request, env: E) {
+    const origin = request.headers.get('origin')
+    const trusted = [
+      new URL(resolve(options.baseURL, env)).origin,
+      ...(options.trustedOrigins ? resolve(options.trustedOrigins, env) : []),
+    ]
+    return origin !== null && trusted.includes(origin)
+  }
+
+  /** Connected apps: GET lists the person's grants; POST `{ revoke: id }` disconnects one. */
+  async function oauthGrants(
+    request: Request,
+    env: E,
+    db: TalaDb,
+    instance: ReturnType<typeof build>,
+  ): Promise<Response> {
+    const session = await instance.api.getSession({ headers: request.headers })
+    if (!session) return Response.json({ error: 'unauthenticated' }, { status: 401 })
+    if (request.method === 'GET') {
+      return Response.json({ grants: await listGrants(db, session.user.id) })
+    }
+    if (request.method !== 'POST') return new Response(null, { status: 405 })
+    if (!trustedOrigin(request, env)) return Response.json({ error: 'forbidden' }, { status: 403 })
+    const body = (await request.json().catch(() => null)) as { revoke?: unknown } | null
+    if (typeof body?.revoke !== 'string') {
+      return Response.json({ error: 'validation_error' }, { status: 400 })
+    }
+    const done = await revokeGrant(db, session.user.id, body.revoke)
+    return done
+      ? Response.json({ revoked: body.revoke })
+      : Response.json({ error: 'not_found' }, { status: 404 })
   }
 
   return {
@@ -251,8 +279,12 @@ export function createTalaAuth<E>(options: TalaAuthOptions<E>) {
       try {
         const instance = build(env, db)
         const basePath = new URL(resolve(options.baseURL, env)).pathname.replace(/\/$/, '')
-        if (new URL(request.url).pathname === `${basePath}/tala/oauth-business`) {
+        const path = new URL(request.url).pathname
+        if (path === `${basePath}/tala/oauth-business`) {
           return await oauthBusiness(request, env, db, instance)
+        }
+        if (path === `${basePath}/tala/oauth-grants`) {
+          return await oauthGrants(request, env, db, instance)
         }
         return await instance.handler(request)
       } finally {

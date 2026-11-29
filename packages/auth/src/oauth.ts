@@ -182,3 +182,62 @@ export async function cleanupOAuthClients(db: TalaDb, { olderThanHours = 24 } = 
   await db.client.authOAuthAccessToken.deleteMany({ where: { expiresAt: { lt: new Date() } } })
   return result.count
 }
+
+/** A person's connected apps: one per client and business they consented to. */
+export async function listGrants(db: TalaDb, userId: string) {
+  const consents = await db.client.authOAuthConsent.findMany({
+    where: { userId },
+    select: {
+      id: true,
+      clientId: true,
+      referenceId: true,
+      scopes: true,
+      createdAt: true,
+      client: { select: { name: true, uri: true } },
+    },
+    orderBy: { createdAt: 'desc' },
+  })
+  const tenants = await db.client.tenant.findMany({
+    where: { id: { in: consents.flatMap((c) => (c.referenceId ? [c.referenceId] : [])) } },
+    select: { id: true, name: true },
+  })
+  const names = new Map(tenants.map((t) => [t.id, t.name]))
+  const grants = []
+  for (const c of consents) {
+    const last = await db.client.authOAuthAccessToken.findFirst({
+      where: { userId, clientId: c.clientId, referenceId: c.referenceId },
+      orderBy: { createdAt: 'desc' },
+      select: { createdAt: true },
+    })
+    grants.push({
+      id: c.id,
+      clientName: c.client.name,
+      clientUri: c.client.uri,
+      tenantId: c.referenceId,
+      tenantName: c.referenceId ? (names.get(c.referenceId) ?? null) : null,
+      scopes: c.scopes.filter((s) => s.startsWith('tala:')),
+      connectedAt: c.createdAt,
+      lastUsedAt: last?.createdAt ?? null,
+    })
+  }
+  return grants
+}
+
+/**
+ * Disconnect: remove the consent and every token for that person, client and business, so the
+ * app stops working on its next call and has to ask again.
+ */
+export async function revokeGrant(db: TalaDb, userId: string, consentId: string) {
+  const consent = await db.client.authOAuthConsent.findFirst({
+    where: { id: consentId, userId },
+    select: { clientId: true, referenceId: true },
+  })
+  if (!consent) return false
+  const where = { userId, clientId: consent.clientId, referenceId: consent.referenceId }
+  await db.client.$transaction([
+    db.client.authOAuthAccessToken.deleteMany({ where }),
+    db.client.authOAuthRefreshToken.deleteMany({ where }),
+    db.client.authOAuthConsent.deleteMany({ where }),
+  ])
+  return true
+}
