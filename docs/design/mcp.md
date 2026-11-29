@@ -1,6 +1,6 @@
 # Design: an MCP server for merchants (`@talajs/mcp`)
 
-Status: **draft, awaiting review** (2026-11-29). Nothing here is implemented yet.
+Status: **approved** (2026-11-29), with every recommendation in §10 accepted. Implementation starts with the spike in §9.
 
 ## 1. Goal
 
@@ -206,10 +206,10 @@ If the provider can't use Prisma model names cleanly, its tables go in under its
 
 Plus an end-to-end run with the SDK client against `wrangler dev`.
 
-## 10. Open questions
+## 10. Decisions (approved 2026-11-29)
 
-1. **SDK line:** v1 (`@modelcontextprotocol/sdk` 1.32, speaks 2025-11-25 natively, security-maintained) or v2 (`@modelcontextprotocol/server` 2.4, 2026-07-28 with a legacy stateless mode)? Recommend **v1 now**, and move to v2 once Claude supports 2026-07-28. The spike confirms v1 works with a 2025-11-25 client.
-2. **Token lifetimes:** 15-minute access tokens, 30-day rotating refresh tokens. A person who stops using the connector for a month signs in again. OK?
-3. **Audit visibility:** let MANAGER read the whole audit log (team changes included), or only `mcp.*` entries? Recommend the whole log.
-4. **Proposal approval page:** in `admin` mode, must the approver be the same person who proposed? Recommend yes. An owner approving a manager's AI-made change is a later feature.
-5. **Package boundary:** the OAuth provider lives in `@talajs/auth` (it's sign-in), and the MCP server and tools in `@talajs/mcp`, which depends on `@talajs/auth`. OK?
+1. **SDK:** v1 (`@modelcontextprotocol/sdk` 1.32) now; move to v2 once Claude supports 2026-07-28.
+2. **Token lifetimes:** 15-minute opaque access tokens, 30-day rotating refresh tokens.
+3. **Audit log:** MANAGER and OWNER can read the whole log.
+4. **Admin approval:** only the person who made the proposal can approve it.
+5. **Packages:** the OAuth provider in `@talajs/auth`; the MCP server and tools in `@talajs/mcp`, which depends on `@talajs/auth`.
