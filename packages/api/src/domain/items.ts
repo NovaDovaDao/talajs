@@ -126,12 +126,13 @@ async function touchItem(tx: TenantTx, ctx: TenantContext, itemId: string) {
 
 export async function listItems(
   ctx: TenantContext,
-  query: ListQuery & { categoryId?: string | undefined },
+  query: ListQuery & { categoryId?: string | undefined; q?: string | undefined },
 ) {
   const rows = await ctx.db.item.findMany({
     where: withCursor(
       {
         ...archivedFilter(query),
+        ...(query.q ? { name: { contains: query.q, mode: 'insensitive' as const } } : {}),
         ...(query.categoryId ? { categories: { some: { categoryId: query.categoryId } } } : {}),
       },
       query,

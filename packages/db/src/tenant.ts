@@ -58,6 +58,13 @@ const MODEL_SCOPE: Record<Prisma.ModelName, Scope> = {
   AuthAccount: 'system',
   AuthVerification: 'system',
   AuthRateLimit: 'system',
+  AuthOAuthClient: 'system',
+  AuthOAuthResource: 'system',
+  AuthOAuthClientResource: 'system',
+  AuthOAuthRefreshToken: 'system',
+  AuthOAuthAccessToken: 'system',
+  AuthOAuthConsent: 'system',
+  AuthOAuthClientAssertion: 'system',
 }
 
 export class TenantScopeError extends Error {

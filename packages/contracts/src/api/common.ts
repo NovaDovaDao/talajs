@@ -26,6 +26,9 @@ export const ListQuery = z.object({
 })
 export type ListQuery = z.infer<typeof ListQuery>
 
+/** Case-insensitive name search, e.g. `?q=espresso` finds "Espresso beans (Bourbon)". */
+export const NameSearchQuery = z.object({ q: z.string().trim().min(1).max(100).optional() })
+
 export function Page<T extends z.ZodType>(item: T) {
   return z.object({ data: z.array(item), nextCursor: Id.nullable() })
 }

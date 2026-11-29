@@ -12,6 +12,12 @@ import { APIError, type BetterAuthOptions, betterAuth } from 'better-auth'
 import { prismaAdapter } from 'better-auth/adapters/prisma'
 import { bearer, magicLink } from 'better-auth/plugins'
 import { type AuthEmailData, renderAuthEmail } from './emails.js'
+import {
+  businessesOf,
+  chosenBusiness,
+  type OAuthProviderOptions,
+  talaOAuthProvider,
+} from './oauth.js'
 
 export {
   type AuthEmail,
@@ -19,6 +25,14 @@ export {
   type AuthEmailKind,
   renderAuthEmail,
 } from './emails.js'
+export {
+  ACCESS_TOKEN_PREFIX,
+  cleanupOAuthClients,
+  OAUTH_SCOPES,
+  type OAuthAccess,
+  type OAuthProviderOptions,
+  resolveAccessToken,
+} from './oauth.js'
 
 const resolve = <T, E>(value: Configurable<T, E>, env: E): T =>
   typeof value === 'function' ? (value as (env: E) => T)(env) : value
@@ -63,6 +77,11 @@ export interface TalaAuthOptions<E> {
   allowSelfServeTenants?: boolean
   /** Accept the session token as `Authorization: Bearer` for clients without cookies. Default off. */
   bearer?: boolean
+  /**
+   * Turn this deployment into an OAuth 2.1 authorization server for MCP clients (Claude custom
+   * connectors and others), used by `@talajs/mcp`. Off unless set.
+   */
+  oauth?: Configurable<OAuthProviderOptions, E>
   /** Final say over the Better Auth options, for anything not covered here. */
   configure?: (options: BetterAuthOptions, env: E) => BetterAuthOptions
 }
@@ -105,6 +124,8 @@ export function createTalaAuth<E>(options: TalaAuthOptions<E>) {
       )
     }
     if (options.bearer) plugins.push(bearer())
+    const oauth = options.oauth ? resolve(options.oauth, env) : undefined
+    if (oauth) plugins.push(talaOAuthProvider(db, oauth))
 
     const config: BetterAuthOptions = {
       appName,
@@ -118,6 +139,10 @@ export function createTalaAuth<E>(options: TalaAuthOptions<E>) {
         modelName: 'authSession',
         // Off, so a revoked session or membership stops working on the very next request.
         cookieCache: { enabled: false },
+        // The business chosen while connecting an OAuth client (see oauth.ts).
+        additionalFields: {
+          activeTenantId: { type: 'string', required: false, input: false },
+        },
       },
       account: { modelName: 'authAccount', accountLinking: { enabled: true } },
       verification: { modelName: 'authVerification' },
@@ -173,6 +198,44 @@ export function createTalaAuth<E>(options: TalaAuthOptions<E>) {
     return betterAuth(options.configure ? options.configure(config, env) : config)
   }
 
+  /**
+   * The admin's business screen during an OAuth authorization. GET lists the person's businesses
+   * and the current choice; POST `{ tenantId }` records the choice on their session.
+   */
+  async function oauthBusiness(
+    request: Request,
+    env: E,
+    db: TalaDb,
+    instance: ReturnType<typeof build>,
+  ): Promise<Response> {
+    const session = await instance.api.getSession({ headers: request.headers })
+    if (!session) return Response.json({ error: 'unauthenticated' }, { status: 401 })
+    const businesses = await businessesOf(db, session.user.id)
+    const active = (session.session as { activeTenantId?: unknown }).activeTenantId
+    if (request.method === 'GET') {
+      const chosen = await chosenBusiness(db, session.user.id, active)
+      return Response.json({ businesses, chosenTenantId: chosen?.tenantId ?? null })
+    }
+    if (request.method !== 'POST') return new Response(null, { status: 405 })
+    // Same CSRF rule as Better Auth's own endpoints: only trusted origins may write.
+    const origin = request.headers.get('origin')
+    const trusted = [
+      new URL(resolve(options.baseURL, env)).origin,
+      ...(options.trustedOrigins ? resolve(options.trustedOrigins, env) : []),
+    ]
+    if (!origin || !trusted.includes(origin)) {
+      return Response.json({ error: 'forbidden' }, { status: 403 })
+    }
+    const body = (await request.json().catch(() => null)) as { tenantId?: unknown } | null
+    const business = businesses.find((b) => b.tenantId === body?.tenantId)
+    if (!business) return Response.json({ error: 'not_a_member' }, { status: 403 })
+    await db.client.authSession.update({
+      where: { id: session.session.id },
+      data: { activeTenantId: business.tenantId },
+    })
+    return Response.json({ chosenTenantId: business.tenantId })
+  }
+
   return {
     /**
      * Serve Better Auth's endpoints. Mount at the `baseURL` path:
@@ -186,7 +249,12 @@ export function createTalaAuth<E>(options: TalaAuthOptions<E>) {
     ): Promise<Response> {
       const db = options.db(env)
       try {
-        return await build(env, db).handler(request)
+        const instance = build(env, db)
+        const basePath = new URL(resolve(options.baseURL, env)).pathname.replace(/\/$/, '')
+        if (new URL(request.url).pathname === `${basePath}/tala/oauth-business`) {
+          return await oauthBusiness(request, env, db, instance)
+        }
+        return await instance.handler(request)
       } finally {
         const done = db.dispose()
         if (ctx) ctx.waitUntil(done)
@@ -216,6 +284,11 @@ export function createTalaAuth<E>(options: TalaAuthOptions<E>) {
         }
       },
     } satisfies AuthAdapter<E>,
+
+    /** The Better Auth handler's public URL, for OAuth metadata. */
+    baseURL: (env: E) => resolve(options.baseURL, env),
+    /** The OAuth settings, when the provider is on. */
+    oauth: (env: E) => (options.oauth ? resolve(options.oauth, env) : undefined),
 
     /** A Better Auth instance for server-side calls (`auth.api.*`) within one request. */
     instance: (env: E, db: TalaDb) => build(env, db),

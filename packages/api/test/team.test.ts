@@ -430,3 +430,92 @@ describe('staff PINs', () => {
     expect(store.id).toBeTruthy()
   })
 })
+
+describe('delegated identities and reports', () => {
+  it('a tenant-bound, read-only identity can only read its own business', async () => {
+    const a = await cafe()
+    const b = await tenantWithOwner()
+    const { createTalaApp } = await import('../src/index.js')
+    const bound = createTalaApp<Cloudflare.Env>({
+      db: testDb,
+      auth: {
+        name: 'delegated',
+        async authenticate(c) {
+          const scopes = (c.req.header('x-scopes') ?? 'tala:read').split(' ')
+          return { kind: 'staff', subject: a.t.owner.subject, tenantId: a.t.tenantId, scopes }
+        },
+      },
+    })
+    const go = (method: string, path: string, scopes = 'tala:read', body?: unknown) =>
+      bound.request(
+        path,
+        {
+          method,
+          headers: { 'x-scopes': scopes, ...(body ? { 'content-type': 'application/json' } : {}) },
+          ...(body ? { body: JSON.stringify(body) } : {}),
+        },
+        env,
+      )
+    expect((await go('GET', `${a.t.base}/items`)).status).toBe(200)
+    expect((await go('GET', `${b.base}/items`)).status).toBe(404)
+    expect(
+      (await go('POST', `${a.t.base}/tax-rates`, 'tala:read', { name: 'X', rateBps: 1 })).status,
+    ).toBe(403)
+    expect(
+      (await go('POST', `${a.t.base}/tax-rates`, 'tala:read tala:write', { name: 'X', rateBps: 1 }))
+        .status,
+    ).toBe(201)
+    expect(
+      (
+        await go('POST', '/v1/tenants', 'tala:read tala:write', {
+          name: 'N',
+          slug: `n-${uuidv7()}`,
+          defaultCurrency: 'USD',
+        })
+      ).status,
+    ).toBe(403)
+  })
+
+  it('searches by name and reports sales and modifier usage', async () => {
+    const ctx = await cafe()
+    expect(
+      (await ctx.api.get('/items?q=LAT')).body.data.map((i: { name: string }) => i.name),
+    ).toEqual(['Latte'])
+    expect((await ctx.api.get('/stock-levels?q=oat')).body.data).toHaveLength(1)
+    const order = await ctx.api.post('/orders', {
+      storeId: ctx.store.id,
+      lines: [
+        { variantId: ctx.ids.latte12, quantity: 2, modifierIds: [ctx.ids.oat, ctx.ids.single] },
+      ],
+    })
+    expect(order.status, JSON.stringify(order.body)).toBe(201)
+    const pay = await ctx.api.post(`/orders/${order.body.id}/payments`, {
+      method: 'CASH',
+      amountMinor: order.body.totalMinor,
+    })
+    expect(pay.status, JSON.stringify(pay.body)).toBe(201)
+    expect((await ctx.api.post(`/orders/${order.body.id}/complete`, {})).status).toBe(200)
+
+    const today = new Date().toISOString().slice(0, 10)
+    const range = `storeId=${ctx.store.id}&from=${today}&to=${today}`
+    const byItem = await ctx.api.get(`/reports/sales?${range}&groupBy=item`)
+    expect(byItem.status, JSON.stringify(byItem.body)).toBe(200)
+    expect(byItem.body.totals).toMatchObject({ orders: 1, totalMinor: order.body.totalMinor })
+    expect(byItem.body.rows[0]).toMatchObject({ quantity: 2 })
+    const byMethod = await ctx.api.get(`/reports/sales?${range}&groupBy=payment_method`)
+    expect(byMethod.body.rows).toMatchObject([{ key: 'CASH', count: 1 }])
+
+    const usage = await ctx.api.get(
+      `/reports/modifier-usage?${range}&modifierGroupId=${ctx.ids.milkGroup}`,
+    )
+    expect(usage.status, JSON.stringify(usage.body)).toBe(200)
+    expect(usage.body.items).toMatchObject([
+      { itemName: 'Latte', unitsSold: 2, options: [{ name: 'Oat', count: 2, share: 1 }] },
+    ])
+    expect(usage.body.unusedOptions.map((o: { name: string }) => o.name)).toEqual(['Whole'])
+    const tooLong = await ctx.api.get(
+      `/reports/sales?storeId=${ctx.store.id}&from=2020-01-01&to=${today}`,
+    )
+    expect(tooLong.status).toBe(400)
+  })
+})

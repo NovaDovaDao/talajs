@@ -76,6 +76,7 @@ export async function cafe({
     oat,
     single,
     double,
+    milkGroup: milk.id as string,
   }
   const onHand = async (levelId: string) =>
     (await api.get(`/stock-levels/${levelId}`)).body.onHand as number

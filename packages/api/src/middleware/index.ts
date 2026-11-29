@@ -65,6 +65,25 @@ async function authenticateTerminal(db: TalaDb, token: string): Promise<Identity
   return { kind: 'terminal', subject: `terminal:${terminal.id}`, terminal: identity }
 }
 
+export const WRITE_SCOPE = 'tala:write'
+
+/**
+ * Limits on delegated identities, checked before any route runs: read-only scopes can't write,
+ * and a tenant-bound identity can't write outside its tenant (creating tenants, accepting
+ * invitations). Reads of other tenants fail later, in the tenant middleware.
+ */
+function assertDelegation(method: string, path: string, identity: Identity) {
+  const write = method !== 'GET' && method !== 'HEAD'
+  if (!write) return
+  if (identity.scopes && !identity.scopes.includes(WRITE_SCOPE)) {
+    throw new HttpError(403, 'forbidden', `This access is read-only (needs ${WRITE_SCOPE})`)
+  }
+  const own = `/v1/tenants/${identity.tenantId}`
+  if (identity.tenantId && !path.endsWith(own) && !path.includes(`${own}/`)) {
+    throw forbidden('This access is limited to one business')
+  }
+}
+
 /** First adapter that recognises the request wins; no identity → 401. */
 export function authenticate<E>(adapters: AuthAdapter<E>[]) {
   return createMiddleware<TalaEnv<E>>(async (c, next) => {
@@ -76,6 +95,7 @@ export function authenticate<E>(adapters: AuthAdapter<E>[]) {
     for (const adapter of adapters) {
       const identity = await adapter.authenticate(c)
       if (identity) {
+        assertDelegation(c.req.method, c.req.path, identity)
         c.set('identity', identity)
         return next()
       }
@@ -99,6 +119,7 @@ export function tenantMiddleware<E>(payments?: Configurable<readonly PaymentAdap
     const tenantId = parsed.data
     const identity = c.get('identity')
     const db = c.get('db')
+    if (identity.tenantId && identity.tenantId !== tenantId) throw notFound('Tenant')
 
     if (identity.terminal) {
       if (identity.terminal.tenantId !== tenantId) throw notFound('Tenant')

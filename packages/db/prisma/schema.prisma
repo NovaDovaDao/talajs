@@ -910,6 +910,11 @@ model AuthUser {
   sessions AuthSession[]
   accounts AuthAccount[]
 
+  oauthClients       AuthOAuthClient[]
+  oauthRefreshTokens AuthOAuthRefreshToken[]
+  oauthAccessTokens  AuthOAuthAccessToken[]
+  oauthConsents      AuthOAuthConsent[]
+
   @@map("user")
   @@schema("tala_auth")
 }
@@ -921,10 +926,15 @@ model AuthSession {
   expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
   ipAddress String?  @map("ip_address")
   userAgent String?  @map("user_agent")
+  /// The business chosen while connecting an OAuth client (MCP), for the consent's referenceId.
+  activeTenantId String? @map("active_tenant_id") @db.Uuid
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   user AuthUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  oauthRefreshTokens AuthOAuthRefreshToken[]
+  oauthAccessTokens  AuthOAuthAccessToken[]
 
   @@index([userId])
   @@map("session")
@@ -977,5 +987,183 @@ model AuthRateLimit {
   windowStart BigInt @map("window_start")
 
   @@map("rate_limit")
+  @@schema("tala_auth")
+}
+
+// ── OAuth 2.1 provider (@better-auth/oauth-provider), for MCP clients such as Claude ──────────
+// Field names are the plugin's. A consent's and a token's referenceId is the Tala tenant id the
+// person chose when connecting, so every grant belongs to exactly one business.
+
+model AuthOAuthClient {
+  id                               String    @id @db.Uuid
+  clientId                         String    @unique @map("client_id")
+  clientSecret                     String?   @map("client_secret")
+  clientDiscoveryId                String?   @map("client_discovery_id")
+  disabled                         Boolean?  @default(false)
+  skipConsent                      Boolean?  @map("skip_consent")
+  enableEndSession                 Boolean?  @map("enable_end_session")
+  subjectType                      String?   @map("subject_type")
+  scopes                           String[]
+  clientCredentialsScopes          String[]  @default([]) @map("client_credentials_scopes")
+  userId                           String?   @map("user_id") @db.Uuid
+  createdAt                        DateTime? @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                        DateTime? @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  name                             String?
+  uri                              String?
+  icon                             String?
+  contacts                         String[]
+  tos                              String?
+  policy                           String?
+  softwareId                       String?   @map("software_id")
+  softwareVersion                  String?   @map("software_version")
+  softwareStatement                String?   @map("software_statement")
+  redirectUris                     String[]  @map("redirect_uris")
+  postLogoutRedirectUris           String[]  @map("post_logout_redirect_uris")
+  backchannelLogoutUri             String?   @map("backchannel_logout_uri")
+  backchannelLogoutSessionRequired Boolean?  @map("backchannel_logout_session_required")
+  tokenEndpointAuthMethod          String?   @map("token_endpoint_auth_method")
+  applicationType                  String?   @map("application_type")
+  jwks                             String?
+  jwksUri                          String?   @map("jwks_uri")
+  grantTypes                       String[]  @map("grant_types")
+  responseTypes                    String[]  @map("response_types")
+  requirePKCE                      Boolean?  @map("require_pkce")
+  dpopBoundAccessTokens            Boolean?  @default(false) @map("dpop_bound_access_tokens")
+  referenceId                      String?   @map("reference_id")
+  metadata                         Json?
+
+  user          AuthUser?                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  resources     AuthOAuthClientResource[]
+  refreshTokens AuthOAuthRefreshToken[]
+  accessTokens  AuthOAuthAccessToken[]
+  consents      AuthOAuthConsent[]
+
+  @@index([createdAt])
+  @@map("oauth_client")
+  @@schema("tala_auth")
+}
+
+model AuthOAuthResource {
+  id                            String    @id @db.Uuid
+  identifier                    String    @unique
+  name                          String
+  accessTokenTtl                Int?      @map("access_token_ttl")
+  refreshTokenTtl               Int?      @map("refresh_token_ttl")
+  signingAlgorithm              String?   @map("signing_algorithm")
+  signingKeyId                  String?   @map("signing_key_id")
+  allowedScopes                 String[]  @map("allowed_scopes")
+  customClaims                  Json?     @map("custom_claims")
+  dpopBoundAccessTokensRequired Boolean?  @default(false) @map("dpop_bound_access_tokens_required")
+  disabled                      Boolean?  @default(false)
+  createdAt                     DateTime? @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                     DateTime? @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  policyVersion                 Int?      @default(1) @map("policy_version")
+  metadata                      Json?
+
+  clients AuthOAuthClientResource[]
+
+  @@map("oauth_resource")
+  @@schema("tala_auth")
+}
+
+model AuthOAuthClientResource {
+  id         String    @id @db.Uuid
+  clientId   String    @map("client_id")
+  resourceId String    @map("resource_id")
+  metadata   Json?
+  createdAt  DateTime? @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  client   AuthOAuthClient   @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  resource AuthOAuthResource @relation(fields: [resourceId], references: [identifier], onDelete: Cascade)
+
+  @@unique([clientId, resourceId])
+  @@map("oauth_client_resource")
+  @@schema("tala_auth")
+}
+
+model AuthOAuthRefreshToken {
+  id                      String    @id @db.Uuid
+  token                   String    @unique
+  clientId                String    @map("client_id")
+  sessionId               String?   @map("session_id") @db.Uuid
+  userId                  String    @map("user_id") @db.Uuid
+  referenceId             String?   @map("reference_id")
+  authorizationCodeId     String?   @map("authorization_code_id")
+  resources               String[]
+  requestedUserInfoClaims String[]  @map("requested_user_info_claims")
+  expiresAt               DateTime? @map("expires_at") @db.Timestamptz(3)
+  createdAt               DateTime? @default(now()) @map("created_at") @db.Timestamptz(3)
+  revoked                 DateTime? @db.Timestamptz(3)
+  rotatedAt               DateTime? @map("rotated_at") @db.Timestamptz(3)
+  rotationReplayResponse  String?   @map("rotation_replay_response")
+  rotationReplayExpiresAt DateTime? @map("rotation_replay_expires_at") @db.Timestamptz(3)
+  authTime                DateTime? @map("auth_time") @db.Timestamptz(3)
+  confirmation            Json?
+  scopes                  String[]
+
+  client       AuthOAuthClient        @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  session      AuthSession?           @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  user         AuthUser               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessTokens AuthOAuthAccessToken[]
+
+  @@index([userId, clientId, referenceId])
+  @@map("oauth_refresh_token")
+  @@schema("tala_auth")
+}
+
+model AuthOAuthAccessToken {
+  id                      String    @id @db.Uuid
+  token                   String?   @unique
+  clientId                String    @map("client_id")
+  sessionId               String?   @map("session_id") @db.Uuid
+  userId                  String?   @map("user_id") @db.Uuid
+  referenceId             String?   @map("reference_id")
+  authorizationCodeId     String?   @map("authorization_code_id")
+  resources               String[]
+  requestedUserInfoClaims String[]  @map("requested_user_info_claims")
+  refreshId               String?   @map("refresh_id") @db.Uuid
+  expiresAt               DateTime? @map("expires_at") @db.Timestamptz(3)
+  createdAt               DateTime? @default(now()) @map("created_at") @db.Timestamptz(3)
+  revoked                 DateTime? @db.Timestamptz(3)
+  confirmation            Json?
+  scopes                  String[]
+
+  client  AuthOAuthClient        @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  session AuthSession?           @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  user    AuthUser?              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refresh AuthOAuthRefreshToken? @relation(fields: [refreshId], references: [id], onDelete: Cascade)
+
+  @@index([userId, clientId, referenceId])
+  @@index([expiresAt])
+  @@map("oauth_access_token")
+  @@schema("tala_auth")
+}
+
+model AuthOAuthConsent {
+  id                      String    @id @db.Uuid
+  clientId                String    @map("client_id")
+  userId                  String?   @map("user_id") @db.Uuid
+  referenceId             String?   @map("reference_id")
+  resources               String[]
+  requestedUserInfoClaims String[]  @map("requested_user_info_claims")
+  scopes                  String[]
+  createdAt               DateTime? @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt               DateTime? @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  client AuthOAuthClient @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  user   AuthUser?       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, referenceId])
+  @@index([referenceId])
+  @@map("oauth_consent")
+  @@schema("tala_auth")
+}
+
+model AuthOAuthClientAssertion {
+  id        String   @id
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+
+  @@index([expiresAt])
+  @@map("oauth_client_assertion")
   @@schema("tala_auth")
 }

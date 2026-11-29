@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { Id } from '../ids.js'
-import { Name, Timestamp } from './common.js'
+import { Name, NameSearchQuery, Timestamp } from './common.js'
 
 export const StockLevel = z
   .object({
@@ -82,4 +82,4 @@ export const StockMovement = z
   .meta({ id: 'StockMovement' })
 export type StockMovement = z.infer<typeof StockMovement>
 
-export const StockLevelListQuery = z.object({ storeId: Id.optional() })
+export const StockLevelListQuery = NameSearchQuery.extend({ storeId: Id.optional() })
