@@ -15,6 +15,7 @@ import { registerCatalogRoutes } from './routes/catalog.js'
 import { registerCustomerRoutes } from './routes/customers.js'
 import { registerInventoryRoutes } from './routes/inventory.js'
 import { registerOrderRoutes } from './routes/orders.js'
+import { registerProposalRoutes } from './routes/proposals.js'
 import { registerReportRoutes } from './routes/reports.js'
 import { registerPairingRoute, registerSyncRoutes } from './routes/sync.js'
 import {
@@ -128,6 +129,7 @@ export function createTalaApp<E = unknown>(options: TalaAppOptions<E>) {
   registerOrderRoutes(app)
   registerSyncRoutes(app)
   registerReportRoutes(app)
+  registerProposalRoutes(app)
 
   if (options.openapi ?? true) {
     app.openAPIRegistry.registerComponent('securitySchemes', 'bearer', {

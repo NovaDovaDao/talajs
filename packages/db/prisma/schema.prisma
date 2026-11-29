@@ -44,6 +44,8 @@ model Tenant {
   defaultCurrency String    @map("default_currency") @db.Char(3)
   /// Digits in a staff PIN (4–6).
   pinLength       Int       @default(4) @map("pin_length") @db.SmallInt
+  /// How changes proposed by an AI assistant (MCP) are confirmed.
+  writeApproval   WriteApproval @default(CHAT) @map("write_approval")
   disabledAt      DateTime? @map("disabled_at") @db.Timestamptz(3)
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -65,6 +67,7 @@ model Tenant {
   domainEvents    DomainEvent[]
   invitations     Invitation[]
   auditLogs       AuditLog[]
+  proposals       Proposal[]
 
   @@map("tenant")
   @@schema("tala")
@@ -870,6 +873,63 @@ model Invitation {
   @@unique([tenantId, id])
   @@index([email])
   @@map("invitation")
+  @@schema("tala")
+}
+
+enum WriteApproval {
+  /// The person says yes in the chat; the assistant then applies the proposal.
+  CHAT
+  /// The person must also press Approve in the admin before it can be applied.
+  ADMIN
+
+  @@map("write_approval")
+  @@schema("tala")
+}
+
+enum ProposalStatus {
+  PENDING
+  APPROVED
+  APPLIED
+  DISCARDED
+  FAILED
+
+  @@map("proposal_status")
+  @@schema("tala")
+}
+
+/// A change prepared by an assistant (MCP) that a person must confirm before it is applied.
+model Proposal {
+  id           String         @id @db.Uuid
+  tenantId     String         @map("tenant_id") @db.Uuid
+  membershipId String         @map("membership_id") @db.Uuid
+  /// The OAuth client that made it, when there is one.
+  clientId     String?        @map("client_id")
+  /// e.g. "item.update", "modifier.create", "stock.adjust".
+  operation    String
+  targetType   String         @map("target_type")
+  targetId     String?        @map("target_id") @db.Uuid
+  /// sha256 of the target's state when proposed; apply refuses if it changed.
+  baseHash     String?        @map("base_hash")
+  /// The operation's input, validated against the REST contract.
+  change       Json
+  /// Human-readable before/after, per field.
+  diff         Json
+  summary      String
+  role         MemberRole
+  status       ProposalStatus @default(PENDING)
+  result       Json?
+  error        String?
+  expiresAt    DateTime       @map("expires_at") @db.Timestamptz(3)
+  approvedAt   DateTime?      @map("approved_at") @db.Timestamptz(3)
+  appliedAt    DateTime?      @map("applied_at") @db.Timestamptz(3)
+  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, membershipId, createdAt])
+  @@map("proposal")
   @@schema("tala")
 }
 

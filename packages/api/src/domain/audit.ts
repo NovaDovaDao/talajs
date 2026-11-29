@@ -6,7 +6,7 @@ import type { TenantContext, TenantTx } from '../types.js'
 export interface AuditRecord {
   actor: string
   action: AuditAction
-  subjectType: 'invitation' | 'membership' | 'terminal' | 'tenant'
+  subjectType: 'invitation' | 'membership' | 'terminal' | 'tenant' | 'proposal'
   subjectId: string
   details?: Record<string, unknown>
 }

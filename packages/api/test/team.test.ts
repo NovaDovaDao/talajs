@@ -339,7 +339,8 @@ describe('staff PINs', () => {
       'pin.cleared',
       'pin.set',
     ])
-    expect((await t.as(manager.caller).get('/audit-log')).status).toBe(403)
+    expect((await t.as(manager.caller).get('/audit-log')).status).toBe(200)
+    expect((await t.as(staff.caller).get('/audit-log')).status).toBe(403)
   })
 
   it('checks PINs at a register and locks after 5 wrong ones', async () => {

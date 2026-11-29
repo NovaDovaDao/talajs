@@ -177,5 +177,37 @@ describe('Claude-style connection through the example Worker', () => {
     expect(
       JSON.parse((result.content as { text: string }[])[0]?.text ?? '{}').results,
     ).toMatchObject([{ name: 'Espresso beans', onHand: 7, unit: 'kg' }])
+
+    // "Add almond milk to the milk options for 75 cents": proposed, confirmed, applied.
+    const tool = async (name: string, args: Record<string, unknown>) =>
+      JSON.parse(
+        ((await client.callTool({ name, arguments: args })).content as { text: string }[])[0]
+          ?.text ?? '{}',
+      )
+    const group = await call(`${base}/modifier-groups`, {
+      bearer: SERVICE,
+      body: {
+        name: 'Milk',
+        minSelect: 0,
+        maxSelect: 1,
+        modifiers: [{ name: 'Whole', priceDeltaMinor: 0 }],
+      },
+    })
+    const proposal = await tool('propose_modifier_group_change', {
+      change: {
+        operation: 'modifier.create',
+        groupId: group.json.id,
+        modifier: { name: 'Almond', priceDeltaMinor: 75 },
+      },
+    })
+    expect(proposal).toMatchObject({ summary: 'Add option "Almond" to "Milk"', approval: 'chat' })
+    expect((await tool('apply_proposal', { proposalId: proposal.proposalId })).status).toBe(
+      'APPLIED',
+    )
+    const after = await call(`${base}/modifier-groups/${group.json.id}`, { bearer: SERVICE })
+    expect(after.json.modifiers.map((m: { name: string }) => m.name).sort()).toEqual([
+      'Almond',
+      'Whole',
+    ])
   })
 })

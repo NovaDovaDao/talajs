@@ -80,6 +80,12 @@ export function createAppRouter() {
               { path: 'review', lazy: page(() => import('./routes/review'), 'Review') },
               { path: 'members', lazy: page(() => import('./routes/members'), 'Members') },
               { path: 'account', lazy: page(() => import('./routes/account'), 'Account') },
+              { path: 'proposals', lazy: page(() => import('./routes/proposals'), 'Proposals') },
+              {
+                path: 'proposals/:proposalId',
+                lazy: page(() => import('./routes/proposals'), 'ProposalDetail'),
+              },
+              { path: 'activity', lazy: page(() => import('./routes/activity'), 'Activity') },
               { path: '*', element: <NotFound /> },
             ],
           },

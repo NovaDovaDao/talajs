@@ -490,6 +490,23 @@ Design: [`docs/design/mcp.md`](design/mcp.md). Guide: [`docs/mcp.md`](mcp.md).
 - **Bundle:** the example Worker (API, sign-in, MCP, admin server) is 2.13 MiB gzip, within Workers Free's 3 MiB, but the remaining headroom is under 1 MiB.
 - **Next:** 0.2.2 (proposals and write tools), then 0.2.3 (owner's view of every connection).
 
+### MCP, phase 2 results (2026-11-29)
+
+- **Proposals:**
+  - one operation per proposal (16 operations covering stock, items, variants, modifier groups, options and categories);
+  - validated with the REST contracts and applied through the same domain functions;
+  - guarded by a fingerprint of the target's state, idempotent, and audited.
+- **Admin approval mode:** only the author, signed in as themselves, can approve; delegated identities are refused.
+- **Seven MCP write tools**, listed only for the role and scope that allow them.
+- **Admin:** Assistant changes (list, approve page, owner setting) and Activity (the audit log).
+- **Verified:**
+  - in workerd: api 103 tests, mcp 9, and the example's Claude-style run now proposes and applies an option;
+  - in headless Chrome against `wrangler dev`: turning on admin approval, a proposal's page with its diff, Approve, apply, and the Activity entries.
+- **Found and documented (not new):** Prisma 7's Postgres adapters send and read timestamps as UTC without an offset, so databases whose sessions aren't UTC store them shifted.
+  - Neon and most hosted Postgres default to UTC.
+  - Test databases are now pinned to UTC, and `tala-db migrate` warns about any other zone.
+  - A connection-level fix (forcing UTC per session) is left open: it needs checking against Hyperdrive's pooling.
+
 ---
 
 ## 8. Open items for the maintainer
@@ -514,6 +531,10 @@ Things only the maintainer can do. Updated at each milestone; tick them off here
 - [x] Push the initial commit to `NovaDovaDao/talajs` (2026-11-23).
 - [x] First publish: 0.1.0 of all four packages, from the maintainer's machine (2026-11-24; no provenance on this version).
 - [x] npm trusted publishing for the four packages (2026-11-24; 0.1.1 was published by GitHub Actions with provenance). The trusted publisher's Environment field must be empty.
+
+**MCP (0.2.2)**
+- [ ] Check your production database's time zone: `SHOW timezone;` should be UTC (Neon is). If not, `ALTER DATABASE <db> SET timezone TO 'UTC'` (see the `@talajs/db` README). `tala-db migrate` warns about it.
+- [ ] Decide per business whether assistant changes need approval in Tala (Assistant changes → Require approval in Tala; owners only). Off by default.
 
 **MCP (0.2.1)**
 - [ ] `@talajs/mcp` is a new package: as with `@talajs/auth`, CI publishes the others and then fails on it. Pull `main`, `npm login`, `pnpm release`, then add its trusted publisher (see RELEASING.md, "Adding a package").

@@ -58,6 +58,10 @@ export const ErrorCode = z.enum([
   'invalid_pin',
   'pin_locked',
   'too_many_requests',
+  /** A proposal can't be applied yet: the business requires approval in the admin. */
+  'approval_required',
+  /** The thing a proposal changes was changed by someone else since; propose again. */
+  'target_changed',
   'internal_error',
 ])
 export type ErrorCode = z.infer<typeof ErrorCode>

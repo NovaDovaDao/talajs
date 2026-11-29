@@ -121,9 +121,13 @@ function abilities(role: OAuthBusiness['role'], scopes: string[]) {
     'See the menu, modifier options, stock levels, orders and sales.',
     'Work out from sales which options customers choose.',
   ]
-  // Write tools (proposals you confirm) arrive in a later release; until then a connection
-  // can only read, whatever scopes it asks for.
-  void scopes
+  if (scopes.includes('tala:write')) {
+    lines.push(
+      role === 'STAFF'
+        ? 'Prepare stock changes. Nothing changes until you confirm each one.'
+        : 'Prepare changes to the menu, modifiers, categories and stock. Nothing changes until you confirm each one.',
+    )
+  }
   lines.push(
     `It acts as you (${ROLE[role].toLowerCase()}) and can never do more than you can in this admin.`,
   )

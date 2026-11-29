@@ -161,9 +161,11 @@ export function createTalaMcp<E>(options: TalaMcpOptions<E>) {
       const internalEnv = Object.assign(Object.create(env as object), {
         [REQUEST]: { db, identity },
       }) as InternalEnv<E>
+      const admin = `${new URL(resource).origin}${(settings.adminPath ?? '/admin').replace(/\/$/, '')}`
       const toolCtx = await toolContext(api, internalEnv, access, membership.role, {
         name: membership.tenant.name,
         currency: membership.tenant.defaultCurrency,
+        proposalUrl: (id) => `${admin}/t/${access.tenantId}/proposals/${id}`,
       })
 
       const server = new McpServer(
@@ -171,7 +173,7 @@ export function createTalaMcp<E>(options: TalaMcpOptions<E>) {
         {
           jsonSchemaValidator: new CfWorkerJsonSchemaValidator(),
           instructions:
-            'Tala runs this business: menu, stock, orders and sales. Call get_business_overview first for store ids and time zones. Money comes as exact minor units plus a formatted string; times are in the store time zone.',
+            'Tala runs this business: menu, stock, orders and sales. Call get_business_overview first for store ids and time zones. Money comes as exact minor units plus a formatted string; times are in the store time zone. Changes are two steps: a propose_* tool prepares one change and shows its diff; apply it with apply_proposal only after the person explicitly says yes to that change.',
         },
       )
       for (const tool of toolsFor(tools, membership.role, access.scopes))
@@ -245,7 +247,7 @@ async function toolContext<E>(
   env: InternalEnv<E>,
   access: OAuthAccess,
   role: MemberRole,
-  tenant: { name: string; currency: string },
+  tenant: { name: string; currency: string; proposalUrl: (id: string) => string },
 ): Promise<ToolContext> {
   const base = `/v1/tenants/${access.tenantId}`
   async function call<T>(method: string, path: string, body?: unknown, query?: Query): Promise<T> {
@@ -291,5 +293,6 @@ async function toolContext<E>(
     post: (path, body) => call('POST', path, body ?? {}),
     patch: (path, body) => call('PATCH', path, body),
     del: (path) => call('DELETE', path),
+    proposalUrl: tenant.proposalUrl,
   }
 }

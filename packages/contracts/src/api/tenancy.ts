@@ -16,6 +16,8 @@ export const Tenant = z
     slug: z.string(),
     defaultCurrency: z.string(),
     pinLength: PinLength,
+    /** How assistant-proposed changes are confirmed: in the chat, or also in the admin. */
+    writeApproval: z.enum(['CHAT', 'ADMIN']),
     disabledAt: Timestamp.nullable(),
     createdAt: Timestamp,
     updatedAt: Timestamp,
@@ -42,7 +44,11 @@ export const CreateTenant = z
 export type CreateTenant = z.infer<typeof CreateTenant>
 
 export const UpdateTenant = z
-  .object({ name: Name.optional(), pinLength: PinLength.optional() })
+  .object({
+    name: Name.optional(),
+    pinLength: PinLength.optional(),
+    writeApproval: z.enum(['CHAT', 'ADMIN']).optional(),
+  })
   .meta({ id: 'UpdateTenant' })
 export type UpdateTenant = z.infer<typeof UpdateTenant>
 
@@ -227,6 +233,11 @@ export const AuditAction = z.enum([
   'pin.locked',
   'tenant.created',
   'tenant.updated',
+  'proposal.created',
+  'proposal.approved',
+  'proposal.applied',
+  'proposal.discarded',
+  'proposal.failed',
 ])
 export type AuditAction = z.infer<typeof AuditAction>
 

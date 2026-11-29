@@ -1,6 +1,6 @@
 # MCP: managing a business from Claude
 
-Tala can serve a remote MCP server, so the people who run a business can work with it from Claude (as a custom connector) or from any other MCP client, as themselves. This release is **read-only**: menu, stock, orders and sales. Write tools come in a later release, as proposals people confirm before anything changes.
+Tala can serve a remote MCP server, so the people who run a business can work with it from Claude (as a custom connector) or from any other MCP client, as themselves. They can ask about the menu, stock, orders and sales. They can also have the assistant **propose** changes to the menu, modifiers, categories and stock, which apply only after they confirm (§4).
 
 ## 1. Mounting
 
@@ -79,7 +79,41 @@ From then on Claude refreshes its access itself:
 
 **Inventory: what the numbers mean.** Sales take stock when a variant or modifier option is linked to a stock level: selling an oat-milk latte takes one from "Oat milk". Tala has no recipes yet, so ingredients used in amounts ("18 g of beans per shot") only change when counted by hand. The stock tools say this in their descriptions, so models don't over-trust a count.
 
-## 4. Security model
+Write tools need the `tala:write` scope and the role the matching admin action needs:
+
+| Tool | Role | What it does |
+|---|---|---|
+| `propose_stock_adjustment` | Staff | Prepare a delivery (receive), a correction (adjust) or a recount. |
+| `propose_item_change` | Manager | Prepare one change to an item or one of its variants (create, update, archive; attach modifier groups). |
+| `propose_modifier_group_change` | Manager | Prepare one change to a modifier group or one option. |
+| `propose_category_change` | Manager | Prepare one change to a category. |
+| `get_proposal`, `discard_proposal` | Staff | Look at or throw away your own proposal. |
+| `apply_proposal` | As the proposal needs | Apply a proposal the person confirmed (`destructiveHint`). |
+
+## 4. Proposals: nothing changes until a person says yes
+
+Writes are two steps.
+
+1. **Propose.** A `propose_*` tool validates one change exactly as the matching REST route would, then stores it without applying it. It stores who proposed it, with which app, the change, and a before/after diff. It returns the summary and the diff, with money shown both ways, e.g. "price change: $0.75 → $0.50". The tool tells the model to show the diff and get an explicit yes.
+2. **Apply.** `apply_proposal` applies it through the same domain code as the REST route, only if all of these hold:
+   - the person applying is the one who proposed it, in the same business;
+   - it was made in the last 15 minutes;
+   - their **current** role still allows the change;
+   - what it changes is **unchanged** since. Otherwise it answers `target_changed`, and the model should look again and propose afresh.
+
+   Applying twice is harmless: the second call returns the first result.
+
+**How the two kinds of stock change differ:**
+- A delivery or correction (a delta) applies whatever the count is now.
+- A recount sets the count, so it only applies if the count it was based on hasn't changed.
+
+**Confirming in the chat, or in Tala.** By default the person says yes in the chat, and the assistant applies the change. That depends on the model and the app behaving: Claude may ask before calling a tool, but people can turn that off.
+
+An owner can switch on **Require approval in Tala** (Assistant changes page). Then each proposal comes with a link to its page in the admin, and `apply_proposal` refuses (`approval_required`) until the same person has pressed **Approve** there, signed in as themselves. A connected app can never approve, even as the same person.
+
+**Every step is recorded.** Proposals created, approved, applied, discarded and failed go to the business's audit log, with the person, the app, the change and the result. Managers and owners see it under **Activity**. People see their own proposals under **Assistant changes**.
+
+## 5. Security model
 
 - **No second permission system.** Tools call Tala's REST API in-process as the person, so the API's role and store checks apply unchanged.
   - The identity is bound to the connection's business: other businesses answer "not found".

@@ -181,7 +181,7 @@ export function registerTenancyRoutes<E>(app: TalaApp<E>, settings: TeamSettings
       method: 'patch',
       path: tenantPath(''),
       tags: ['Tenancy'],
-      summary: "Change the tenant's name or PIN length",
+      summary: "Change the tenant's name, PIN length or write approval",
       request: { params: TenantParams, ...jsonBody(UpdateTenant) },
       responses: { 200: json(Tenant, 'The tenant'), ...errorResponses },
     }),
@@ -360,13 +360,14 @@ export function registerTenancyRoutes<E>(app: TalaApp<E>, settings: TeamSettings
       method: 'get',
       path: tenantPath('/audit-log'),
       tags: ['Team'],
-      summary: 'Access changes in this tenant, newest first',
-      description: 'Invitations, memberships, PINs and tenant settings.',
+      summary: 'Access and assistant changes in this tenant, newest first',
+      description:
+        'Invitations, memberships, PINs, tenant settings, and changes proposed and applied through assistants (MCP). Managers and owners.',
       request: { params: TenantParams, query: AuditListQuery },
       responses: { 200: json(Page(AuditEntry), 'A page of entries'), ...errorResponses },
     }),
     async (c) => {
-      requireRole(c, 'OWNER')
+      requireRole(c, 'MANAGER')
       return send(c, Page(AuditEntry), await listAudit(tenantOf(c), c.req.valid('query')))
     },
   )

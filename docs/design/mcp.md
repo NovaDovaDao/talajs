@@ -1,6 +1,6 @@
 # Design: an MCP server for merchants (`@talajs/mcp`)
 
-Status: **approved** (2026-11-29), with every recommendation in §10 accepted. Phase 1 (0.2.1, connect and read) is implemented.
+Status: **approved** (2026-11-29), with every recommendation in §10 accepted. Phase 1 (0.2.1, connect and read) and phase 2 (0.2.2, proposals and writes) are implemented.
 
 Changes made during phase 1:
 - **Tools call the REST API in-process as the person** rather than the domain functions directly. Role checks, validation and response shapes are then exactly the admin's, with nothing duplicated. To support this, the API gained identities bound to one tenant and to read-only scopes, enforced before any route runs.
@@ -9,6 +9,13 @@ Changes made during phase 1:
 - **Connected apps with Disconnect** moved forward from 0.2.3 to 0.2.1, on the account page: shipping a connection with no way to end it wasn't acceptable. The owner's whole-business view stays in 0.2.3.
 - **Per-IP limits raised** on the OAuth token (120 a minute) and registration (20 a minute) endpoints, because every Claude user connects from Anthropic's small shared IP range.
 - **DCR only.** The admin's sign-in returns to the authorize URL after the emailed link.
+
+Changes made during phase 2:
+- **One operation per proposal**, each mapping to one REST write and its input schema (`ProposalChange` in `@talajs/contracts`). Each applies atomically through the same domain function, and the diff stays readable. Several changes are several proposals.
+- **Staleness is checked by fingerprint**: a hash of the target's current state (the item with its variants, the group with its options, the category; for a recount, the count). That covers every way it could change, not only an `updatedAt`.
+- **Proposals are a REST resource** (`/v1/tenants/{id}/proposals`). The MCP tools, the admin's approve page and the future chat all use the same endpoints.
+- **Approve refuses delegated identities** (anything with scopes or a tenant binding), so a connected app can't approve its own proposal even as the same person.
+- **An Activity page** in the admin shows the audit log to managers and owners; the API already allowed them to read it.
 
 ## 1. Goal
 

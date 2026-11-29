@@ -7,7 +7,7 @@ A remote [MCP](https://modelcontextprotocol.io) server for Tala. Merchants add i
 
 - **As the person, never more.** Every tool calls Tala's REST API in-process as the signed-in person: the same role and store checks, validation and data as the admin. A connection is bound to one business and to the scopes the person allowed. Removing someone, or disconnecting the app, takes effect on its next request.
 - **Built for Workers.** Stateless Streamable HTTP (protocol 2025-11-25), one database client per request, no Durable Objects.
-- **Read-only for now.** Proposals for menu and stock changes, which people confirm before anything changes, come in a later release.
+- **Changes need a yes.** Write tools only *propose* one change at a time, with a before/after diff. `apply_proposal` applies it after the person confirms: in the chat by default, or by pressing Approve in Tala when the business requires it.
 
 ```ts
 import { createTalaAuth } from '@talajs/auth'
@@ -40,7 +40,13 @@ See [`docs/mcp.md`](../../docs/mcp.md) for setup, connecting Claude, the tools, 
 | `modifier_usage` | How often each option is chosen per item, and options never chosen. |
 | `list_orders`, `get_order` | Recent orders and tabs. |
 
-All need `tala:read` and work for any role; the API still limits people to their own stores.
+All read tools need `tala:read` and work for any role; the API still limits people to their own stores.
+
+| Write tool (`tala:write`) | Role |
+|---|---|
+| `propose_stock_adjustment` | Staff |
+| `propose_item_change`, `propose_modifier_group_change`, `propose_category_change` | Manager |
+| `get_proposal`, `discard_proposal`, `apply_proposal` | As the proposal needs |
 
 ## Options
 
@@ -48,7 +54,7 @@ All need `tala:read` and work for any role; the API still limits people to their
 |---|---|
 | `db` | The same per-request client factory as `createTalaApp`. |
 | `auth` | Your `createTalaAuth` instance, with `oauth` set. |
-| `events` | The event queue, as for `createTalaApp` (used by write tools later). |
+| `events` | The event queue, as for `createTalaApp`, for events from applied changes. |
 | `allowedOrigins` | Browser origins allowed to call the server. Claude calls server to server and needs none. |
 | `rateLimitPerGrant` | Requests a minute per connection. Default 60. |
 | `rateLimitPerBusiness` | Requests a minute per business. Default 300. |

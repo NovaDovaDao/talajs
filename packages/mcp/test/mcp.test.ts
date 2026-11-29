@@ -72,7 +72,8 @@ describe('tools', () => {
       ]),
     )
     for (const t of (await client.listTools()).tools) {
-      expect(t.annotations).toMatchObject({ readOnlyHint: true, title: t.title })
+      const writes = /^(propose_|apply_|discard_)/.test(t.name)
+      expect(t.annotations).toMatchObject({ readOnlyHint: !writes, title: t.title })
     }
 
     const overview = await call(client, 'get_business_overview')

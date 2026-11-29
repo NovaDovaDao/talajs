@@ -1,4 +1,5 @@
 import { readTools } from './read.js'
+import { writeTools } from './write.js'
 
 export { localTime, money, today } from './format.js'
 export { readTools } from './read.js'
@@ -14,6 +15,7 @@ export {
   toolsFor,
   WRITE,
 } from './types.js'
+export { writeTools } from './write.js'
 
 /** Every tool Tala ships. */
-export const talaTools = [...readTools]
+export const talaTools = [...readTools, ...writeTools]

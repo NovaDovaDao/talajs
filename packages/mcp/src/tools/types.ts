@@ -45,6 +45,8 @@ export interface ToolContext {
   post<T>(path: string, body?: unknown): Promise<T>
   patch<T>(path: string, body: unknown): Promise<T>
   del<T>(path: string): Promise<T>
+  /** Where the person approves a proposal in the admin. */
+  proposalUrl(id: string): string
 }
 
 /**
