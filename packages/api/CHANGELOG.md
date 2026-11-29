@@ -1,5 +1,18 @@
 # @talajs/api
 
+## 0.2.2
+
+### Patch Changes
+
+- e15184c: Owners can see and disconnect every app connected to their business.
+  
+  - `@talajs/api`: `GET /v1/tenants/{id}/connections` and `DELETE /v1/tenants/{id}/connections/{id}` (owners only). They list who connected each app (Claude and other MCP clients), its scopes and when it was last used, and disconnect one at once, without removing the person from the team.
+  - `@talajs/auth`: connecting and disconnecting an app are recorded in the business's audit log (`connection.created`, `connection.revoked`).
+  - `@talajs/admin`: Connected apps on the Team page for owners; connection entries in Activity.
+- Updated dependencies [e15184c]
+  - @talajs/contracts@0.2.2
+  - @talajs/db@0.2.2
+
 ## 0.2.1
 
 ### Patch Changes
