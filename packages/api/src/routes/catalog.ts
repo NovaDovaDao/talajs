@@ -12,6 +12,7 @@ import {
   ItemListQuery,
   Modifier,
   ModifierGroup,
+  NameSearchQuery,
   PutStoreItem,
   Store,
   StoreItem,
@@ -89,6 +90,7 @@ export function registerCatalogRoutes<E>(app: TalaApp<E>) {
     item: Category,
     create: CreateCategory,
     update: UpdateCategory,
+    listQuery: NameSearchQuery,
     writeRole: 'MANAGER',
     handlers: {
       list: categories.listCategories,
@@ -124,6 +126,7 @@ export function registerCatalogRoutes<E>(app: TalaApp<E>) {
     item: ModifierGroup,
     create: CreateModifierGroup,
     update: UpdateModifierGroup,
+    listQuery: NameSearchQuery,
     writeRole: 'MANAGER',
     handlers: {
       list: modifiers.listModifierGroups,

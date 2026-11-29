@@ -38,6 +38,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@better-auth/oauth-provider": "1.7.27",
     "@talajs/api": "workspace:*",
     "@talajs/contracts": "workspace:*",
     "@talajs/db": "workspace:*",

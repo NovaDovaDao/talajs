@@ -52,12 +52,20 @@ const MODEL_SCOPE: Record<Prisma.ModelName, Scope> = {
   DomainEvent: 'tenant-owned',
   Invitation: 'tenant-owned',
   AuditLog: 'tenant-owned',
+  Proposal: 'tenant-owned',
   // People and their sessions belong to no single tenant (see @talajs/auth).
   AuthUser: 'system',
   AuthSession: 'system',
   AuthAccount: 'system',
   AuthVerification: 'system',
   AuthRateLimit: 'system',
+  AuthOAuthClient: 'system',
+  AuthOAuthResource: 'system',
+  AuthOAuthClientResource: 'system',
+  AuthOAuthRefreshToken: 'system',
+  AuthOAuthAccessToken: 'system',
+  AuthOAuthConsent: 'system',
+  AuthOAuthClientAssertion: 'system',
 }
 
 export class TenantScopeError extends Error {

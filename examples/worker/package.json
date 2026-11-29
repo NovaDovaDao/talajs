@@ -15,10 +15,12 @@
     "@talajs/auth": "workspace:*",
     "@talajs/contracts": "workspace:*",
     "@talajs/db": "workspace:*",
+    "@talajs/mcp": "workspace:*",
     "hono": "^4.13.18"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.8.2",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@types/pg": "^8.23.1",
     "pg": "^8.23.1",
     "wrangler": "4.162.0"

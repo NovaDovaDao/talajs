@@ -42,12 +42,16 @@ async function loadLevel(ctx: TenantContext, tx: Pick<TenantTx, 'stockLevel'>, i
 
 export async function listStockLevels(
   ctx: TenantContext,
-  query: ListQuery & { storeId?: string | undefined },
+  query: ListQuery & { storeId?: string | undefined; q?: string | undefined },
 ) {
   if (query.storeId) assertStoreAccess(ctx, query.storeId)
   const rows = await ctx.db.stockLevel.findMany({
     where: withCursor(
-      { ...storeFilter(ctx), ...(query.storeId ? { storeId: query.storeId } : {}) },
+      {
+        ...storeFilter(ctx),
+        ...(query.storeId ? { storeId: query.storeId } : {}),
+        ...(query.q ? { name: { contains: query.q, mode: 'insensitive' as const } } : {}),
+      },
       query,
     ),
     orderBy: { id: 'asc' },

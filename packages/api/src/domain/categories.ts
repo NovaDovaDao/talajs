@@ -15,9 +15,18 @@ const select = {
   updatedAt: true,
 } as const
 
-export async function listCategories(ctx: TenantContext, query: ListQuery) {
+export async function listCategories(
+  ctx: TenantContext,
+  query: ListQuery & { q?: string | undefined },
+) {
   const rows = await ctx.db.category.findMany({
-    where: withCursor(archivedFilter(query), query),
+    where: withCursor(
+      {
+        ...archivedFilter(query),
+        ...(query.q ? { name: { contains: query.q, mode: 'insensitive' as const } } : {}),
+      },
+      query,
+    ),
     orderBy: { id: 'asc' },
     take: query.limit + 1,
     select,

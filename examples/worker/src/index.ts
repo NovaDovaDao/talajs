@@ -4,9 +4,10 @@ import { cloudflareAccess } from '@talajs/api/auth/cloudflare-access'
 import { oidc } from '@talajs/api/auth/oidc'
 import { serviceToken } from '@talajs/api/auth/service-token'
 import { resend } from '@talajs/api/email/resend'
-import { createTalaAuth } from '@talajs/auth'
+import { cleanupOAuthClients, createTalaAuth } from '@talajs/auth'
 import type { EventMessage } from '@talajs/contracts'
 import { createDb } from '@talajs/db'
+import { createTalaMcp, talaWellKnown } from '@talajs/mcp'
 import { Hono } from 'hono'
 
 // Reference deployment: Tala mounted at /tala next to the consumer's own routes.
@@ -45,6 +46,8 @@ const auth = createTalaAuth<AppEnv>({
   methods: { magicLink: true, password: false },
   // Only invited people can create an account.
   allowSelfServeTenants: false,
+  // MCP clients (Claude custom connectors and others) sign in through Tala with OAuth 2.1.
+  oauth: (env) => ({ resource: `${env.PUBLIC_ORIGIN}/tala/mcp`, adminPath: '/admin' }),
 })
 
 const tala = createTalaApp<AppEnv>({
@@ -84,6 +87,14 @@ app.get('/health', async (c) => {
 })
 
 app.on(['GET', 'POST'], '/tala/auth/*', (c) => auth.handler(c.req.raw, c.env, c.executionCtx))
+
+// MCP: add `https://<PUBLIC_ORIGIN>/tala/mcp` as a custom connector in Claude.
+const mcp = createTalaMcp<AppEnv>({ db, auth, events: { queue: (env) => env.TALA_EVENTS } })
+app.all('/tala/mcp', (c) => mcp(c.req.raw, c.env, c.executionCtx))
+// OAuth discovery documents live at the origin root; this answers only Tala's.
+const wellKnown = talaWellKnown<AppEnv>({ auth })
+app.get('/.well-known/*', (c) => wellKnown(c.req.raw, c.env))
+
 app.route('/tala', tala)
 
 // The admin web app: built-in sign-in for merchants, Cloudflare Access on the operator host.
@@ -124,11 +135,15 @@ export default {
     },
   }),
 
-  // Re-queue events whose queue send failed or that ran out of retries.
+  // Re-queue events whose queue send failed or that ran out of retries, and remove OAuth
+  // clients that registered but were never used.
   async scheduled(_controller, env, ctx) {
     const client = db(env)
     ctx.waitUntil(
-      redeliverEvents({ db: client, queue: env.TALA_EVENTS }).finally(() => client.dispose()),
+      Promise.all([
+        redeliverEvents({ db: client, queue: env.TALA_EVENTS }),
+        cleanupOAuthClients(client),
+      ]).finally(() => client.dispose()),
     )
   },
 } satisfies ExportedHandler<AppEnv, EventMessage>

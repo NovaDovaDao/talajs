@@ -18,6 +18,16 @@ import { migrate } from '@talajs/db/migrate'
 await migrate({ url, log: console.log })
 ```
 
+## Time zone: keep database sessions in UTC
+
+Prisma's Postgres adapters (pg and Neon) send and read timestamps as UTC without an offset. That's only correct when the database session's time zone is UTC. Neon and most hosted Postgres default to UTC, but a local install often uses the machine's zone. Otherwise, times Tala writes are stored shifted by the offset: database defaults such as `now()`, and date-range reports, then disagree with them.
+
+`tala-db migrate` warns when the zone isn't UTC. Set it once for the database:
+
+```sql
+ALTER DATABASE your_database SET timezone TO 'UTC';
+```
+
 ## Using the client
 
 ```ts

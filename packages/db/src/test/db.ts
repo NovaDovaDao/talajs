@@ -12,6 +12,10 @@ export async function resetTalaSchema(url = TEST_URL): Promise<void> {
   await client.connect()
   try {
     await client.query('DROP SCHEMA IF EXISTS tala, tala_auth CASCADE')
+    // Like production (Neon, Hyperdrive): sessions in UTC. See @talajs/db README, "Time zone".
+    await client.query(
+      "DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET timezone TO ''UTC''', current_database()); END $$",
+    )
   } finally {
     await client.end()
   }

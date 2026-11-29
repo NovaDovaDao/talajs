@@ -58,9 +58,18 @@ async function touchGroup(tx: TenantTx, ctx: TenantContext, groupId: string) {
   await recordChange(tx, ctx.tenantId, 'modifier_group', groupId, 'upsert')
 }
 
-export async function listModifierGroups(ctx: TenantContext, query: ListQuery) {
+export async function listModifierGroups(
+  ctx: TenantContext,
+  query: ListQuery & { q?: string | undefined },
+) {
   const rows = await ctx.db.modifierGroup.findMany({
-    where: withCursor(archivedFilter(query), query),
+    where: withCursor(
+      {
+        ...archivedFilter(query),
+        ...(query.q ? { name: { contains: query.q, mode: 'insensitive' as const } } : {}),
+      },
+      query,
+    ),
     orderBy: { id: 'asc' },
     take: query.limit + 1,
     select: groupSelect,

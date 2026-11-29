@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { Id } from '../ids.js'
 import { Currency, MinorUnits, NonNegativeMinorUnits } from '../money.js'
 import { TaxRateBps } from '../pricing.js'
-import { Name, Slug, Timestamp } from './common.js'
+import { Name, NameSearchQuery, Slug, Timestamp } from './common.js'
 
 const SortOrder = z.number().int().min(0).max(1_000_000)
 const archived = { archivedAt: Timestamp.nullable() }
@@ -197,7 +197,7 @@ export const UpdateItem = z
   .meta({ id: 'UpdateItem' })
 export type UpdateItem = z.infer<typeof UpdateItem>
 
-export const ItemListQuery = z.object({ categoryId: Id.optional() })
+export const ItemListQuery = NameSearchQuery.extend({ categoryId: Id.optional() })
 
 // ── modifiers ───────────────────────────────────────────────────────────────
 

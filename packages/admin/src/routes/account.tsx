@@ -1,6 +1,6 @@
 import type { Tenant } from '@talajs/contracts'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { KeyRound, LogOut, Monitor } from 'lucide-react'
+import { KeyRound, LogOut, Monitor, PlugZap } from 'lucide-react'
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
@@ -284,6 +284,87 @@ function SessionsCard() {
   )
 }
 
+function ConnectedAppsCard() {
+  const { auth } = useApp()
+  const client = useQueryClient()
+  const grants = useQuery({
+    queryKey: ['auth', 'oauth-grants'],
+    queryFn: async () => (await auth.client?.oauthGrants())?.grants ?? [],
+  })
+  const revoke = useMutation({
+    mutationFn: (id: string) => auth.client?.revokeOAuthGrant(id) ?? Promise.resolve(),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ['auth', 'oauth-grants'] })
+      toast.success('Disconnected. The app has to ask again before it can do anything.')
+    },
+    onError: (e) => toast.error(authMessage(e)),
+  })
+  const when = (iso: string | null) =>
+    iso
+      ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(
+          new Date(iso),
+        )
+      : 'never'
+  // Older servers without the OAuth provider answer 404: nothing to show.
+  if (grants.isError || (grants.isSuccess && grants.data.length === 0)) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle>Connected apps</CardTitle>
+          <CardDescription>
+            Apps such as Claude that you've allowed to work with a business as you. None yet.
+          </CardDescription>
+        </CardHeader>
+      </Card>
+    )
+  }
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Connected apps</CardTitle>
+        <CardDescription>
+          Apps such as Claude that you've allowed to work with a business as you. Disconnecting
+          takes effect on the app's next request.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        {grants.isPending ? (
+          <Loading rows={2} />
+        ) : (
+          <ul className="flex flex-col divide-y rounded-md border">
+            {grants.data?.map((g) => (
+              <li key={g.id} className="flex items-center gap-3 p-3 text-sm">
+                <PlugZap className="size-4 text-muted-foreground" />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-medium">
+                    {g.clientName ?? 'Unnamed app'} · {g.tenantName ?? 'Unknown business'}
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    {g.scopes.includes('tala:write') ? 'Read and write' : 'Read only'} · connected{' '}
+                    {when(g.connectedAt)} · last used {when(g.lastUsedAt)}
+                  </div>
+                </div>
+                <Confirm
+                  trigger={
+                    <Button size="sm" variant="ghost">
+                      Disconnect
+                    </Button>
+                  }
+                  title={`Disconnect ${g.clientName ?? 'this app'}?`}
+                  description={`It loses access to ${g.tenantName ?? 'the business'} straight away.`}
+                  confirmLabel="Disconnect"
+                  destructive
+                  onConfirm={() => revoke.mutate(g.id)}
+                />
+              </li>
+            ))}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
 export function Account() {
   const { auth, config } = useApp()
   const password = config.auth.mode === 'better-auth' && config.auth.methods.password
@@ -295,6 +376,7 @@ export function Account() {
         <PinCard />
         {password && <PasswordCard />}
         {auth.mode === 'better-auth' && <SessionsCard />}
+        {auth.mode === 'better-auth' && <ConnectedAppsCard />}
       </PageBody>
     </>
   )

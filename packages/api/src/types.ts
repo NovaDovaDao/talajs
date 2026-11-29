@@ -21,6 +21,16 @@ export interface Identity {
   emailVerified?: boolean
   /** Display name, when the identity source provides one. */
   name?: string
+  /**
+   * Delegated access (e.g. an OAuth token for an MCP client) is bound to one tenant: other
+   * tenants answer 404, and routes outside a tenant refuse writes.
+   */
+  tenantId?: string
+  /**
+   * Delegated scopes. Without `tala:write`, only reads (GET) are allowed. The caller's role still
+   * applies on top: scopes narrow what a person can do, never widen it.
+   */
+  scopes?: readonly string[]
 }
 
 export interface TerminalIdentity {

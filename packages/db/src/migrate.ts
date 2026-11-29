@@ -110,6 +110,17 @@ function verify(migrations: Migration[], applied: Awaited<ReturnType<typeof read
   }
 }
 
+const UTC_ZONES = new Set(['UTC', 'Etc/UTC', 'GMT', 'Etc/GMT', 'Universal', 'Zulu'])
+
+/**
+ * Prisma's Postgres adapters send and read timestamps as UTC without an offset, which is only
+ * correct when the session time zone is UTC (the default on Neon and most hosted Postgres).
+ */
+export const timeZoneWarning = (tz: string) =>
+  `warning: this database's sessions use the time zone "${tz}", not UTC. Tala's timestamps ` +
+  'would be stored shifted by the offset. Set it once with: ' +
+  "ALTER DATABASE <your database> SET timezone TO 'UTC' (see the @talajs/db README)."
+
 /** Apply all pending migrations. Returns the names of migrations applied by this call. */
 export async function migrate(options: MigrateOptions): Promise<string[]> {
   const log = options.log ?? (() => {})
@@ -136,6 +147,9 @@ export async function migrate(options: MigrateOptions): Promise<string[]> {
       }
     }
     log(pending.length === 0 ? 'up to date' : `applied ${pending.length} migration(s)`)
+    const zone = await client.query<{ tz: string }>("SELECT current_setting('TimeZone') AS tz")
+    const tz = zone.rows[0]?.tz ?? ''
+    if (!UTC_ZONES.has(tz)) log(timeZoneWarning(tz))
     return pending.map((m) => m.name)
   })
 }

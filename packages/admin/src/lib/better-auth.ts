@@ -31,9 +31,38 @@ export interface AuthUser {
   emailVerified: boolean
 }
 
-/** An absolute URL inside the admin, for links that come back here (emails, redirects). */
+/**
+ * An absolute URL for links that come back here (emails, redirects): admin paths are resolved
+ * against the admin, absolute URLs (e.g. an OAuth authorize URL) are kept.
+ */
 export const adminUrl = (path: string) =>
-  new URL(path.replace(/^\//, ''), new URL(basePath(), location.origin)).href
+  /^https?:\/\//.test(path)
+    ? path
+    : new URL(path.replace(/^\//, ''), new URL(basePath(), location.origin)).href
+
+export interface OAuthBusiness {
+  tenantId: string
+  tenantName: string
+  role: 'OWNER' | 'MANAGER' | 'STAFF'
+}
+
+export interface OAuthGrant {
+  id: string
+  clientName: string | null
+  clientUri: string | null
+  tenantId: string | null
+  tenantName: string | null
+  scopes: string[]
+  connectedAt: string
+  lastUsedAt: string | null
+}
+
+export interface OAuthClientInfo {
+  client_id: string
+  client_name?: string
+  client_uri?: string
+  logo_uri?: string
+}
 
 export function createAuthClient(baseURL: string) {
   const base = new URL(baseURL.replace(/\/?$/, '/'), document.baseURI)
@@ -92,6 +121,34 @@ export function createAuthClient(baseURL: string) {
     /** Sign out everywhere, this browser included. */
     revokeSessions: () => call('POST', '/revoke-sessions', {}),
     signOut: () => call('POST', '/sign-out', {}),
+
+    // OAuth authorization (MCP clients such as Claude)
+    /** The authorize URL to return to after signing in, from the signed query on the sign-in page. */
+    authorizeUrl: (signedQuery: string) => {
+      const params = new URLSearchParams(signedQuery)
+      for (const key of ['exp', 'sig', 'ba_iat', 'ba_param']) params.delete(key)
+      return new URL(`oauth2/authorize?${params}`, base).href
+    },
+    oauthBusinesses: () =>
+      call<{ businesses: OAuthBusiness[]; chosenTenantId: string | null }>(
+        'GET',
+        '/tala/oauth-business',
+      ),
+    chooseBusiness: (tenantId: string) => call('POST', '/tala/oauth-business', { tenantId }),
+    oauthContinue: (signedQuery: string) =>
+      call<{ url: string }>('POST', '/oauth2/continue', {
+        postLogin: true,
+        oauth_query: signedQuery,
+      }),
+    oauthClient: (clientId: string) =>
+      call<OAuthClientInfo>(
+        'GET',
+        `/oauth2/public-client?client_id=${encodeURIComponent(clientId)}`,
+      ),
+    oauthGrants: () => call<{ grants: OAuthGrant[] }>('GET', '/tala/oauth-grants'),
+    revokeOAuthGrant: (id: string) => call('POST', '/tala/oauth-grants', { revoke: id }),
+    oauthConsent: (accept: boolean, signedQuery: string) =>
+      call<{ url: string }>('POST', '/oauth2/consent', { accept, oauth_query: signedQuery }),
   }
 }
 

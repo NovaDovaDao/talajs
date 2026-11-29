@@ -139,6 +139,7 @@ export async function updateTenant(ctx: TenantContext, input: UpdateTenant) {
       UPDATE tala.tenant SET
         name = COALESCE(${input.name ?? null}, name),
         pin_length = COALESCE(${input.pinLength ?? null}::smallint, pin_length),
+        write_approval = COALESCE(${input.writeApproval ?? null}::tala.write_approval, write_approval),
         updated_at = now()
       WHERE id = ${ctx.tenantId}::uuid`
     await audit(tx, ctx.tenantId, {
