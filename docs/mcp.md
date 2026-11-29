@@ -56,6 +56,7 @@ export default {
 From then on Claude refreshes its access itself:
 - Access tokens last 15 minutes. Refresh tokens last 30 days and rotate on every use.
 - Signing out of Tala does **not** disconnect Claude. Disconnect it under **Your account → Connected apps**, which takes effect on Claude's next request.
+- **Owners** see every app connected to the business, by whom, and when it was last used, under **Team → Connected apps**. They can disconnect any of them; the person stays on the team. Connecting and disconnecting are recorded in **Activity**.
 - A connection also stops working at once if the person is removed from the business. If they're demoted, it continues with the lower role.
 
 ## 3. Tools

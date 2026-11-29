@@ -1,4 +1,5 @@
 import { oauthProvider } from '@better-auth/oauth-provider'
+import { uuidv7 } from '@talajs/contracts'
 import type { TalaDb } from '@talajs/db'
 import { APIError } from 'better-auth'
 
@@ -183,6 +184,49 @@ export async function cleanupOAuthClients(db: TalaDb, { olderThanHours = 24 } = 
   return result.count
 }
 
+/** Record a connection change in the business's audit log (visible under Activity). */
+async function auditConnection(
+  db: TalaDb,
+  userId: string,
+  action: 'connection.created' | 'connection.revoked',
+  consent: { id: string; clientId: string; referenceId: string | null; scopes: string[] },
+) {
+  if (!consent.referenceId) return
+  const [user, client] = await Promise.all([
+    db.client.authUser.findUnique({ where: { id: userId }, select: { email: true } }),
+    db.client.authOAuthClient.findUnique({
+      where: { clientId: consent.clientId },
+      select: { name: true },
+    }),
+  ])
+  await db.client.auditLog.create({
+    data: {
+      id: uuidv7(),
+      tenantId: consent.referenceId,
+      actor: `${SUBJECT_PREFIX}${userId}`,
+      action,
+      subjectType: 'connection',
+      subjectId: consent.id,
+      details: {
+        clientName: client?.name ?? null,
+        clientId: consent.clientId,
+        email: user?.email ?? null,
+        scopes: consent.scopes.filter((s) => s.startsWith('tala:')),
+      },
+    },
+  })
+}
+
+/** After a person allows an app: log the connection in that business. */
+export async function auditLatestConsent(db: TalaDb, userId: string) {
+  const consent = await db.client.authOAuthConsent.findFirst({
+    where: { userId },
+    orderBy: { updatedAt: 'desc' },
+    select: { id: true, clientId: true, referenceId: true, scopes: true },
+  })
+  if (consent) await auditConnection(db, userId, 'connection.created', consent)
+}
+
 /** A person's connected apps: one per client and business they consented to. */
 export async function listGrants(db: TalaDb, userId: string) {
   const consents = await db.client.authOAuthConsent.findMany({
@@ -230,7 +274,7 @@ export async function listGrants(db: TalaDb, userId: string) {
 export async function revokeGrant(db: TalaDb, userId: string, consentId: string) {
   const consent = await db.client.authOAuthConsent.findFirst({
     where: { id: consentId, userId },
-    select: { clientId: true, referenceId: true },
+    select: { id: true, clientId: true, referenceId: true, scopes: true },
   })
   if (!consent) return false
   const where = { userId, clientId: consent.clientId, referenceId: consent.referenceId }
@@ -239,5 +283,6 @@ export async function revokeGrant(db: TalaDb, userId: string, consentId: string)
     db.client.authOAuthRefreshToken.deleteMany({ where }),
     db.client.authOAuthConsent.deleteMany({ where }),
   ])
+  await auditConnection(db, userId, 'connection.revoked', consent)
   return true
 }

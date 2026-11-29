@@ -507,6 +507,15 @@ Design: [`docs/design/mcp.md`](design/mcp.md). Guide: [`docs/mcp.md`](mcp.md).
   - Test databases are now pinned to UTC, and `tala-db migrate` warns about any other zone.
   - A connection-level fix (forcing UTC per session) is left open: it needs checking against Hyperdrive's pooling.
 
+### MCP, phase 3 results (2026-11-29)
+
+- 0.2.1 shipped phases 1 and 2 together (connect, read, proposals).
+- **Phase 3, the owner's view:**
+  - `GET` and `DELETE /v1/tenants/{id}/connections` (owners), with every query filtered on the grant's business;
+  - `connection.created` (on consent) and `connection.revoked` (by the owner or the person) in the audit log;
+  - a Connected apps section on the Team page, and the labels in Activity.
+- **Verified in workerd:** an owner lists and disconnects a manager's Claude connection, the token dies at once, the manager stays a member, and another business can't touch it.
+
 ---
 
 ## 8. Open items for the maintainer

@@ -4,6 +4,7 @@ import {
   AcceptInvitation,
   AuditEntry,
   AuditListQuery,
+  Connection,
   CreateInvitation,
   CreateMembership,
   CreateTenant,
@@ -25,6 +26,7 @@ import {
 } from '@talajs/contracts'
 import { z } from 'zod'
 import { listAudit } from '../domain/audit.js'
+import { listConnections, revokeConnection } from '../domain/connections.js'
 import {
   acceptInvitation,
   createInvitation,
@@ -353,6 +355,46 @@ export function registerTenancyRoutes<E>(app: TalaApp<E>, settings: TeamSettings
       responses: { 200: json(Invitation, 'The invitation'), ...errorResponses },
     }),
     async (c) => send(c, Invitation, await revokeInvitation(tenantOf(c), c.req.valid('param').id)),
+  )
+
+  app.openapi(
+    createRoute({
+      method: 'get',
+      path: tenantPath('/connections'),
+      tags: ['Team'],
+      summary: 'Apps connected to this business',
+      description:
+        'Every OAuth grant for this business (MCP clients such as Claude): who connected it, the app, its scopes, and when it was last used. Owners only.',
+      request: { params: TenantParams },
+      responses: {
+        200: json(z.object({ data: z.array(Connection) }), 'The connections'),
+        ...errorResponses,
+      },
+    }),
+    async (c) => {
+      requireRole(c, 'OWNER')
+      return send(c, z.object({ data: z.array(Connection) }), {
+        data: await listConnections(tenantOf(c)),
+      })
+    },
+  )
+
+  app.openapi(
+    createRoute({
+      method: 'delete',
+      path: tenantPath('/connections/{id}'),
+      tags: ['Team'],
+      summary: "Disconnect someone's app",
+      description:
+        'Removes the grant and all its tokens: the app stops working on its next request and has to ask again. The person stays on the team. Owners only.',
+      request: { params: TenantResourceParams },
+      responses: { 204: { description: 'Disconnected' }, ...errorResponses },
+    }),
+    async (c) => {
+      requireRole(c, 'OWNER')
+      await revokeConnection(tenantOf(c), c.req.valid('param').id)
+      return c.body(null, 204)
+    },
   )
 
   app.openapi(

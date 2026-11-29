@@ -31,6 +31,8 @@ const ACTION: Record<string, string> = {
   'proposal.applied': 'Applied',
   'proposal.discarded': 'Discarded',
   'proposal.failed': 'Failed to apply',
+  'connection.created': 'Connected an app',
+  'connection.revoked': 'Disconnected an app',
 }
 
 const when = (iso: string) =>
@@ -41,6 +43,9 @@ const when = (iso: string) =>
 function detail(e: AuditEntry) {
   const d = e.details as Record<string, unknown>
   if (typeof d.summary === 'string') return d.summary
+  if (typeof d.clientName === 'string') {
+    return `${d.clientName}${typeof d.email === 'string' ? ` (${d.email})` : ''}`
+  }
   if (typeof d.email === 'string') return d.email
   if (typeof d.role === 'string') return d.role.toLowerCase()
   return ''
@@ -86,7 +91,8 @@ export function Activity() {
                     <TableCell>{who.get(e.actor) ?? e.actor}</TableCell>
                     <TableCell>
                       {ACTION[e.action] ?? e.action}
-                      {(e.details as { clientId?: unknown }).clientId
+                      {(e.details as { clientId?: unknown }).clientId &&
+                      !e.action.startsWith('connection.')
                         ? ' (via a connected app)'
                         : ''}
                     </TableCell>

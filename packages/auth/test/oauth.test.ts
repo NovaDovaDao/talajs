@@ -368,3 +368,64 @@ describe('connected apps', () => {
     ).toEqual([])
   })
 })
+
+describe("the owner's view of connected apps", () => {
+  it('lists every connection to the business and disconnects any of them', async () => {
+    const person = await member(1)
+    const tenant = person.tenants[0] as string
+    const tokens = await connect(person)
+    const base = `/tala/v1/tenants/${tenant}`
+
+    const list = await req('GET', `${base}/connections`, { bearer: SERVICE })
+    expect(list.status).toBe(200)
+    expect(list.json.data).toMatchObject([
+      {
+        person: { email: person.email },
+        clientName: 'Claude',
+        scopes: ['tala:read', 'tala:write'],
+      },
+    ])
+    expect(list.json.data[0].lastUsedAt).toBeTruthy()
+    // Owners only: the manager who connected it can't list everyone's.
+    expect((await req('GET', `${base}/connections`, { cookie: person.cookie })).status).toBe(403)
+
+    // Another business can't reach this connection.
+    const other = await member(1)
+    const otherBase = `/tala/v1/tenants/${other.tenants[0]}`
+    expect(
+      (await req('DELETE', `${otherBase}/connections/${list.json.data[0].id}`, { bearer: SERVICE }))
+        .status,
+    ).toBe(404)
+
+    expect(
+      (await req('DELETE', `${base}/connections/${list.json.data[0].id}`, { bearer: SERVICE }))
+        .status,
+    ).toBe(204)
+    expect(await resolve(tokens.access_token)).toBeNull()
+    expect((await req('GET', `${base}/connections`, { bearer: SERVICE })).json.data).toEqual([])
+    // The person is still a member.
+    expect((await req('GET', `${base}/items`, { cookie: person.cookie })).status).toBe(200)
+
+    const log = await req('GET', `${base}/audit-log`, { bearer: SERVICE })
+    const actions = log.json.data.map((e: { action: string }) => e.action)
+    expect(actions.slice(0, 2)).toEqual(['connection.revoked', 'connection.created'])
+    expect(log.json.data[1].details).toMatchObject({ clientName: 'Claude', email: person.email })
+  })
+
+  it('logs a person disconnecting their own app', async () => {
+    const person = await member(1)
+    await connect(person)
+    const grants = await req('GET', '/tala/auth/tala/oauth-grants', { cookie: person.cookie })
+    await req('POST', '/tala/auth/tala/oauth-grants', {
+      cookie: person.cookie,
+      body: { revoke: grants.json.grants[0].id },
+    })
+    const log = await req('GET', `/tala/v1/tenants/${person.tenants[0]}/audit-log`, {
+      bearer: SERVICE,
+    })
+    expect(log.json.data[0]).toMatchObject({
+      action: 'connection.revoked',
+      actor: expect.stringMatching(/^ba:/),
+    })
+  })
+})

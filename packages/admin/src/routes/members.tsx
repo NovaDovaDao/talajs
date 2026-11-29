@@ -1,4 +1,10 @@
-import type { Invitation, MemberRole, Membership, SentInvitation } from '@talajs/contracts'
+import type {
+  Connection,
+  Invitation,
+  MemberRole,
+  Membership,
+  SentInvitation,
+} from '@talajs/contracts'
 import { Mail, Pencil, Plus, Send, Users } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
@@ -26,7 +32,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { useAction, useAll } from '@/lib/queries'
+import { useAction, useAll, useResource } from '@/lib/queries'
 import { useTenant } from '@/lib/session'
 
 const ROLES: { value: MemberRole; label: string; hint: string }[] = [
@@ -295,6 +301,77 @@ function MemberDialog({ member, trigger }: { member?: Membership; trigger: React
   )
 }
 
+/** Owners: every app connected to this business (Claude and other MCP clients). */
+function Connections() {
+  const connections = useResource<{ data: Connection[] }>('/connections')
+  const revoke = useAction(
+    (id: string, { api, tenant }) => api.del(tenant.path(`/connections/${id}`)),
+    { success: 'Disconnected. The app has to ask again before it can do anything.' },
+  )
+  const when = (iso: string | null) =>
+    iso
+      ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(
+          new Date(iso),
+        )
+      : 'never'
+  if (connections.isPending || connections.error) return null
+  return (
+    <section className="flex flex-col gap-2">
+      <h2 className="font-heading text-sm font-semibold">Connected apps</h2>
+      <p className="text-sm text-muted-foreground">
+        Apps such as Claude that people have connected to this business. Each acts as the person who
+        connected it, with their role. Disconnecting ends the app's access at once; the person stays
+        on the team.
+      </p>
+      {connections.data.data.length === 0 ? (
+        <p className="text-sm text-muted-foreground">None.</p>
+      ) : (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>App</TableHead>
+              <TableHead>Connected by</TableHead>
+              <TableHead>Access</TableHead>
+              <TableHead>Last used</TableHead>
+              <TableHead />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {connections.data.data.map((c) => (
+              <TableRow key={c.id}>
+                <TableCell className="font-medium">{c.clientName ?? 'Unnamed app'}</TableCell>
+                <TableCell>{c.person.name ?? c.person.email}</TableCell>
+                <TableCell>
+                  {c.scopes.includes('tala:write') ? 'Read and write' : 'Read only'}
+                </TableCell>
+                <TableCell className="text-sm text-muted-foreground">
+                  {when(c.lastUsedAt)}
+                </TableCell>
+                <TableCell>
+                  <div className="flex justify-end">
+                    <Confirm
+                      trigger={
+                        <Button size="sm" variant="ghost">
+                          Disconnect
+                        </Button>
+                      }
+                      title={`Disconnect ${c.clientName ?? 'this app'}?`}
+                      description={`${c.person.name ?? c.person.email} keeps their place on the team; the app loses access straight away.`}
+                      confirmLabel="Disconnect"
+                      destructive
+                      onConfirm={() => revoke.mutate(c.id)}
+                    />
+                  </div>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+    </section>
+  )
+}
+
 export function Members() {
   const tenant = useTenant()
   const members = useAll<Membership>('/memberships')
@@ -414,6 +491,7 @@ export function Members() {
             </TableBody>
           </Table>
         )}
+        {isOwner && <Connections />}
       </PageBody>
     </>
   )

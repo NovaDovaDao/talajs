@@ -63,7 +63,8 @@ createTalaApp<Env>({
   - Re-sending issues a new link. Without a mailer, the response includes the link for you to share.
 - **Self-serve businesses.** With `allowSelfServeTenants`, a person with a verified email may `POST /v1/tenants` without `ownerSubject` and becomes its owner, up to `maxTenantsPerPerson` (default 3).
 - **Register PINs.** `PUT …/memberships/{id}/pin { pin }` works for your own PIN, a manager resetting staff, or an owner for anyone. Registers check PINs at `POST …/sync/pin`. See [`docs/sync-protocol.md`](../../docs/sync-protocol.md) §6 for the lockout and why PINs only attribute offline.
-- **Audit log.** `GET …/audit-log` lists invitations, membership changes, PINs and settings changes, newest first.
+- **Connected apps.** `GET …/connections` lists the OAuth grants for the business (MCP clients such as Claude, from `@talajs/auth`): who connected each, the app, its scopes, and when it was last used. `DELETE …/connections/{id}` disconnects one at once. Owners only.
+- **Audit log.** `GET …/audit-log` lists invitations, membership changes, PINs, settings, assistant proposals and app connections, newest first. Managers and owners.
 
 ## Conventions
 

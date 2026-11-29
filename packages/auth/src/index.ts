@@ -13,6 +13,7 @@ import { prismaAdapter } from 'better-auth/adapters/prisma'
 import { bearer, magicLink } from 'better-auth/plugins'
 import { type AuthEmailData, renderAuthEmail } from './emails.js'
 import {
+  auditLatestConsent,
   businessesOf,
   chosenBusiness,
   listGrants,
@@ -285,6 +286,19 @@ export function createTalaAuth<E>(options: TalaAuthOptions<E>) {
         }
         if (path === `${basePath}/tala/oauth-grants`) {
           return await oauthGrants(request, env, db, instance)
+        }
+        if (path === `${basePath}/oauth2/consent` && request.method === 'POST') {
+          // Let the provider decide; then record an accepted connection in the business's log.
+          const body = (await request
+            .clone()
+            .json()
+            .catch(() => null)) as { accept?: unknown } | null
+          const response = await instance.handler(request)
+          if (response.ok && body?.accept === true) {
+            const session = await instance.api.getSession({ headers: request.headers })
+            if (session) await auditLatestConsent(db, session.user.id)
+          }
+          return response
         }
         return await instance.handler(request)
       } finally {

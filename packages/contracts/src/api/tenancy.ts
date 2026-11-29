@@ -218,6 +218,25 @@ export const StaffMember = z
   .meta({ id: 'StaffMember' })
 export type StaffMember = z.infer<typeof StaffMember>
 
+// ── connected apps (OAuth grants for MCP clients) ───────────────────────────
+
+export const Connection = z
+  .object({
+    /** The grant (consent) id. */
+    id: Id,
+    /** Who connected it. */
+    person: z.object({ email: z.string(), name: z.string().nullable() }),
+    /** As the app describes itself. */
+    clientName: z.string().nullable(),
+    clientId: z.string(),
+    /** `tala:read`, and `tala:write` when it may propose changes. */
+    scopes: z.array(z.string()),
+    connectedAt: Timestamp,
+    lastUsedAt: Timestamp.nullable(),
+  })
+  .meta({ id: 'Connection' })
+export type Connection = z.infer<typeof Connection>
+
 // ── audit log ───────────────────────────────────────────────────────────────
 
 export const AuditAction = z.enum([
@@ -238,6 +257,8 @@ export const AuditAction = z.enum([
   'proposal.applied',
   'proposal.discarded',
   'proposal.failed',
+  'connection.created',
+  'connection.revoked',
 ])
 export type AuditAction = z.infer<typeof AuditAction>
 
