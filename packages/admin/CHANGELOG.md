@@ -1,5 +1,23 @@
 # @talajs/admin
 
+## 0.2.1
+
+### Patch Changes
+
+- fb95937: Connect Claude (and other MCP clients) to a business, read-only for now.
+  
+  - New `@talajs/mcp`: `createTalaMcp` serves a stateless remote MCP server (Streamable HTTP, protocol 2025-11-25) with read tools: business overview, categories, items, modifier groups, stock levels, sales summary, modifier usage and orders. Tools run as the person through the REST API, so they can never reach more than the person can in the admin. `talaWellKnown` serves the OAuth discovery documents from the origin root. Tool definitions are also exported from `@talajs/mcp/tools`, independent of MCP.
+  - `@talajs/auth`: `createTalaAuth({ oauth })` turns the deployment into an OAuth 2.1 authorization server for MCP clients, using `@better-auth/oauth-provider` 1.7.27 (no Better Auth upgrade): dynamic client registration, PKCE, opaque 15-minute access tokens bound to the MCP URL and to one business, and 30-day rotating refresh tokens. Also `resolveAccessToken` and `cleanupOAuthClients`. Each grant is for exactly one business, chosen while connecting.
+  - `@talajs/api`: `?q=` name search on items, stock levels, modifier groups and categories; `GET /reports/sales` and `GET /reports/modifier-usage`; identities can be bound to one tenant and to read-only scopes.
+  - `@talajs/admin`: the sign-in, business choice and consent screens for connecting an app, and Connected apps (with Disconnect) on the account page.
+  - Migration `0003_mcp`: run `tala-db migrate`.
+- 457c756: Assistants can propose changes, applied only once a person confirms.
+  
+  - `@talajs/mcp`: write tools `propose_stock_adjustment` (staff), `propose_item_change`, `propose_modifier_group_change` and `propose_category_change` (managers), plus `get_proposal`, `apply_proposal` and `discard_proposal`. Each proposal is one change with a before/after diff. Applying checks the person, the 15-minute expiry, their current role, and that the target hasn't changed since. It's idempotent.
+  - `@talajs/api`: `/v1/tenants/{id}/proposals` (create, list, get, approve, apply, discard), with every step in the audit log. Tenants gain `writeApproval` (`CHAT` or `ADMIN`): with `ADMIN`, a proposal applies only after its author approves it in the admin, which a connected app can never do. Managers can now read the audit log.
+  - `@talajs/admin`: Assistant changes (your proposals, the approve page, and the owner's approval setting) and Activity (the audit log, for managers and owners).
+  - `@talajs/db`: migration `0004_proposals`: run `tala-db migrate`. `tala-db migrate` now warns when the database's sessions aren't in UTC. Prisma's Postgres adapters store timestamps shifted by the offset otherwise; see the `@talajs/db` README.
+
 ## 0.2.0
 
 ### Minor Changes
