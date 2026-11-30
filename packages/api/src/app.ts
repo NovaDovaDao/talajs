@@ -15,6 +15,7 @@ import { registerCatalogRoutes } from './routes/catalog.js'
 import { registerCustomerRoutes } from './routes/customers.js'
 import { registerInventoryRoutes } from './routes/inventory.js'
 import { registerOrderRoutes } from './routes/orders.js'
+import { registerCheckoutRoutes, registerPaymentRoutes } from './routes/payments.js'
 import { registerProposalRoutes } from './routes/proposals.js'
 import { registerReportRoutes } from './routes/reports.js'
 import { registerPairingRoute, registerSyncRoutes } from './routes/sync.js'
@@ -46,6 +47,12 @@ export interface TalaAppOptions<E> {
   auth: AuthAdapter<E> | AuthAdapter<E>[]
   /** Card, crypto or other processors. Cash is built in. */
   payments?: Configurable<readonly PaymentAdapter[], E>
+  /**
+   * Encrypts payment module secrets (e.g. a wallet key) at rest: 32 random bytes, base64
+   * (`openssl rand -base64 32`), e.g. `(env) => env.TALA_ENCRYPTION_KEY`. Required by modules
+   * that store a secret. Keep it safe: without it those secrets can't be read.
+   */
+  encryptionKey?: Configurable<string, E>
   /**
    * Queue for domain events (order completed, refunds, …), e.g. `(env) => env.TALA_EVENTS`.
    * Consume it with `createTalaConsumer`. Without a queue, events still land in the outbox.
@@ -95,6 +102,12 @@ export function createTalaApp<E = unknown>(options: TalaAppOptions<E>) {
   // Unauthenticated routes, registered first so the auth middleware below never runs for them.
   app.use('/v1/terminal/pair', dbMiddleware(options.db))
   registerPairingRoute(app)
+  const paymentOptions = {
+    ...(options.payments ? { payments: options.payments } : {}),
+    ...(options.encryptionKey ? { encryptionKey: options.encryptionKey } : {}),
+  }
+  app.use('/v1/checkout/*', dbMiddleware(options.db), publishEvents(options.events?.queue))
+  registerCheckoutRoutes(app, paymentOptions)
   if (options.invitations) {
     app.on('GET', '/v1/invitations/:token{tala_i_[A-Za-z0-9_-]+}', dbMiddleware(options.db))
     registerInvitationPreviewRoute(app)
@@ -119,8 +132,8 @@ export function createTalaApp<E = unknown>(options: TalaAppOptions<E>) {
     publishEvents(options.events?.queue),
     authenticate(adapters),
   )
-  app.use('/v1/tenants/:tenantId', tenantMiddleware<E>(options.payments))
-  app.use('/v1/tenants/:tenantId/*', tenantMiddleware<E>(options.payments))
+  app.use('/v1/tenants/:tenantId', tenantMiddleware<E>(paymentOptions))
+  app.use('/v1/tenants/:tenantId/*', tenantMiddleware<E>(paymentOptions))
 
   registerTenancyRoutes(app, team)
   registerCatalogRoutes(app)
@@ -130,6 +143,7 @@ export function createTalaApp<E = unknown>(options: TalaAppOptions<E>) {
   registerSyncRoutes(app)
   registerReportRoutes(app)
   registerProposalRoutes(app)
+  registerPaymentRoutes(app)
 
   if (options.openapi ?? true) {
     app.openAPIRegistry.registerComponent('securitySchemes', 'bearer', {

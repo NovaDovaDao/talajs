@@ -62,6 +62,10 @@ export const ErrorCode = z.enum([
   'approval_required',
   /** The thing a proposal changes was changed by someone else since; propose again. */
   'target_changed',
+  /** The payment module isn't set up, is disabled, or needs funds. */
+  'payment_unavailable',
+  /** A wallet doesn't hold enough to pay or refund; the message says how much is missing. */
+  'insufficient_funds',
   'internal_error',
 ])
 export type ErrorCode = z.infer<typeof ErrorCode>

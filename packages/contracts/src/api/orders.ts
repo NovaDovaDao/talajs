@@ -80,6 +80,15 @@ export const Payment = z
     externalId: z.string().nullable(),
     asset: z.string().nullable(),
     failureReason: z.string().nullable(),
+    /**
+     * For payments the customer completes (a QR code or link): the token for the checkout page.
+     * Show `<admin>/pay/<checkoutToken>` as a QR code while the payment is `PENDING`.
+     */
+    checkoutToken: z.string().nullable(),
+    /** An unpaid checkout is canceled after this. */
+    expiresAt: Timestamp.nullable(),
+    /** Who paid, when the provider reports it (e.g. a wallet address). */
+    payer: z.string().nullable(),
     createdAt: Timestamp,
     updatedAt: Timestamp,
   })
@@ -98,6 +107,8 @@ export const Refund = z
     reason: z.string(),
     status: RefundStatus,
     externalId: z.string().nullable(),
+    /** Why it failed, e.g. not enough funds in the refund wallet: add funds and try again. */
+    failureReason: z.string().nullable(),
     /** Lines being refunded, for reporting and restock. */
     lineIds: z.array(Id),
     restock: z.boolean(),
@@ -252,6 +263,8 @@ export const CreatePayment = z
     id: Id.optional(),
     expectedVersion: ExpectedVersion,
     method: PaymentMethod,
+    /** Which payment module, when several handle the method (see `/payment-modules`). */
+    provider: z.string().min(1).max(64).optional(),
     amountMinor: MinorUnits.refine((n) => n > 0, 'Amount must be > 0'),
     tipMinor: NonNegativeMinorUnits.default(0),
   })

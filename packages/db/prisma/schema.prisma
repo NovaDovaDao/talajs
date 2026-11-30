@@ -38,17 +38,17 @@ datasource db {
 // ───────────────────────────── tenancy & access ─────────────────────────────
 
 model Tenant {
-  id              String    @id @db.Uuid
+  id              String        @id @db.Uuid
   name            String
-  slug            String    @unique
-  defaultCurrency String    @map("default_currency") @db.Char(3)
+  slug            String        @unique
+  defaultCurrency String        @map("default_currency") @db.Char(3)
   /// Digits in a staff PIN (4–6).
-  pinLength       Int       @default(4) @map("pin_length") @db.SmallInt
+  pinLength       Int           @default(4) @map("pin_length") @db.SmallInt
   /// How changes proposed by an AI assistant (MCP) are confirmed.
   writeApproval   WriteApproval @default(CHAT) @map("write_approval")
-  disabledAt      DateTime? @map("disabled_at") @db.Timestamptz(3)
-  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  disabledAt      DateTime?     @map("disabled_at") @db.Timestamptz(3)
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   stores          Store[]
   memberships     Membership[]
@@ -109,11 +109,11 @@ enum MemberRole {
 }
 
 model Membership {
-  id        String     @id @db.Uuid
-  tenantId  String     @map("tenant_id") @db.Uuid
+  id          String     @id @db.Uuid
+  tenantId    String     @map("tenant_id") @db.Uuid
   /// Identity-provider subject (or verified email for Cloudflare Access).
-  subject   String
-  role      MemberRole
+  subject     String
+  role        MemberRole
   /// Empty = all stores.
   storeIds    String[]   @default([]) @map("store_ids") @db.Uuid
   /// Lower-cased verified email, when the identity source provides one.
@@ -631,6 +631,12 @@ model Payment {
   /// Crypto asset, e.g. "USDC".
   asset         String?
   failureReason String?       @map("failure_reason")
+  /// Customer-completed payments (QR code, link): the random token in the customer's link.
+  checkoutToken String?       @unique @map("checkout_token")
+  /// An unpaid checkout is canceled after this.
+  expiresAt     DateTime?     @map("expires_at") @db.Timestamptz(3)
+  /// Who paid, when the provider reports it (e.g. the wallet address), for refunds.
+  payer         String?
   createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -655,20 +661,22 @@ enum RefundStatus {
 }
 
 model Refund {
-  id          String       @id @db.Uuid
-  tenantId    String       @map("tenant_id") @db.Uuid
-  paymentId   String       @map("payment_id") @db.Uuid
-  amountMinor Int          @map("amount_minor")
-  currency    String       @db.Char(3)
-  reason      String
-  status      RefundStatus @default(PENDING)
-  externalId  String?      @map("external_id")
+  id            String       @id @db.Uuid
+  tenantId      String       @map("tenant_id") @db.Uuid
+  paymentId     String       @map("payment_id") @db.Uuid
+  amountMinor   Int          @map("amount_minor")
+  currency      String       @db.Char(3)
+  reason        String
+  status        RefundStatus @default(PENDING)
+  externalId    String?      @map("external_id")
+  /// Why a refund failed, e.g. not enough funds in the refund wallet.
+  failureReason String?      @map("failure_reason")
   /// Optional: lines being refunded (for restock and reporting).
-  lineIds     String[]     @default([]) @map("line_ids") @db.Uuid
-  restock     Boolean      @default(false)
-  actor       String
-  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+  lineIds       String[]     @default([]) @map("line_ids") @db.Uuid
+  restock       Boolean      @default(false)
+  actor         String
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   payment Payment @relation(fields: [tenantId, paymentId], references: [tenantId, id], onDelete: Restrict)
 
@@ -695,6 +703,10 @@ model PaymentAccount {
   provider          String
   externalAccountId String               @map("external_account_id")
   status            PaymentAccountStatus @default(PENDING)
+  /// The adapter's public settings, e.g. the receiving wallet address.
+  config            Json                 @default("{}")
+  /// The adapter's secrets, AES-GCM encrypted with the deployment's encryption key. Never returned.
+  credentials       String?
   createdAt         DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt         DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -980,16 +992,16 @@ model AuthUser {
 }
 
 model AuthSession {
-  id        String   @id @db.Uuid
-  userId    String   @map("user_id") @db.Uuid
-  token     String   @unique
-  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
-  ipAddress String?  @map("ip_address")
-  userAgent String?  @map("user_agent")
+  id             String   @id @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  token          String   @unique
+  expiresAt      DateTime @map("expires_at") @db.Timestamptz(3)
+  ipAddress      String?  @map("ip_address")
+  userAgent      String?  @map("user_agent")
   /// The business chosen while connecting an OAuth client (MCP), for the consent's referenceId.
-  activeTenantId String? @map("active_tenant_id") @db.Uuid
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  activeTenantId String?  @map("active_tenant_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   user AuthUser @relation(fields: [userId], references: [id], onDelete: Cascade)
 
