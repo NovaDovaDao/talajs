@@ -7,6 +7,7 @@ import { Invite } from './routes/invite'
 import { NotFound } from './routes/not-found'
 import { OAuthBusinessPicker, OAuthConsent, OAuthSignIn } from './routes/oauth'
 import { ForgotPassword, ResetPassword } from './routes/password'
+import { Pay } from './routes/pay'
 import { SignIn } from './routes/sign-in'
 import { TenantLayout } from './routes/tenant-layout'
 import { TenantPicker } from './routes/tenant-picker'
@@ -24,7 +25,7 @@ const page =
 
 /** Pages that work signed out: a 401 there must not bounce to sign-in. */
 export const PUBLIC_PATHS =
-  /\/(sign-in|forgot-password|reset-password|invite\/[^/]+|oauth\/(sign-in|business|consent))\/?$/
+  /\/(sign-in|forgot-password|reset-password|invite\/[^/]+|pay\/[^/]+|oauth\/(sign-in|business|consent))\/?$/
 
 export function createAppRouter() {
   return createBrowserRouter(
@@ -33,6 +34,7 @@ export function createAppRouter() {
       { path: '/forgot-password', element: <ForgotPassword /> },
       { path: '/reset-password', element: <ResetPassword /> },
       { path: '/invite/:token', element: <Invite /> },
+      { path: '/pay/:token', element: <Pay /> },
       { path: '/oauth/sign-in', element: <OAuthSignIn /> },
       { path: '/oauth/business', element: <OAuthBusinessPicker /> },
       { path: '/oauth/consent', element: <OAuthConsent /> },
@@ -86,6 +88,10 @@ export function createAppRouter() {
                 lazy: page(() => import('./routes/proposals'), 'ProposalDetail'),
               },
               { path: 'activity', lazy: page(() => import('./routes/activity'), 'Activity') },
+              {
+                path: 'payments',
+                lazy: page(() => import('./routes/payment-settings'), 'PaymentSettings'),
+              },
               { path: '*', element: <NotFound /> },
             ],
           },
