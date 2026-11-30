@@ -137,3 +137,22 @@ export async function submitCheckout(
   await settlePayment(ctx, found.orderId, found.id, result)
   return viewCheckout(ctx, found)
 }
+
+/**
+ * Cancel unpaid checkouts past their expiry, in every business (for a Cron Trigger). Their
+ * events land in the outbox and go out with `redeliverEvents`.
+ */
+export async function sweepCheckouts(db: TalaDb) {
+  const tenants = await db.client.payment.findMany({
+    where: { status: 'PENDING', expiresAt: { lt: new Date() } },
+    select: { tenantId: true },
+    distinct: ['tenantId'],
+    take: 100,
+  })
+  let canceled = 0
+  for (const { tenantId } of tenants) {
+    const ctx = checkoutContext(db, tenantId, { payments: [], encryptionKey: null, events: [] })
+    canceled += await expireCheckouts(ctx)
+  }
+  return canceled
+}
