@@ -1,0 +1,3 @@
+@import "@talajs/ui/styles.css";
+@import "../src/styles.css";
+@source "../src";

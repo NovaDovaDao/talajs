@@ -1,12 +1,5 @@
 import type { Modifier, ModifierGroup, StockLevel } from '@talajs/contracts'
-import { Pencil, Plus, SlidersHorizontal } from 'lucide-react'
-import { useState } from 'react'
-import { ArchiveButton, ArchivedBadge } from '@/components/archive'
-import { FormDialog } from '@/components/form-dialog'
-import { MoneyInput } from '@/components/money-input'
-import { PageBody, PageHeader } from '@/components/page'
-import { EmptyState, ErrorState, Loading } from '@/components/states'
-import { Button } from '@/components/ui/button'
+import { Button } from '@talajs/ui/components/button'
 import {
   Card,
   CardAction,
@@ -14,17 +7,17 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
-} from '@/components/ui/card'
-import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
+} from '@talajs/ui/components/card'
+import { Field, FieldDescription, FieldLabel } from '@talajs/ui/components/field'
+import { Input } from '@talajs/ui/components/input'
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/components/ui/select'
-import { Switch } from '@/components/ui/switch'
+} from '@talajs/ui/components/select'
+import { Switch } from '@talajs/ui/components/switch'
 import {
   Table,
   TableBody,
@@ -32,7 +25,14 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@/components/ui/table'
+} from '@talajs/ui/components/table'
+import { Pencil, Plus, SlidersHorizontal } from 'lucide-react'
+import { useState } from 'react'
+import { ArchiveButton, ArchivedBadge } from '@/components/archive'
+import { FormDialog } from '@/components/form-dialog'
+import { MoneyInput } from '@/components/money-input'
+import { PageBody, PageHeader } from '@/components/page'
+import { EmptyState, ErrorState, Loading } from '@/components/states'
 import { money } from '@/lib/format'
 import { useAction, useAll } from '@/lib/queries'
 import { useTenant } from '@/lib/session'

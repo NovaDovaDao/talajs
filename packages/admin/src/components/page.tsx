@@ -1,6 +1,6 @@
+import { Separator } from '@talajs/ui/components/separator'
+import { SidebarTrigger } from '@talajs/ui/components/sidebar'
 import type { ReactNode } from 'react'
-import { Separator } from '@/components/ui/separator'
-import { SidebarTrigger } from '@/components/ui/sidebar'
 
 export function PageHeader({
   title,

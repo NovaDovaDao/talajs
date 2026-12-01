@@ -1,0 +1,11 @@
+/* The register's own animations. Import after @talajs/ui/styles.css, and add
+   `@source` for this package's src so Tailwind sees its classes. */
+@keyframes cart-bump {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.25); }
+  100% { transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [class*="animate-[cart-bump"] { animation: none; }
+}

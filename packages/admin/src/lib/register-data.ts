@@ -1,0 +1,141 @@
+import type {
+  Category,
+  Item,
+  ModifierGroup,
+  Order,
+  OrderHeader,
+  SalesReport,
+  Store,
+  StoreItem,
+  TaxRate,
+} from '@talajs/contracts'
+import type { RegisterData } from '@talajs/register'
+import { useQueryClient } from '@tanstack/react-query'
+import { useMemo } from 'react'
+import type { Api, Query } from './api'
+import type { Page } from './queries'
+import { useApp, useTenant } from './session'
+
+/** Days of sales the favourites row looks at. */
+const FAVOURITE_DAYS = 30
+
+async function all<T>(api: Api, path: string, query: Query = {}) {
+  const out: T[] = []
+  let cursor: string | undefined
+  do {
+    const page = await api.get<Page<T>>(path, { limit: 200, ...query, cursor })
+    out.push(...page.data)
+    cursor = page.nextCursor ?? undefined
+  } while (cursor)
+  return out
+}
+
+const localDate = (date: Date, timeZone: string) =>
+  new Intl.DateTimeFormat('en-CA', { timeZone }).format(date)
+
+/**
+ * The register over the REST API, for the selected store. Sales are attributed to whoever is
+ * on the register (`staffProfileId`). Every write refreshes the admin's other screens.
+ */
+export function useOnlineRegisterData(
+  store: Store | undefined,
+  staffProfileId: string | null,
+): RegisterData | null {
+  const { api } = useApp()
+  const tenant = useTenant()
+  const client = useQueryClient()
+  return useMemo(() => {
+    if (!store) return null
+    const path = tenant.path
+    const changed = async <T>(work: Promise<T>) => {
+      const result = await work
+      void client.invalidateQueries({ queryKey: ['t', tenant.tenantId] })
+      return result
+    }
+    return {
+      key: `${tenant.tenantId}:${store.id}`,
+      cardTerminal: true,
+      async loadCatalog() {
+        const [current, items, modifierGroups, categories, taxRates, storeItems] =
+          await Promise.all([
+            api.get<Store>(path(`/stores/${store.id}`)),
+            all<Item>(api, path('/items')),
+            all<ModifierGroup>(api, path('/modifier-groups')),
+            all<Category>(api, path('/categories')),
+            all<TaxRate>(api, path('/tax-rates'), { includeArchived: true }),
+            api.get<{ data: StoreItem[] }>(path(`/stores/${store.id}/items`)),
+          ])
+        return {
+          store: current,
+          items,
+          modifierGroups,
+          categories,
+          taxRates,
+          storeItems: storeItems.data,
+        }
+      },
+      async loadFavourites() {
+        const now = new Date()
+        const report = await api.get<SalesReport>(path('/reports/sales'), {
+          storeId: store.id,
+          groupBy: 'item',
+          from: localDate(new Date(now.getTime() - FAVOURITE_DAYS * 86_400_000), store.timezone),
+          to: localDate(now, store.timezone),
+        })
+        // Rows are per variant (or item name for custom lines), most sold first.
+        return [...report.rows]
+          .sort((a, b) => Number(b.quantity ?? 0) - Number(a.quantity ?? 0))
+          .map((r) => r.key)
+      },
+      async loadOpenTabs() {
+        const page = await api.get<Page<OrderHeader>>(path('/orders'), {
+          storeId: store.id,
+          status: 'OPEN',
+          isTab: true,
+          limit: 100,
+        })
+        return page.data
+      },
+      loadOrder: (id) => api.get<Order>(path(`/orders/${id}`)),
+      openOrder: ({ id, lines, tabName }) =>
+        changed(
+          api.post<Order>(path('/orders'), {
+            id,
+            storeId: store.id,
+            source: 'ADMIN',
+            isTab: !!tabName,
+            tabName: tabName ?? null,
+            lines,
+            ...(staffProfileId ? { staffProfileId } : {}),
+          }),
+        ),
+      addLines: (order, lines) =>
+        changed(
+          api.post<Order>(path(`/orders/${order.id}/lines`), {
+            expectedVersion: order.version,
+            lines,
+          }),
+        ),
+      pay: (order, tender) =>
+        changed(
+          api.post<Order>(path(`/orders/${order.id}/payments`), {
+            id: tender.id,
+            method: tender.method,
+            amountMinor: tender.amountMinor,
+            tipMinor: tender.tipMinor,
+            expectedVersion: order.version,
+            // Cards are charged on the business's own terminal and recorded here.
+            ...(tender.method === 'CARD'
+              ? { external: true, ...(tender.reference ? { reference: tender.reference } : {}) }
+              : {}),
+          }),
+        ),
+      complete: (order) =>
+        changed(
+          api.post<Order>(path(`/orders/${order.id}/complete`), {
+            expectedVersion: order.version,
+          }),
+        ),
+    } satisfies RegisterData
+  }, [api, tenant, client, store, staffProfileId])
+}

@@ -1,20 +1,14 @@
 import type { Category, Item, TaxRate } from '@talajs/contracts'
-import { LayoutGrid, Plus } from 'lucide-react'
-import { useState } from 'react'
-import { Link, useNavigate } from 'react-router'
-import { ArchivedBadge } from '@/components/archive'
-import { PageBody, PageHeader } from '@/components/page'
-import { EmptyState, ErrorState, Loading, LoadMore } from '@/components/states'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { Badge } from '@talajs/ui/components/badge'
+import { Button } from '@talajs/ui/components/button'
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/components/ui/select'
-import { Switch } from '@/components/ui/switch'
+} from '@talajs/ui/components/select'
+import { Switch } from '@talajs/ui/components/switch'
 import {
   Table,
   TableBody,
@@ -22,7 +16,13 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@/components/ui/table'
+} from '@talajs/ui/components/table'
+import { LayoutGrid, Plus } from 'lucide-react'
+import { useState } from 'react'
+import { Link, useNavigate } from 'react-router'
+import { ArchivedBadge } from '@/components/archive'
+import { PageBody, PageHeader } from '@/components/page'
+import { EmptyState, ErrorState, Loading, LoadMore } from '@/components/states'
 import { money } from '@/lib/format'
 import { useAll, useList } from '@/lib/queries'
 import { useTenant } from '@/lib/session'

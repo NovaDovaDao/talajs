@@ -2,7 +2,7 @@
   "mcpServers": {
     "shadcn": {
       "command": "pnpm",
-      "args": ["-C", "packages/admin", "exec", "shadcn", "mcp"]
+      "args": ["-C", "packages/ui", "exec", "shadcn", "mcp"]
     }
   }
 }

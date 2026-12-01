@@ -1,4 +1,27 @@
 import type { Customer, Order, PaymentModule } from '@talajs/contracts'
+import { Badge } from '@talajs/ui/components/badge'
+import { Button } from '@talajs/ui/components/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@talajs/ui/components/card'
+import { Checkbox } from '@talajs/ui/components/checkbox'
+import { Field, FieldLabel } from '@talajs/ui/components/field'
+import { Input } from '@talajs/ui/components/input'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@talajs/ui/components/select'
+import { Switch } from '@talajs/ui/components/switch'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableFooter,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@talajs/ui/components/table'
 import { ArrowLeft, Ban, Banknote, CheckCircle2, Plus, Undo2, Wallet, X } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router'
@@ -10,29 +33,6 @@ import { MoneyInput } from '@/components/money-input'
 import { OrderStatusBadge } from '@/components/order-status'
 import { PageBody, PageHeader } from '@/components/page'
 import { ErrorState, Loading } from '@/components/states'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Checkbox } from '@/components/ui/checkbox'
-import { Field, FieldLabel } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import { Switch } from '@/components/ui/switch'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableFooter,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
 import { money, when } from '@/lib/format'
 import { useCheckoutModules } from '@/lib/payments'
 import { useAction, useResource } from '@/lib/queries'

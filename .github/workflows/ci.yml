@@ -35,6 +35,8 @@ jobs:
         with:
           version: stable
       - run: pnpm install --frozen-lockfile
+      # Chromium for the register's component tests (Vitest browser mode).
+      - run: pnpm --filter @talajs/register exec playwright install --with-deps chromium
       - run: pnpm lint
       - run: pnpm build
       - run: pnpm typecheck

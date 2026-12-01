@@ -233,3 +233,53 @@ describe('payment adapters', () => {
     ).toBe(422)
   })
 })
+
+describe('external card terminals', () => {
+  it('records a card payment taken on a terminal outside Tala, and its refund', async () => {
+    // No card adapter configured: the default app.
+    const { api, store, ids } = await cafe()
+    const order = (
+      await api.post('/orders', { storeId: store.id, lines: [{ variantId: ids.croissant }] })
+    ).body
+    expect(
+      (await api.post(`/orders/${order.id}/payments`, { method: 'CARD', amountMinor: 100 })).status,
+    ).toBe(422)
+    expect(
+      (
+        await api.post(`/orders/${order.id}/payments`, {
+          method: 'CASH',
+          amountMinor: 100,
+          external: true,
+        })
+      ).status,
+    ).toBe(400)
+
+    // Split tender: part cash, the rest on the card terminal.
+    await api.post(`/orders/${order.id}/payments`, { method: 'CASH', amountMinor: 179 })
+    const card = await api.post(`/orders/${order.id}/payments`, {
+      method: 'CARD',
+      amountMinor: 200,
+      tipMinor: 50,
+      external: true,
+      reference: 'AUTH 4821',
+    })
+    expect(card.status, JSON.stringify(card.body)).toBe(201)
+    expect(card.body).toMatchObject({ balanceDueMinor: 0, tipMinor: 50 })
+    const payment = card.body.payments.find((p: any) => p.method === 'CARD')
+    expect(payment).toMatchObject({
+      status: 'SUCCESS',
+      provider: 'external',
+      reference: 'AUTH 4821',
+    })
+    expect((await api.post(`/orders/${order.id}/complete`, {})).body.status).toBe('COMPLETED')
+
+    // Refunded on the terminal, recorded in Tala.
+    const refund = await api.post(`/orders/${order.id}/refunds`, {
+      paymentId: payment.id,
+      amountMinor: 200,
+      reason: 'Wrong order',
+    })
+    expect(refund.status).toBe(201)
+    expect(refund.body.refunds).toMatchObject([{ status: 'SUCCESS', amountMinor: 200 }])
+  })
+})

@@ -1,4 +1,3 @@
-import { type ReactNode, useState } from 'react'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -9,9 +8,10 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   AlertDialogTrigger,
-} from '@/components/ui/alert-dialog'
-import { Field, FieldLabel } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
+} from '@talajs/ui/components/alert-dialog'
+import { Field, FieldLabel } from '@talajs/ui/components/field'
+import { Input } from '@talajs/ui/components/input'
+import { type ReactNode, useState } from 'react'
 
 /** A confirmation dialog, optionally asking for a reason (voids, refunds). */
 export function Confirm({

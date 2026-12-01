@@ -1,14 +1,7 @@
 import type { Customer, CustomerNote, OrderSummary } from '@talajs/contracts'
-import { ArrowLeft, Pencil } from 'lucide-react'
-import { useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router'
-import { ArchiveButton, ArchivedBadge } from '@/components/archive'
-import { OrderStatusBadge } from '@/components/order-status'
-import { PageBody, PageHeader } from '@/components/page'
-import { ErrorState, Loading, LoadMore } from '@/components/states'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Badge } from '@talajs/ui/components/badge'
+import { Button } from '@talajs/ui/components/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@talajs/ui/components/card'
 import {
   Table,
   TableBody,
@@ -16,8 +9,15 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@/components/ui/table'
-import { Textarea } from '@/components/ui/textarea'
+} from '@talajs/ui/components/table'
+import { Textarea } from '@talajs/ui/components/textarea'
+import { ArrowLeft, Pencil } from 'lucide-react'
+import { useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router'
+import { ArchiveButton, ArchivedBadge } from '@/components/archive'
+import { OrderStatusBadge } from '@/components/order-status'
+import { PageBody, PageHeader } from '@/components/page'
+import { ErrorState, Loading, LoadMore } from '@/components/states'
 import { money, when } from '@/lib/format'
 import { useAction, useList, useResource } from '@/lib/queries'
 import { CustomerDialog } from './customers'

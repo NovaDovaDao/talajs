@@ -18,7 +18,7 @@ import type { PaymentMethod } from '@talajs/contracts'
  * reports whether it can take payments.
  */
 export interface PaymentAdapter {
-  /** Stored as `payment.provider`, e.g. `"usdc-base"`. */
+  /** Stored as `payment.provider`, e.g. `"usdc-base"`. `"external"` is reserved. */
   readonly id: string
   /** Shown in the admin, e.g. "USDC on Base". */
   readonly label?: string

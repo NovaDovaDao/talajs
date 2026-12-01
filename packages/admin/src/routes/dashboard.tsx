@@ -1,8 +1,5 @@
 import type { OrderHeader, ReviewItem, StockLevel } from '@talajs/contracts'
-import { Link } from 'react-router'
-import { PageBody, PageHeader } from '@/components/page'
-import { Loading } from '@/components/states'
-import { Button } from '@/components/ui/button'
+import { Button } from '@talajs/ui/components/button'
 import {
   Card,
   CardAction,
@@ -10,7 +7,10 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
-} from '@/components/ui/card'
+} from '@talajs/ui/components/card'
+import { Link } from 'react-router'
+import { PageBody, PageHeader } from '@/components/page'
+import { Loading } from '@/components/states'
 import { money, when } from '@/lib/format'
 import { useAll, useList } from '@/lib/queries'
 import { useTenant } from '@/lib/session'

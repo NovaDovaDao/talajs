@@ -1,5 +1,5 @@
+import { Button } from '@talajs/ui/components/button'
 import { Link } from 'react-router'
-import { Button } from '@/components/ui/button'
 
 export function NotFound() {
   return (

@@ -1,0 +1,273 @@
+import { type Order, priceOrder } from '@talajs/contracts'
+import type { Catalog, LineInput, RegisterData, Tender } from '../src/data'
+
+const now = () => new Date().toISOString()
+const id = () => crypto.randomUUID()
+
+/** A café menu: enough items to scroll on a phone, sizes, a required milk choice and extras. */
+export function cafeCatalog(): Catalog {
+  const storeId = id()
+  const tax = { id: id(), name: 'VAT', rateBps: 1000, archivedAt: null }
+  const coffee = { id: id(), name: 'Coffee', parentId: null, archivedAt: null }
+  const bakery = { id: id(), name: 'Bakery', parentId: null, archivedAt: null }
+  const mod = (name: string, priceDeltaMinor: number) => ({
+    id: id(),
+    name,
+    priceDeltaMinor,
+    archivedAt: null,
+    stockLevelId: null,
+  })
+  const milk = {
+    id: id(),
+    name: 'Milk',
+    minSelect: 1,
+    maxSelect: 1,
+    archivedAt: null,
+    modifiers: [mod('Whole', 0), mod('Oat', 75), mod('Almond', 75), mod('Skim', 0)],
+  }
+  const extras = {
+    id: id(),
+    name: 'Extras',
+    minSelect: 0,
+    maxSelect: 3,
+    archivedAt: null,
+    modifiers: [
+      mod('Extra shot', 100),
+      mod('Vanilla syrup', 60),
+      mod('Caramel syrup', 60),
+      mod('Whipped cream', 50),
+      mod('Cinnamon', 0),
+    ],
+  }
+  const variant = (name: string, priceMinor: number) => ({
+    id: id(),
+    name,
+    priceMinor,
+    currency: 'USD',
+    sku: null,
+    archivedAt: null,
+    stockLevelId: null,
+  })
+  const item = (
+    name: string,
+    categoryIds: string[],
+    variants: ReturnType<typeof variant>[],
+    modifierGroupIds: string[] = [],
+  ) => ({
+    id: id(),
+    name,
+    description: null,
+    categoryIds,
+    taxRateId: tax.id,
+    variants,
+    modifierGroupIds,
+    archivedAt: null,
+  })
+  const items = [
+    item('Croissant', [bakery.id], [variant('Each', 300)]),
+    item(
+      'Latte',
+      [coffee.id],
+      [variant('8 oz', 375), variant('12 oz', 425), variant('16 oz', 475)],
+      [milk.id, extras.id],
+    ),
+    item('Espresso', [coffee.id], [variant('Single', 200)], [extras.id]),
+    item('Brownie', [bakery.id], [variant('Each', 300)]),
+    ...Array.from({ length: 24 }, (_, i) =>
+      item(`Pastry ${i + 1}`, [bakery.id], [variant('Each', 250 + i * 10)]),
+    ),
+  ]
+  return {
+    store: {
+      id: storeId,
+      name: 'Main',
+      slug: 'main',
+      currency: 'USD',
+      timezone: 'America/El_Salvador',
+      pricesIncludeTax: false,
+      dayCutoffMinutes: 240,
+      archivedAt: null,
+    },
+    items,
+    modifierGroups: [milk, extras],
+    categories: [coffee, bakery],
+    taxRates: [tax],
+    storeItems: [],
+  } as unknown as Catalog
+}
+
+/** RegisterData in memory: prices orders with `priceOrder`, records every call. */
+export function fakeData(catalog = cafeCatalog(), opts: { cardTerminal?: boolean } = {}) {
+  const orders = new Map<string, Order>()
+  const calls: string[] = []
+  let number = 0
+  const variants = new Map(
+    catalog.items.flatMap((i) => i.variants.map((v) => [v.id, { item: i, variant: v }] as const)),
+  )
+  const modifiers = new Map(
+    catalog.modifierGroups.flatMap((g) => g.modifiers.map((m) => [m.id, m] as const)),
+  )
+  const rate = (taxRateId: string | null) =>
+    catalog.taxRates.find((r) => r.id === taxRateId)?.rateBps ?? 0
+
+  const reprice = (o: Order): Order => {
+    const p = priceOrder({
+      currency: o.currency,
+      pricesIncludeTax: catalog.store.pricesIncludeTax,
+      lines: o.lines.map((l) => ({
+        unitPriceMinor: l.unitPriceMinor,
+        quantity: l.quantity,
+        modifierDeltasMinor: l.modifiers.map((m) => m.priceDeltaMinor),
+        taxRateBps: l.taxRateBps,
+      })),
+    })
+    const paid = o.payments.reduce((s, x) => s + x.amountMinor, 0)
+    const tips = o.payments.reduce((s, x) => s + x.tipMinor, 0)
+    return {
+      ...o,
+      lines: o.lines.map((l, i) => ({ ...l, lineTotalMinor: p.lines[i]?.lineTotalMinor ?? 0 })),
+      subtotalMinor: p.subtotalMinor,
+      taxMinor: p.taxMinor,
+      totalMinor: p.totalMinor,
+      paidMinor: paid,
+      tipMinor: tips,
+      balanceDueMinor: o.status === 'OPEN' ? Math.max(p.totalMinor - paid, 0) : 0,
+      version: o.version + 1,
+      updatedAt: now(),
+    }
+  }
+  const toLines = (lines: LineInput[]) =>
+    lines.map((l) => {
+      const found = variants.get(l.variantId)
+      if (!found) throw new Error('Unknown variant')
+      return {
+        id: l.id,
+        variantId: l.variantId,
+        itemName: found.item.name,
+        variantName: found.item.variants.length > 1 ? found.variant.name : null,
+        unitPriceMinor: found.variant.priceMinor,
+        quantity: l.quantity,
+        taxRateBps: rate(found.item.taxRateId),
+        modifiersTotalMinor: 0,
+        lineTotalMinor: 0,
+        note: l.note ?? null,
+        modifiers: l.modifierIds.map((mid) => {
+          const m = modifiers.get(mid)
+          return {
+            id: mid,
+            modifierId: mid,
+            name: m?.name ?? '',
+            priceDeltaMinor: m?.priceDeltaMinor ?? 0,
+          }
+        }),
+        addedAt: now(),
+        addedBy: 'test',
+        voidedAt: null,
+        voidedBy: null,
+        voidReason: null,
+      }
+    })
+  const save = (o: Order) => {
+    orders.set(o.id, o)
+    return structuredClone(o)
+  }
+  const get = (orderId: string) => {
+    const o = orders.get(orderId)
+    if (!o) throw new Error('Unknown order')
+    return o
+  }
+
+  const data: RegisterData = {
+    key: 'fake',
+    cardTerminal: opts.cardTerminal ?? true,
+    async loadCatalog() {
+      return catalog
+    },
+    async loadFavourites() {
+      return [catalog.items[1]?.id ?? '', catalog.items[0]?.id ?? '']
+    },
+    async loadOpenTabs() {
+      return [...orders.values()].filter((o) => o.isTab && o.status === 'OPEN')
+    },
+    async loadOrder(orderId) {
+      return structuredClone(get(orderId))
+    },
+    async openOrder(input) {
+      calls.push(`open:${input.tabName ?? ''}`)
+      const o = {
+        id: input.id,
+        storeId: catalog.store.id,
+        terminalId: null,
+        customerId: null,
+        staffProfileId: null,
+        number: String(++number),
+        status: 'OPEN',
+        source: 'POS',
+        isTab: !!input.tabName,
+        tabName: input.tabName ?? null,
+        note: null,
+        currency: catalog.store.currency,
+        subtotalMinor: 0,
+        discountMinor: 0,
+        taxMinor: 0,
+        totalMinor: 0,
+        tipMinor: 0,
+        paidMinor: 0,
+        refundedMinor: 0,
+        balanceDueMinor: 0,
+        receiptSentAt: null,
+        version: 0,
+        openedAt: now(),
+        openedBy: 'test',
+        completedAt: null,
+        completedBy: null,
+        voidedAt: null,
+        voidedBy: null,
+        voidReason: null,
+        createdAt: now(),
+        updatedAt: now(),
+        lines: toLines(input.lines),
+        payments: [],
+        refunds: [],
+      } as unknown as Order
+      return save(reprice(o))
+    },
+    async addLines(order, lines) {
+      calls.push(`add:${order.id}:${lines.length}`)
+      const o = get(order.id)
+      return save(reprice({ ...o, lines: [...o.lines, ...toLines(lines)] } as Order))
+    },
+    async pay(order, tender: Tender) {
+      calls.push(`pay:${tender.method}:${tender.amountMinor}:${tender.tipMinor}`)
+      const o = get(order.id)
+      if (tender.amountMinor > o.balanceDueMinor) throw new Error('More than the balance due')
+      const payment = {
+        id: tender.id,
+        orderId: o.id,
+        method: tender.method,
+        provider: tender.method === 'CARD' ? 'external' : null,
+        status: 'SUCCESS',
+        amountMinor: tender.amountMinor,
+        tipMinor: tender.tipMinor,
+        currency: o.currency,
+        externalId: null,
+        asset: null,
+        failureReason: null,
+        checkoutToken: null,
+        expiresAt: null,
+        payer: null,
+        reference: tender.reference ?? null,
+        createdAt: now(),
+        updatedAt: now(),
+      }
+      return save(reprice({ ...o, payments: [...o.payments, payment] } as Order))
+    },
+    async complete(order) {
+      calls.push(`complete:${order.id}`)
+      const o = get(order.id)
+      if (o.balanceDueMinor > 0) throw new Error('Balance due')
+      return save({ ...o, status: 'COMPLETED', completedAt: now() } as Order)
+    },
+  }
+  return { data, orders, calls }
+}

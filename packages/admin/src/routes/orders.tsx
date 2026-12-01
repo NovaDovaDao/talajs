@@ -1,10 +1,4 @@
 import type { OrderHeader } from '@talajs/contracts'
-import { ReceiptText } from 'lucide-react'
-import { useState } from 'react'
-import { useNavigate } from 'react-router'
-import { OrderStatusBadge } from '@/components/order-status'
-import { PageBody, PageHeader } from '@/components/page'
-import { EmptyState, ErrorState, Loading, LoadMore } from '@/components/states'
 import {
   Table,
   TableBody,
@@ -12,8 +6,14 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@/components/ui/table'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+} from '@talajs/ui/components/table'
+import { Tabs, TabsList, TabsTrigger } from '@talajs/ui/components/tabs'
+import { ReceiptText } from 'lucide-react'
+import { useState } from 'react'
+import { useNavigate } from 'react-router'
+import { OrderStatusBadge } from '@/components/order-status'
+import { PageBody, PageHeader } from '@/components/page'
+import { EmptyState, ErrorState, Loading, LoadMore } from '@/components/states'
 import { money, when } from '@/lib/format'
 import { useList } from '@/lib/queries'
 import { useTenant } from '@/lib/session'
