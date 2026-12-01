@@ -81,6 +81,9 @@ export function createAppRouter() {
               { path: 'terminals', lazy: page(() => import('./routes/terminals'), 'Terminals') },
               { path: 'review', lazy: page(() => import('./routes/review'), 'Review') },
               { path: 'members', lazy: page(() => import('./routes/members'), 'Members') },
+              { path: 'staff', lazy: page(() => import('./routes/staff'), 'Staff') },
+              { path: 'timecards', lazy: page(() => import('./routes/timecards'), 'Timecards') },
+              { path: 'my-hours', lazy: page(() => import('./routes/timecards'), 'MyHours') },
               { path: 'account', lazy: page(() => import('./routes/account'), 'Account') },
               { path: 'proposals', lazy: page(() => import('./routes/proposals'), 'Proposals') },
               {

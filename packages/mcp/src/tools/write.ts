@@ -5,7 +5,7 @@ import { defineTool, type ToolContext, ToolError, WRITE } from './types.js'
 
 const Id = z.uuid()
 
-const CONFIRM =
+export const CONFIRM =
   'This does not change anything yet. Show the person the summary and every line of the diff in plain words, then ask for an explicit yes. Only after they say yes, call apply_proposal with the proposal id. If they want something different, call discard_proposal and propose again.'
 
 /** The ProposalChange variants whose operation starts with one of `prefixes`. */
@@ -49,7 +49,7 @@ function present(ctx: ToolContext, p: Proposal) {
   }
 }
 
-async function propose(ctx: ToolContext, change: unknown) {
+export async function propose(ctx: ToolContext, change: unknown) {
   return present(ctx, await ctx.post<Proposal>('/proposals', { change }))
 }
 

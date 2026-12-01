@@ -39,7 +39,12 @@ export function StoreDialog({ store, trigger }: { store?: Store; trigger: React.
     currency: tenantCurrency,
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     pricesIncludeTax: false,
+    dayCutoff: '04:00',
   })
+  const cutoffMinutes = (() => {
+    const [h, m] = form.dayCutoff.split(':').map(Number)
+    return (h ?? 4) * 60 + (m ?? 0)
+  })()
   const save = useAction(
     (_: void, { api, tenant }) =>
       store
@@ -48,8 +53,16 @@ export function StoreDialog({ store, trigger }: { store?: Store; trigger: React.
             slug: form.slug,
             timezone: form.timezone,
             pricesIncludeTax: form.pricesIncludeTax,
+            dayCutoffMinutes: cutoffMinutes,
           })
-        : api.post(tenant.path('/stores'), form),
+        : api.post(tenant.path('/stores'), {
+            name: form.name,
+            slug: form.slug,
+            currency: form.currency,
+            timezone: form.timezone,
+            pricesIncludeTax: form.pricesIncludeTax,
+            dayCutoffMinutes: cutoffMinutes,
+          }),
     { success: store ? 'Store updated' : 'Store added' },
   )
   return (
@@ -65,6 +78,7 @@ export function StoreDialog({ store, trigger }: { store?: Store; trigger: React.
                 currency: store.currency,
                 timezone: store.timezone,
                 pricesIncludeTax: store.pricesIncludeTax,
+                dayCutoff: `${String(Math.floor(store.dayCutoffMinutes / 60)).padStart(2, '0')}:${String(store.dayCutoffMinutes % 60).padStart(2, '0')}`,
               }
             : { ...form, name: '', slug: '' },
         )
@@ -131,6 +145,20 @@ export function StoreDialog({ store, trigger }: { store?: Store; trigger: React.
       <FieldDescription>
         On for VAT-style menus (tax is taken out of the price); off when tax is added at checkout.
       </FieldDescription>
+      <Field>
+        <FieldLabel htmlFor="s-cutoff">Business day ends at</FieldLabel>
+        <Input
+          id="s-cutoff"
+          type="time"
+          className="w-32"
+          value={form.dayCutoff}
+          onChange={(e) => setForm({ ...form, dayCutoff: e.target.value || '04:00' })}
+        />
+        <FieldDescription>
+          Shifts and sales before this time count on the previous day, so a 22:00 to 02:00 shift
+          belongs to the evening it started.
+        </FieldDescription>
+      </Field>
     </FormDialog>
   )
 }

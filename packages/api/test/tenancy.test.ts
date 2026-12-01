@@ -41,6 +41,7 @@ describe('tenants', () => {
         role: 'OWNER',
         storeIds: [],
         hasPin: false,
+        staffProfileId: null,
       },
     ])
     expect((await t.as(t.owner.caller).get('')).body.id).toBe(t.tenantId)

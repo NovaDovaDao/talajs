@@ -26,15 +26,30 @@ function PinCard() {
   const length = settings.data?.pinLength ?? 4
   const save = useAction(
     (_: void, { api, tenant }) =>
-      api.put(tenant.path(`/memberships/${tenant.membershipId}/pin`), { pin }),
+      api.put(tenant.path(`/staff/${tenant.staffProfileId}/pin`), { pin }),
     { success: 'PIN saved', onSuccess: () => setPin('') },
   )
   const clear = useAction(
-    (_: void, { api, tenant }) => api.del(tenant.path(`/memberships/${tenant.membershipId}/pin`)),
+    (_: void, { api, tenant }) => api.del(tenant.path(`/staff/${tenant.staffProfileId}/pin`)),
     { success: 'PIN removed' },
   )
   const client = useQueryClient()
   if (!tenant.membershipId) return null
+  if (!tenant.staffProfileId) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <KeyRound className="size-4" /> Register PIN
+          </CardTitle>
+          <CardDescription>
+            PINs belong to staff profiles. Ask a manager to link you to yours on the Staff page,
+            then set your PIN here.
+          </CardDescription>
+        </CardHeader>
+      </Card>
+    )
+  }
   return (
     <Card>
       <CardHeader>

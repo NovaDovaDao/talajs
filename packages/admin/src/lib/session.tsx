@@ -42,6 +42,8 @@ export interface TenantSession {
   /** The caller's membership in this tenant (null for service credentials). */
   membershipId: string | null
   hasPin: boolean
+  /** The caller's staff profile here, when a manager linked one (time clock, My hours). */
+  staffProfileId: string | null
   /** Every business the caller belongs to, for the switcher. */
   memberships: Me['memberships']
   /** Name, else email, else subject. */

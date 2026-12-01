@@ -20,13 +20,21 @@ export interface Api {
   patch<T>(path: string, body: unknown): Promise<T>
   put<T>(path: string, body: unknown): Promise<T>
   del<T>(path: string): Promise<T>
+  /** A non-JSON response as text (CSV exports). */
+  text(path: string, query?: Query): Promise<string>
 }
 
 /** A thin fetch wrapper. Response types come from `@talajs/contracts`. */
 export function createApi(apiBase: string, auth: Auth, onUnauthenticated: () => void): Api {
   const base = new URL(apiBase.replace(/\/?$/, '/'), document.baseURI)
 
-  async function request<T>(method: string, path: string, body?: unknown, query?: Query) {
+  async function request<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    query?: Query,
+    raw = false,
+  ) {
     const url = new URL(path.replace(/^\//, ''), base)
     for (const [k, v] of Object.entries(query ?? {})) {
       if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, String(v))
@@ -40,6 +48,7 @@ export function createApi(apiBase: string, auth: Auth, onUnauthenticated: () => 
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     })
     const text = await res.text()
+    if (raw && res.ok) return text as T
     const json = text ? JSON.parse(text) : null
     if (!res.ok) {
       if (res.status === 401) onUnauthenticated()
@@ -60,5 +69,6 @@ export function createApi(apiBase: string, auth: Auth, onUnauthenticated: () => 
     patch: (path, body) => request('PATCH', path, body),
     put: (path, body) => request('PUT', path, body),
     del: (path) => request('DELETE', path),
+    text: (path, query) => request<string>('GET', path, undefined, query, true),
   }
 }

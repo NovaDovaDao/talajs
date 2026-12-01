@@ -111,6 +111,13 @@ export async function tenantWithOwner(currency = 'USD', target: TestApp = app) {
       patch: (p: string, b: unknown) => call(caller, 'PATCH', `${base}${p}`, b, target),
       put: (p: string, b: unknown) => call(caller, 'PUT', `${base}${p}`, b, target),
       del: (p: string) => call(caller, 'DELETE', `${base}${p}`, undefined, target),
+      /** The response body as text (e.g. CSV). */
+      raw: async (p: string) => {
+        const headers: Record<string, string> = {}
+        if (caller && 'bearer' in caller) headers.authorization = `Bearer ${caller.bearer}`
+        if (caller && 'access' in caller) headers['cf-access-jwt-assertion'] = caller.access
+        return (await target.request(`${base}${p}`, { headers }, env)).text()
+      },
     }),
     /** Add a member with a role; returns their caller. */
     async member(role: 'OWNER' | 'MANAGER' | 'STAFF', storeIds: string[] = []) {

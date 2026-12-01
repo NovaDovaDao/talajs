@@ -18,6 +18,8 @@ export const Store = z
     currency: z.string(),
     timezone: z.string(),
     pricesIncludeTax: z.boolean(),
+    /** Minutes after local midnight when the business day ends (240 = 04:00). */
+    dayCutoffMinutes: z.number().int(),
     ...archived,
     ...timestamps,
   })
@@ -41,6 +43,7 @@ export const CreateStore = z
     currency: Currency,
     timezone: Timezone.default('UTC'),
     pricesIncludeTax: z.boolean().default(false),
+    dayCutoffMinutes: z.number().int().min(0).max(1439).default(240),
   })
   .meta({ id: 'CreateStore' })
 export type CreateStore = z.infer<typeof CreateStore>
@@ -52,6 +55,7 @@ export const UpdateStore = z
     slug: Slug.optional(),
     timezone: Timezone.optional(),
     pricesIncludeTax: z.boolean().optional(),
+    dayCutoffMinutes: z.number().int().min(0).max(1439).optional(),
   })
   .meta({ id: 'UpdateStore' })
 export type UpdateStore = z.infer<typeof UpdateStore>

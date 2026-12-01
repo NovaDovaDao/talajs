@@ -17,6 +17,7 @@ import * as categories from './categories.js'
 import * as items from './items.js'
 import * as modifiers from './modifiers.js'
 import * as stock from './stock.js'
+import { correctTimecard } from './timecards.js'
 
 /** How long a proposal can be applied for. */
 export const PROPOSAL_TTL_MS = 15 * 60_000
@@ -256,6 +257,60 @@ const DEFINITIONS: { [O in Op]: Definition<O> } = {
     summary: (c, t) => `Change category ${name(t.before)}: ${fieldList(c.fields)}`,
     diff: (c, t) => fieldDiff(t.before, json(c.fields)),
     apply: (ctx, c) => categories.updateCategory(ctx, c.categoryId, c.fields),
+  },
+  'timecard.correct': {
+    role: 'MANAGER',
+    async target(ctx, c) {
+      const fix = c.correction
+      if (fix.action === 'add') {
+        const staff = await ctx.db.staffProfile.findUnique({
+          where: { id: fix.staffProfileId },
+          select: { displayName: true },
+        })
+        if (!staff) throw notFound('Staff profile')
+        return {
+          type: 'staff',
+          id: fix.staffProfileId,
+          before: { name: staff.displayName },
+          guard: null,
+        }
+      }
+      const event = await ctx.db.clockEvent.findUnique({
+        where: { id: fix.eventId },
+        include: { staffProfile: { select: { displayName: true } } },
+      })
+      if (!event) throw notFound('Clock event')
+      const replaced = await ctx.db.clockEvent.count({ where: { correctsId: event.id } })
+      const before = {
+        name: event.staffProfile.displayName,
+        kind: event.kind,
+        at: event.at.toISOString(),
+      }
+      // Refuse to apply if the punch was corrected by someone else meanwhile.
+      return { type: 'clock_event', id: event.id, before, guard: { ...before, replaced } }
+    },
+    summary: (c, t) => {
+      const fix = c.correction
+      const who = name(t.before)
+      if (fix.action === 'add')
+        return `Add a ${fix.kind.toLowerCase().replace('_', ' ')} for ${who}`
+      const kind = String(t.before?.kind ?? 'punch')
+        .toLowerCase()
+        .replace('_', ' ')
+      return fix.action === 'void' ? `Remove ${who}'s ${kind}` : `Move ${who}'s ${kind}`
+    },
+    diff: (c, t) => {
+      const fix = c.correction
+      if (fix.action === 'add') return [{ field: fix.kind, before: null, after: fix.at }]
+      return [
+        {
+          field: String(t.before?.kind ?? 'at'),
+          before: t.before?.at ?? null,
+          after: fix.action === 'void' ? null : fix.at,
+        },
+      ]
+    },
+    apply: (ctx, c) => correctTimecard(ctx, c.correction),
   },
   'category.archive': {
     role: 'MANAGER',

@@ -124,6 +124,7 @@ const orderFields = {
   storeId: Id,
   terminalId: Id.nullable(),
   customerId: Id.nullable(),
+  staffProfileId: Id.nullable(),
   /** Display number, unique per store. The id is the identity. */
   number: z.string(),
   status: OrderStatus,
@@ -215,6 +216,8 @@ export const CreateOrder = z
     /** Online orders arrive through the storefront API (not yet available). */
     source: z.enum(['POS', 'ADMIN']).default('ADMIN'),
     customerId: Id.nullable().default(null),
+    /** Who is selling: the staff profile clocked in at the register, if any. */
+    staffProfileId: Id.nullable().default(null),
     isTab: z.boolean().default(false),
     tabName: TabName.nullable().default(null),
     note: LineNote.nullable().default(null),

@@ -18,6 +18,12 @@ export const Tenant = z
     pinLength: PinLength,
     /** How assistant-proposed changes are confirmed: in the chat, or also in the admin. */
     writeApproval: z.enum(['CHAT', 'ADMIN']),
+    payPeriod: z.enum(['WEEKLY', 'BIWEEKLY', 'SEMI_MONTHLY']),
+    /** A business day pay periods are counted from. */
+    payPeriodAnchor: z.string(),
+    maxShiftHours: z.number().int(),
+    /** Managers may see pay rates and gross pay. */
+    managersSeePay: z.boolean(),
     disabledAt: Timestamp.nullable(),
     createdAt: Timestamp,
     updatedAt: Timestamp,
@@ -48,6 +54,10 @@ export const UpdateTenant = z
     name: Name.optional(),
     pinLength: PinLength.optional(),
     writeApproval: z.enum(['CHAT', 'ADMIN']).optional(),
+    payPeriod: z.enum(['WEEKLY', 'BIWEEKLY', 'SEMI_MONTHLY']).optional(),
+    payPeriodAnchor: z.iso.date().optional(),
+    maxShiftHours: z.number().int().min(1).max(48).optional(),
+    managersSeePay: z.boolean().optional(),
   })
   .meta({ id: 'UpdateTenant' })
 export type UpdateTenant = z.infer<typeof UpdateTenant>
@@ -62,7 +72,9 @@ export const Membership = z
     /** From the identity source, when it provides them. */
     email: z.string().nullable(),
     displayName: z.string().nullable(),
+    /** Their linked staff profile has a register PIN. */
     hasPin: z.boolean(),
+    staffProfileId: Id.nullable(),
     revokedAt: Timestamp.nullable(),
     createdAt: Timestamp,
     updatedAt: Timestamp,
@@ -110,6 +122,8 @@ export const Me = z
         role: MemberRole,
         storeIds: z.array(Id),
         hasPin: z.boolean(),
+        /** Their staff profile here, when linked (for "My hours" and their PIN). */
+        staffProfileId: Id.nullable(),
       }),
     ),
   })
@@ -203,10 +217,11 @@ export type VerifyPin = z.infer<typeof VerifyPin>
 /** A person who can work at a register: the result of a PIN check, and the sync `staff` entity. */
 export const StaffMember = z
   .object({
-    /** The membership id. */
+    /** The staff profile id. */
     id: Id,
     displayName: z.string().nullable(),
-    role: MemberRole,
+    /** The linked member's role (MANAGER can approve manager-only actions online), or null. */
+    role: MemberRole.nullable(),
     /** False once revoked or no longer allowed in this store; drop it locally. */
     active: z.boolean(),
     /**
@@ -262,6 +277,13 @@ export const AuditAction = z.enum([
   'payment_module.updated',
   'payment_module.disabled',
   'payment_module.action',
+  'staff.created',
+  'staff.updated',
+  'staff.archived',
+  'staff.pay_rate_set',
+  'clock.corrected',
+  'timecard.approved',
+  'timecard.reopened',
 ])
 export type AuditAction = z.infer<typeof AuditAction>
 

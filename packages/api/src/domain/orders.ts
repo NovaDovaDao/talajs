@@ -45,6 +45,7 @@ const headerSelect = {
   storeId: true,
   terminalId: true,
   customerId: true,
+  staffProfileId: true,
   number: true,
   status: true,
   source: true,
@@ -621,6 +622,13 @@ export async function createOrder(ctx: TenantContext, input: CreateOrder) {
     })
     if (!store) throw notFound('Store')
     if (store.archivedAt) throw new HttpError(409, 'invalid_state', 'The store is archived')
+    if (input.staffProfileId) {
+      const staff = await tx.staffProfile.findUnique({
+        where: { id: input.staffProfileId },
+        select: { id: true },
+      })
+      if (!staff) throw notFound('Staff profile')
+    }
     // Row-locks the store, so numbers are handed out one at a time.
     const { nextOrderNumber, currency, pricesIncludeTax } = await tx.store.update({
       where: { id: input.storeId },
@@ -633,6 +641,7 @@ export async function createOrder(ctx: TenantContext, input: CreateOrder) {
         tenantId: ctx.tenantId,
         storeId: input.storeId,
         customerId: input.customerId,
+        staffProfileId: input.staffProfileId,
         number: String(nextOrderNumber - 1),
         source: ctx.terminal ? 'POS' : input.source,
         terminalId: ctx.terminal?.id ?? null,

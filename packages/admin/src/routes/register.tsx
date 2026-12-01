@@ -13,6 +13,7 @@ import { useNavigate, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { CashDialog } from '@/components/cash-dialog'
 import { CheckoutDialog } from '@/components/checkout-dialog'
+import { ClockButton, useOnRegister } from '@/components/clock-dialog'
 import { FormDialog } from '@/components/form-dialog'
 import { PageHeader } from '@/components/page'
 import { EmptyState, ErrorState, Loading } from '@/components/states'
@@ -238,6 +239,7 @@ export function Register() {
   const payModule = checkoutModules.find((m) => m.provider === payWith)
   const [tabOpen, setTabOpen] = useState(false)
   const [tabName, setTabName] = useState('')
+  const [onRegister] = useOnRegister(tenant.storeId)
   // Set when a payment went through, so the dialog closing afterwards isn't read as "cancelled".
   const justPaid = useRef(false)
 
@@ -329,6 +331,7 @@ export function Register() {
         source: 'ADMIN',
         isTab: mode === 'tab',
         tabName: mode === 'tab' ? tabName.trim() : null,
+        ...(onRegister ? { staffProfileId: onRegister.id } : {}),
         lines: lines(),
       })
     },
@@ -377,6 +380,7 @@ export function Register() {
             : 'Register'
         }
         description={store ? store.name : 'Choose a store in the sidebar'}
+        actions={!addToOrderId && <ClockButton />}
       />
       {!store ? (
         <div className="p-4">

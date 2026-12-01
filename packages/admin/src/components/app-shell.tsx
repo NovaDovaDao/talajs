@@ -5,9 +5,11 @@ import {
   Check,
   ChevronsUpDown,
   ClipboardList,
+  Clock,
   Coffee,
   Gauge,
   History,
+  IdCard,
   LayoutGrid,
   ListTree,
   LogOut,
@@ -67,6 +69,8 @@ interface NavItem {
   role: MemberRole
   /** Only for members with access to every store. */
   allStores?: boolean
+  /** Only for people with a staff profile linked to their sign-in. */
+  linked?: boolean
 }
 
 const NAV: { label: string; items: NavItem[] }[] = [
@@ -77,6 +81,7 @@ const NAV: { label: string; items: NavItem[] }[] = [
       { to: 'register', label: 'Register', icon: Coffee, role: 'STAFF' },
       { to: 'orders', label: 'Orders & tabs', icon: ReceiptText, role: 'STAFF' },
       { to: 'customers', label: 'Customers', icon: UsersRound, role: 'STAFF' },
+      { to: 'my-hours', label: 'My hours', icon: Clock, role: 'STAFF', linked: true },
     ],
   },
   {
@@ -102,6 +107,8 @@ const NAV: { label: string; items: NavItem[] }[] = [
         allStores: true,
       },
       { to: 'members', label: 'Team', icon: Users, role: 'MANAGER' },
+      { to: 'staff', label: 'Staff', icon: IdCard, role: 'MANAGER' },
+      { to: 'timecards', label: 'Timecards', icon: ClipboardList, role: 'MANAGER' },
       { to: 'proposals', label: 'Assistant changes', icon: Sparkles, role: 'STAFF' },
       { to: 'activity', label: 'Activity', icon: History, role: 'MANAGER' },
       { to: 'payments', label: 'Payments', icon: Wallet, role: 'MANAGER' },
@@ -209,7 +216,10 @@ export function AppShell() {
         <SidebarContent>
           {NAV.map((group) => {
             const items = group.items.filter(
-              (i) => tenant.can(i.role) && (!i.allStores || tenant.storeIds.length === 0),
+              (i) =>
+                tenant.can(i.role) &&
+                (!i.allStores || tenant.storeIds.length === 0) &&
+                (!i.linked || tenant.staffProfileId !== null),
             )
             if (items.length === 0) return null
             return (

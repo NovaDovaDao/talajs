@@ -18,6 +18,7 @@ import { registerOrderRoutes } from './routes/orders.js'
 import { registerCheckoutRoutes, registerPaymentRoutes } from './routes/payments.js'
 import { registerProposalRoutes } from './routes/proposals.js'
 import { registerReportRoutes } from './routes/reports.js'
+import { registerStaffRoutes } from './routes/staff.js'
 import { registerPairingRoute, registerSyncRoutes } from './routes/sync.js'
 import {
   registerInvitationPreviewRoute,
@@ -144,6 +145,7 @@ export function createTalaApp<E = unknown>(options: TalaAppOptions<E>) {
   registerReportRoutes(app)
   registerProposalRoutes(app)
   registerPaymentRoutes(app)
+  registerStaffRoutes(app)
 
   if (options.openapi ?? true) {
     app.openAPIRegistry.registerComponent('securitySchemes', 'bearer', {

@@ -14,6 +14,9 @@ export interface AuditRecord {
     | 'proposal'
     | 'connection'
     | 'payment'
+    | 'staff'
+    | 'clock_event'
+    | 'timecard'
   subjectId: string
   details?: Record<string, unknown>
 }

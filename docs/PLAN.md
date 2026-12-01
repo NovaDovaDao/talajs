@@ -314,6 +314,12 @@ Verified, in `examples/worker/test/spike-db.test.ts` (inside workerd, through a 
     - **Refunds** happen inside Tala, from the float. They fail with the shortfall when it's short.
     - **Core:** asynchronous, customer-completed payments, with a checkout token, an expiry, and settlement that happens once. Payment modules carry a status (not set up, ready, needs funds, off).
     - Released as **0.3.0**.
+13. **Staff profiles and a time clock (2026-11-30).** Design: [`docs/design/staff.md`](design/staff.md); guide: [`docs/staff.md`](staff.md).
+    - **Scope:** Tala stops at approved hours, exported cleanly. Payroll, deductions, country overtime rules, tip pooling and geofencing are hand-offs.
+    - **PINs move to staff profiles,** unique per business. People who work shifts don't need to sign in. Existing PINs must be set again once.
+    - **Clock events are append-only;** corrections are new events, and shifts are rebuilt from them. Shifts belong to the store's business day (cut-off 04:00 by default).
+    - **Approval** per person or for everyone who worked; approved timecards are locked until an audited reopen. Pay rates keep history.
+    - **Phase 1** (staff and time clock) is **0.4.0**; scheduling is phase 2.
 11. **MCP server for merchants (2026-11-29).** A new, optional `@talajs/mcp` lets people manage their business from Claude (custom connectors) and other MCP clients, as themselves. Design: [`docs/design/mcp.md`](design/mcp.md).
     - **Sign-in:** OAuth 2.1 through `@talajs/auth`, on `@better-auth/oauth-provider`. No API keys.
     - **Scope of a connection:** each one is bound to one business and to the person's current role. Tools call the REST API in-process as the person, so there's no second permission system.
@@ -538,6 +544,16 @@ Design: [`docs/design/mcp.md`](design/mcp.md). Guide: [`docs/mcp.md`](mcp.md).
   - wrangler only loads declared variables from `.dev.vars`, so `BASE_RPC_URL` must be declared.
 - **CI** installs Foundry (`foundry-rs/foundry-toolchain`) for the USDC tests.
 
+### Staff and time clock, phase 1 results (2026-12-01)
+
+- **Built:**
+  - migration `0006`: staff profiles (with pay rate history), clock events, shifts, timecards, the tenant's pay period settings and the store's day cut-off; PINs moved off memberships;
+  - the API: staff profiles and PINs, the web clock (`POST /clock`) and the sync mutation `clock.event`, shifts and flags, corrections, approval and reopen, the CSV export, `GET /shifts`, and `timecard.correct` proposals;
+  - MCP: `who_is_working`, `list_shifts`, `hours_summary`, `propose_timecard_correction`;
+  - the admin: Staff, Timecards, My hours, the register's Clock in/out with a PIN pad, and the store's day cut-off.
+- **Verified:** api 119 tests and mcp 11 in workerd (including an overnight shift in America/El_Salvador, offline punches and attribution, corrections, approval locks and CSV totals); in headless Chrome against `wrangler dev`: add a person, set a PIN, clock in at the register, sell (attributed), a wrong PIN, fix a forgotten clock-out, approve, export.
+- **Fixed during verification:** a timecard listed punches from other periods; a forgotten clock-out also flagged the person's next shift as overlapping; "approve all" included people who hadn't worked.
+
 ---
 
 ## 8. Open items for the maintainer
@@ -562,6 +578,11 @@ Things only the maintainer can do. Updated at each milestone; tick them off here
 - [x] Push the initial commit to `NovaDovaDao/talajs` (2026-11-23).
 - [x] First publish: 0.1.0 of all four packages, from the maintainer's machine (2026-11-24; no provenance on this version).
 - [x] npm trusted publishing for the four packages (2026-11-24; 0.1.1 was published by GitHub Actions with provenance). The trusted publisher's Environment field must be empty.
+
+**Staff and time clock (0.4.0)**
+- [ ] After deploying: `tala-db migrate` (migration `0006`). Everyone who had a register PIN must set it again (Your account), or a manager sets it on the Staff page. Paired registers need an update for the new `staff` ids and `actorStaffId` (sync protocol §6).
+- [ ] On the Staff page: add the people who work shifts (or check the ones the migration created), set PINs, and as owner the pay period, its start day and pay rates.
+- [ ] If a store's day doesn't end at 04:00, set its business day end (Stores → Edit).
 
 **Payments (0.3.0)**
 - [ ] `@talajs/usdc` is a new package: its first publish is manual, as with `auth` and `mcp` (published last; see RELEASING.md, "Adding a package"), then add its trusted publisher.

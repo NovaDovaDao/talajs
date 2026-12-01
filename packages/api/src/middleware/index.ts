@@ -202,14 +202,6 @@ async function refreshProfile(
   if (email === membership.email && displayName === membership.displayName) return
   await db.client.$transaction(async (tx) => {
     await tx.membership.update({ where: { id: membership.id }, data: { email, displayName } })
-    await tx.changeLog.create({
-      data: {
-        tenantId: membership.tenantId,
-        entity: 'staff',
-        entityId: membership.id,
-        op: 'upsert',
-      },
-    })
   })
 }
 

@@ -28,10 +28,11 @@ import {
   type StockTake,
   takeStock,
 } from './orders.js'
-import { loadStaff, pinActor } from './pins.js'
+import { loadStaffEntity, staffActor } from './staff.js'
 import { getStockLevel } from './stock.js'
 import { getStore } from './stores.js'
 import { getTaxRate } from './tax-rates.js'
+import { recordPunch } from './timeclock.js'
 
 /*
  * Offline sync (docs/sync-protocol.md). A register's mutations describe things that already
@@ -77,6 +78,8 @@ interface HandlerContext {
   mutation: SyncMutation
   /** Reviews to open alongside an APPLIED mutation. */
   reviews: Review[]
+  /** The staff profile who did it (from a PIN), if valid for this register. */
+  staffProfileId: string | null
 }
 
 type Handler<T extends SyncMutationType> = (h: HandlerContext, payload: Payload<T>) => Promise<void>
@@ -146,6 +149,7 @@ const openOrder: Handler<'order.open'> = async (h, p) => {
       storeId: terminal.storeId,
       terminalId: terminal.id,
       customerId: p.customerId,
+      staffProfileId: h.staffProfileId,
       number,
       source: 'POS',
       isTab: p.isTab,
@@ -467,7 +471,30 @@ const voidOrder: Handler<'order.void'> = async (h, p) => {
   await emit(ctx, tx, 'order.voided', p.orderId)
 }
 
+/** A punch at the register. The mutation id is the clock event's id, so it applies once. */
+const clockEvent: Handler<'clock.event'> = async (h, p) => {
+  const { ctx, tx, terminal, mutation } = h
+  const staff = await tx.staffProfile.findUnique({
+    where: { id: p.staffProfileId },
+    select: { storeIds: true, archivedAt: true },
+  })
+  if (!staff || staff.archivedAt || !staff.storeIds.includes(terminal.storeId)) {
+    throw new HttpError(422, 'invalid_reference', 'Unknown staff profile for this store')
+  }
+  await recordPunch(ctx, tx, {
+    id: mutation.id,
+    staffProfileId: p.staffProfileId,
+    storeId: terminal.storeId,
+    terminalId: terminal.id,
+    kind: p.kind,
+    at: new Date(p.at),
+    source: 'REGISTER',
+    actor: ctx.actor,
+  })
+}
+
 const handlers: { [T in SyncMutationType]: Handler<T> } = {
+  'clock.event': clockEvent,
   'order.open': openOrder,
   'order.add_lines': addLines,
   'order.void_line': voidLine,
@@ -576,6 +603,7 @@ async function applyMutation(
   ctx: TenantContext,
   terminal: TerminalIdentity,
   mutation: SyncMutation,
+  staffProfileId: string | null = null,
 ): Promise<SyncMutationResult> {
   const duplicate = await duplicateOf(ctx, mutation.id)
   if (duplicate) return duplicate
@@ -621,7 +649,7 @@ async function applyMutation(
           status: 'APPLIED',
         },
       })
-      const h: HandlerContext = { ctx, tx, terminal, mutation, reviews: [] }
+      const h: HandlerContext = { ctx, tx, terminal, mutation, reviews: [], staffProfileId }
       await (handlers[type.data] as Handler<typeof type.data>)(h, payload.data as never)
       const reviewItemIds = await createReviews(tx, ctx, mutation.id, h.reviews)
       return { id: mutation.id, status: 'APPLIED' as const, reviewItemIds }
@@ -658,8 +686,15 @@ export async function pushMutations(
   const results: SyncMutationResult[] = []
   for (const mutation of mutations) {
     // A PIN-identified person is recorded as the actor; it's attribution only and grants nothing.
-    const actor = await pinActor(ctx, terminal, mutation.actorMembershipId)
-    results.push(await applyMutation(actor ? { ...ctx, actor } : ctx, terminal, mutation))
+    const by = await staffActor(ctx, terminal, mutation)
+    results.push(
+      await applyMutation(
+        by ? { ...ctx, actor: by.actor } : ctx,
+        terminal,
+        mutation,
+        by?.staffProfileId ?? null,
+      ),
+    )
   }
   return { results }
 }
@@ -676,7 +711,7 @@ const loaders: Record<
   item: (ctx, id) => getItem(ctx, id),
   modifier_group: (ctx, id) => getModifierGroup(ctx, id),
   stock_level: (ctx, id) => getStockLevel(ctx, id),
-  staff: (ctx, id) => loadStaff(ctx, id),
+  staff: (ctx, id) => loadStaffEntity(ctx, id),
   store_item: async (ctx, itemId, storeId) =>
     storeId
       ? ctx.db.storeItem.findUnique({
