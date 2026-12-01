@@ -130,7 +130,7 @@ Responses omit pay fields for callers who can't see them; they aren't merely bla
   - `hours_summary`: per person per period, with flags and, for those allowed, pay.
 - **MCP write:** `propose_timecard_correction` (MANAGER), through the proposal flow: diff, confirm, apply.
 
-## 9. Phase 2 sketch (designed in detail later)
+## 9. Phase 2 sketch (superseded by [`scheduling.md`](scheduling.md))
 
 - **Schedule:** `scheduled_shift` rows per store and week, in `DRAFT` or `PUBLISHED`; open shifts have no person. Includes copying last week and templates.
 - **Publishing:** emails linked staff. Changes to a published shift email the affected people.
