@@ -246,16 +246,19 @@ describe('time clock', () => {
     await push(reg, [
       punch(profile.id, 'CLOCK_OUT', '2026-11-01T10:00:00Z'), // no clock-in
       punch(profile.id, 'CLOCK_IN', '2026-11-02T08:00:00Z'), // never clocked out
+      punch(profile.id, 'CLOCK_IN', '2026-11-03T08:00:00Z'),
+      punch(profile.id, 'CLOCK_OUT', '2026-11-03T12:00:00Z'),
     ])
     const cards = await owner.get('/timecards?date=2026-11-02')
-    const flags = cards.body.timecards
-      .find((c: any) => c.staff.id === profile.id)
-      .shifts.flatMap((s: any) => s.flags)
-    expect(flags).toEqual(expect.arrayContaining(['OPEN_PAST_DAY_END', 'TOO_LONG']))
+    const shifts = cards.body.timecards.find((c: any) => c.staff.id === profile.id).shifts
+    expect(shifts[0].flags).toEqual(expect.arrayContaining(['OPEN_PAST_DAY_END', 'TOO_LONG']))
+    // The forgotten clock-out is the problem; the next shift is fine.
+    expect(shifts[1].flags).toEqual([])
     const before = await owner.get('/timecards?date=2026-11-01')
-    expect(
-      before.body.timecards.find((c: any) => c.staff.id === profile.id).shifts[0].flags,
-    ).toEqual(['OUT_WITHOUT_IN'])
+    const card = before.body.timecards.find((c: any) => c.staff.id === profile.id)
+    expect(card.shifts[0].flags).toEqual(['OUT_WITHOUT_IN'])
+    // Only the period's own punches.
+    expect(card.events.map((e: any) => e.at)).toEqual(['2026-11-01T10:00:00.000Z'])
   })
 })
 
@@ -369,7 +372,7 @@ describe('timecards', () => {
   })
 
   it('exports approved hours as CSV whose totals match the timecards', async () => {
-    const { reg, profile, owner } = await setup()
+    const { reg, profile, owner, store } = await setup()
     await owner.put(`/staff/${profile.id}/pay-rate`, {
       rateMinor: 600,
       effectiveFrom: '2026-01-01',
@@ -384,8 +387,11 @@ describe('timecards', () => {
       punch(profile.id, 'CLOCK_IN', '2026-12-23T14:00:00Z'),
       punch(profile.id, 'CLOCK_OUT', '2026-12-23T16:00:00Z'),
     ])
+    const idle = (await owner.post('/staff', { displayName: 'Idle', storeIds: [store.id] })).body
     await owner.post('/timecards/approve', { date: '2026-12-22' })
     const cards = (await owner.get('/timecards?date=2026-12-22')).body.timecards
+    // "Approve all" leaves people who didn't work alone.
+    expect(cards.find((c: any) => c.staff.id === idle.id).status).toBe('OPEN')
     const ana = cards.find((c: any) => c.staff.id === profile.id)
     expect(ana.workedMinutes).toBe(390)
     expect(ana.pay).toEqual({ grossMinor: 4500, currency: 'USD' }) // 4.5h at 6.00, 2h at 9.00

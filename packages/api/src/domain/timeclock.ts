@@ -146,7 +146,8 @@ export async function rebuildShifts(ctx: TenantContext, tx: TenantTx, staffProfi
   for (const e of effectiveEvents(events)) {
     switch (e.kind) {
       case 'CLOCK_IN': {
-        if (open) open.flags.add('OVERLAP')
+        // A clock-in while a shift is open: the open one is the problem (a forgotten
+        // clock-out), and stays open, flagged at read time as past the day's end or too long.
         const next: Built = {
           id: e.id,
           storeId: e.storeId,
@@ -155,7 +156,6 @@ export async function rebuildShifts(ctx: TenantContext, tx: TenantTx, staffProfi
           breaks: [],
           flags: new Set(),
         }
-        if (open) next.flags.add('OVERLAP')
         shifts.push(next)
         open = next
         break

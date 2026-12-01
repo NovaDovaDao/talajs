@@ -416,7 +416,9 @@ function CardRow({
         ) : null}
         {card.flags > 0 && <Badge variant="destructive">{card.flags} to check</Badge>}
         <span className="ml-auto flex items-center gap-4 text-sm tabular-nums">
-          <span>{card.shifts.length} shifts</span>
+          <span>
+            {card.shifts.length} {card.shifts.length === 1 ? 'shift' : 'shifts'}
+          </span>
           <span title="Breaks">{hours(card.breakMinutes)} break</span>
           <span className="font-semibold">{hours(card.workedMinutes)} h</span>
           {seesPay && card.pay && <span>{money(card.pay.grossMinor, card.pay.currency)}</span>}
@@ -527,7 +529,11 @@ function TimecardsView({ mine }: { mine: boolean }) {
               </Button>
               <Confirm
                 trigger={<Button disabled={pending.length === 0}>Approve all</Button>}
-                title={`Approve ${pending.length} timecards?`}
+                title={
+                  pending.length === 1
+                    ? 'Approve 1 timecard?'
+                    : `Approve ${pending.length} timecards?`
+                }
                 description="Approved hours are locked: corrections need a reopen, which is logged. Open shifts must be closed first."
                 confirmLabel="Approve all"
                 onConfirm={() => approveAll.mutate(period)}

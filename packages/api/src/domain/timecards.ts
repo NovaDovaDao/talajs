@@ -131,14 +131,15 @@ export async function listTimecards(ctx: TenantContext, query: PeriodQuery): Pro
         startAt: sh.startAt.toISOString(),
         endAt: sh.endAt?.toISOString() ?? null,
       })) as Timecard['shifts'],
-      events: events
-        .filter((e) => e.staffProfileId === person.id)
-        .map((e) => ({
-          ...e,
-          at: e.at.toISOString(),
-          recordedAt: e.recordedAt.toISOString(),
-          superseded: superseded.has(e.id),
-        })),
+      events: punchesFor(
+        events.filter((e) => e.staffProfileId === person.id),
+        own,
+      ).map((e) => ({
+        ...e,
+        at: e.at.toISOString(),
+        recordedAt: e.recordedAt.toISOString(),
+        superseded: superseded.has(e.id),
+      })),
       workedMinutes: worked,
       breakMinutes: own.reduce((sum, sh) => sum + sh.breakMinutes, 0),
       flags: own.reduce((sum, sh) => sum + sh.flags.length, 0),
@@ -146,6 +147,37 @@ export async function listTimecards(ctx: TenantContext, query: PeriodQuery): Pro
     }
   })
   return { payPeriod: s.payPeriod, periodStart: start, periodEnd: end, timecards }
+}
+
+/**
+ * The punches behind a period's shifts: those inside a shift, and the corrections and
+ * originals that replaced or were replaced by one of them, so struck-through times show too.
+ */
+function punchesFor<E extends { id: string; at: Date; correctsId: string | null }>(
+  events: E[],
+  shifts: { startAt: Date; endAt: Date | null }[],
+) {
+  const now = Date.now()
+  const inside = (e: E) =>
+    shifts.some((sh) => e.at >= sh.startAt && e.at.getTime() <= (sh.endAt?.getTime() ?? now))
+  const keep = new Set(events.filter(inside).map((e) => e.id))
+  const byId = new Map(events.map((e) => [e.id, e]))
+  // Follow correction chains both ways until nothing new joins.
+  for (let changed = true; changed; ) {
+    changed = false
+    for (const e of events) {
+      if (!e.correctsId) continue
+      const original = byId.get(e.correctsId)
+      if (keep.has(e.id) && original && !keep.has(original.id)) {
+        keep.add(original.id)
+        changed = true
+      } else if (!keep.has(e.id) && keep.has(e.correctsId)) {
+        keep.add(e.id)
+        changed = true
+      }
+    }
+  }
+  return events.filter((e) => keep.has(e.id))
 }
 
 /** A manager's correction: a new event; the original stays, struck through. */
@@ -250,7 +282,8 @@ export async function approveTimecards(ctx: TenantContext, input: ApproveTimecar
   const chosen = view.timecards.filter(
     (t) =>
       t.status !== 'APPROVED' &&
-      (!input.staffProfileIds || input.staffProfileIds.includes(t.staff.id)),
+      // "Approve all" skips people who didn't work in the period.
+      (input.staffProfileIds ? input.staffProfileIds.includes(t.staff.id) : t.shifts.length > 0),
   )
   const blocked = chosen.filter((t) => t.shifts.some((sh) => sh.endAt === null))
   if (blocked.length) {
@@ -387,7 +420,7 @@ export async function exportTimecards(ctx: TenantContext, query: PeriodQuery) {
     ...(pay ? ['rate_per_hour', 'currency', 'gross'] : []),
   ]
   const rows: unknown[][] = [header]
-  for (const t of view.timecards.filter((c) => c.status === 'APPROVED')) {
+  for (const t of view.timecards.filter((c) => c.status === 'APPROVED' && c.shifts.length > 0)) {
     const history = rates?.get(t.staff.id) ?? []
     for (const sh of t.shifts) {
       const st = store.get(sh.storeId)

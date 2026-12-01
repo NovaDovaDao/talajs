@@ -1,4 +1,5 @@
 import type { ClockEventKind, PunchResult, Tenant } from '@talajs/contracts'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Clock, Delete } from 'lucide-react'
 import { useCallback, useState, useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
@@ -13,8 +14,8 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog'
 import { Spinner } from '@/components/ui/spinner'
-import { errorMessage, useAction, useResource } from '@/lib/queries'
-import { useTenant } from '@/lib/session'
+import { errorMessage, useResource } from '@/lib/queries'
+import { useApp, useTenant } from '@/lib/session'
 
 /** Who rings up sales on this browser's register: the last person to clock in here. */
 export interface OnRegister {
@@ -98,26 +99,27 @@ export function ClockButton() {
   const [onRegister, setOnRegister] = useOnRegister(tenant.storeId)
   // One id per attempt, so a retry after a network error never punches twice.
   const [attempt, setAttempt] = useState(() => crypto.randomUUID())
-  const punch = useAction(
-    (kind: ClockEventKind, { api, tenant }) =>
+  const { api } = useApp()
+  const client = useQueryClient()
+  // Not useAction: a wrong PIN shows in the dialog, not as a toast too.
+  const punch = useMutation({
+    mutationFn: (kind: ClockEventKind) =>
       api.post<PunchResult>(tenant.path('/clock'), {
         id: attempt,
         pin,
         storeId: tenant.storeId,
         kind,
       }),
-    {
-      onSuccess: (r) => {
-        toast.success(describe(r, store?.timezone ?? 'UTC'))
-        if (r.event.kind === 'CLOCK_IN')
-          setOnRegister({ id: r.staff.id, name: r.staff.displayName })
-        if (r.event.kind === 'CLOCK_OUT' && onRegister?.id === r.staff.id) setOnRegister(null)
-        setPin('')
-        setAttempt(crypto.randomUUID())
-        setOpen(false)
-      },
+    onSuccess: (r) => {
+      void client.invalidateQueries({ queryKey: ['t', tenant.tenantId] })
+      toast.success(describe(r, store?.timezone ?? 'UTC'))
+      if (r.event.kind === 'CLOCK_IN') setOnRegister({ id: r.staff.id, name: r.staff.displayName })
+      if (r.event.kind === 'CLOCK_OUT' && onRegister?.id === r.staff.id) setOnRegister(null)
+      setPin('')
+      setAttempt(crypto.randomUUID())
+      setOpen(false)
     },
-  )
+  })
   const press = (d: string) => {
     if (pin.length < length) setPin(pin + d)
   }
