@@ -38,6 +38,7 @@ export function TenantLayout() {
       subject: me.data.subject,
       membershipId: membership?.membershipId ?? null,
       hasPin: membership?.hasPin ?? false,
+      staffProfileId: membership?.staffProfileId ?? null,
       memberships: me.data.memberships,
       displayName: me.data.name ?? me.data.email ?? me.data.subject,
       can: (minimum: MemberRole) => hasRole(role, minimum),

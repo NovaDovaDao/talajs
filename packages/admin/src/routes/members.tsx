@@ -381,7 +381,8 @@ export function Members() {
     { success: 'Access removed' },
   )
   const resetPin = useAction(
-    (id: string, { api, tenant }) => api.del(tenant.path(`/memberships/${id}/pin`)),
+    (staffProfileId: string, { api, tenant }) =>
+      api.del(tenant.path(`/staff/${staffProfileId}/pin`)),
     { success: 'PIN reset. They can set a new one under Your account.' },
   )
   const isOwner = tenant.role === 'OWNER'
@@ -454,9 +455,14 @@ export function Members() {
                     <TableCell>
                       <div className="flex justify-end gap-1">
                         {m.hasPin &&
+                          m.staffProfileId &&
                           m.subject !== tenant.subject &&
                           (isOwner || m.role === 'STAFF') && (
-                            <Button size="sm" variant="ghost" onClick={() => resetPin.mutate(m.id)}>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => m.staffProfileId && resetPin.mutate(m.staffProfileId)}
+                            >
                               Reset PIN
                             </Button>
                           )}
