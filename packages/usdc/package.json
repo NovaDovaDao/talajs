@@ -1,6 +1,6 @@
 {
   "name": "@talajs/usdc",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "USDC on Base for Tala: customers pay gas-free from their own wallet (EIP-3009), relayed by each business's operator wallet.",
   "license": "Apache-2.0",
   "homepage": "https://github.com/NovaDovaDao/talajs/tree/main/packages/usdc#readme",
