@@ -127,7 +127,11 @@ export function ClockButton() {
   return (
     <div className="flex items-center gap-2">
       {onRegister && (
-        <Badge variant="secondary" title="Sales rung up here are attributed to them">
+        <Badge
+          variant="secondary"
+          className="hidden md:inline-flex"
+          title="Sales rung up here are attributed to them"
+        >
           On register: {onRegister.name}
         </Badge>
       )}
@@ -140,8 +144,13 @@ export function ClockButton() {
         }}
       >
         <DialogTrigger asChild>
-          <Button variant="outline" disabled={!store}>
-            <Clock /> Clock in/out
+          <Button
+            variant="outline"
+            className="h-11 min-w-11"
+            disabled={!store}
+            aria-label="Clock in or out"
+          >
+            <Clock /> <span className="hidden sm:inline">Clock in/out</span>
           </Button>
         </DialogTrigger>
         <DialogContent className="sm:max-w-xs">
@@ -173,17 +182,17 @@ export function ClockButton() {
           />
           <div className="grid grid-cols-3 gap-2">
             {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
-              <Button key={d} variant="outline" size="lg" onClick={() => press(d)}>
+              <Button key={d} variant="outline" size="touch" onClick={() => press(d)}>
                 {d}
               </Button>
             ))}
             <span />
-            <Button variant="outline" size="lg" onClick={() => press('0')}>
+            <Button variant="outline" size="touch" onClick={() => press('0')}>
               0
             </Button>
             <Button
               variant="ghost"
-              size="lg"
+              size="touch"
               aria-label="Delete"
               onClick={() => setPin(pin.slice(0, -1))}
             >
@@ -194,6 +203,7 @@ export function ClockButton() {
             {ACTIONS.map((a) => (
               <Button
                 key={a.kind}
+                size="touch"
                 variant={a.variant}
                 disabled={pin.length !== length || punch.isPending}
                 onClick={() => punch.mutate(a.kind)}

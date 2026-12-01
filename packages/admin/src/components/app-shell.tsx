@@ -59,7 +59,9 @@ import {
   UsersRound,
   Wallet,
 } from 'lucide-react'
-import { NavLink, Outlet, useNavigate } from 'react-router'
+import { useState } from 'react'
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
+import { useCounterMode } from '@/lib/counter-mode'
 import { useApp, useTenant } from '@/lib/session'
 
 interface NavItem {
@@ -199,8 +201,24 @@ function UserMenu() {
 
 export function AppShell() {
   const tenant = useTenant()
+  const location = useLocation()
+  const onRegister = /\/register\/?$/.test(location.pathname)
+  const [counter] = useCounterMode()
+  // The register opens with the sidebar collapsed, to give the items and the cart the room.
+  const [open, setOpen] = useState(true)
+  const [registerOpen, setRegisterOpen] = useState(false)
+  if (onRegister && counter) {
+    return (
+      <div className="h-svh bg-background">
+        <Outlet />
+      </div>
+    )
+  }
   return (
-    <SidebarProvider>
+    <SidebarProvider
+      open={onRegister ? registerOpen : open}
+      onOpenChange={onRegister ? setRegisterOpen : setOpen}
+    >
       <Sidebar collapsible="icon">
         <SidebarHeader>
           <div className="flex items-center gap-2 px-1 py-1.5 group-data-[collapsible=icon]:hidden">

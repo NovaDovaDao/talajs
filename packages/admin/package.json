@@ -35,6 +35,7 @@
   "devDependencies": {
     "@tailwindcss/vite": "^4",
     "@talajs/contracts": "workspace:*",
+    "@talajs/register": "workspace:*",
     "@talajs/ui": "workspace:*",
     "@tanstack/react-query": "~5.107.1",
     "@types/node": "^24",

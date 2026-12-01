@@ -1,4 +1,5 @@
 @import "@talajs/ui/styles.css";
+@import "@talajs/register/styles.css";
 
 /* The register screens, shared with the POS app. */
 @source "../../register/src";
