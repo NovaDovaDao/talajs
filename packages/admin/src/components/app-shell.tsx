@@ -24,6 +24,7 @@ import {
   UserRound,
   Users,
   UsersRound,
+  Wallet,
 } from 'lucide-react'
 import { NavLink, Outlet, useNavigate } from 'react-router'
 import { useTheme } from '@/components/theme-provider'
@@ -103,6 +104,7 @@ const NAV: { label: string; items: NavItem[] }[] = [
       { to: 'members', label: 'Team', icon: Users, role: 'MANAGER' },
       { to: 'proposals', label: 'Assistant changes', icon: Sparkles, role: 'STAFF' },
       { to: 'activity', label: 'Activity', icon: History, role: 'MANAGER' },
+      { to: 'payments', label: 'Payments', icon: Wallet, role: 'MANAGER' },
     ],
   },
 ]

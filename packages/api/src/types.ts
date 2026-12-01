@@ -56,6 +56,8 @@ export interface TenantContext {
   terminal: TerminalIdentity | null
   /** Payment adapters configured for this request (cash needs none). */
   payments: readonly PaymentAdapter[]
+  /** For payment module secrets (see `encryptionKey` in createTalaApp). */
+  encryptionKey: string | null
   /** Ids of domain events written during this request, queued once it succeeds. */
   events: string[]
 }

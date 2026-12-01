@@ -16,6 +16,7 @@
     "@talajs/contracts": "workspace:*",
     "@talajs/db": "workspace:*",
     "@talajs/mcp": "workspace:*",
+    "@talajs/usdc": "workspace:*",
     "hono": "^4.13.18"
   },
   "devDependencies": {

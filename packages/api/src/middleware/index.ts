@@ -108,12 +108,23 @@ export function authenticate<E>(adapters: AuthAdapter<E>[]) {
  * Resolve `:tenantId` and the caller's membership. Non-members get 404 (not 403), so tenant
  * ids can't be probed. Downstream handlers only receive the tenant-scoped client.
  */
-export function tenantMiddleware<E>(payments?: Configurable<readonly PaymentAdapter[], E>) {
+export interface PaymentServices<E> {
+  payments?: Configurable<readonly PaymentAdapter[], E>
+  encryptionKey?: Configurable<string, E>
+}
+
+/** The per-request payment services, for the tenant middleware and the public checkout. */
+export function paymentServices<E>(options: PaymentServices<E>, env: E) {
+  return {
+    payments: options.payments ? resolveConfig(options.payments, env) : [],
+    encryptionKey: options.encryptionKey ? resolveConfig(options.encryptionKey, env) : null,
+    events: [] as string[],
+  }
+}
+
+export function tenantMiddleware<E>(options: PaymentServices<E> = {}) {
   return createMiddleware<TalaEnv<E>>(async (c, next) => {
-    const services = {
-      payments: payments ? resolveConfig(payments, c.env) : [],
-      events: [] as string[],
-    }
+    const services = paymentServices(options, c.env)
     const parsed = Id.safeParse(c.req.param('tenantId'))
     if (!parsed.success) throw notFound('Tenant')
     const tenantId = parsed.data

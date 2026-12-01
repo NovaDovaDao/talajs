@@ -259,6 +259,9 @@ export const AuditAction = z.enum([
   'proposal.failed',
   'connection.created',
   'connection.revoked',
+  'payment_module.updated',
+  'payment_module.disabled',
+  'payment_module.action',
 ])
 export type AuditAction = z.infer<typeof AuditAction>
 

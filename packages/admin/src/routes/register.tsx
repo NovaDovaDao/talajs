@@ -7,11 +7,12 @@ import {
   type StoreItem,
   type TaxRate,
 } from '@talajs/contracts'
-import { Coffee, Minus, Plus, Search, Trash2 } from 'lucide-react'
+import { Banknote, Coffee, Minus, Plus, Search, Trash2, Wallet } from 'lucide-react'
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { CashDialog } from '@/components/cash-dialog'
+import { CheckoutDialog } from '@/components/checkout-dialog'
 import { FormDialog } from '@/components/form-dialog'
 import { PageHeader } from '@/components/page'
 import { EmptyState, ErrorState, Loading } from '@/components/states'
@@ -32,6 +33,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/in
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { money } from '@/lib/format'
+import { useCheckoutModules, useCheckoutModulesLoading } from '@/lib/payments'
 import { errorMessage, useAction, useAll, useResource } from '@/lib/queries'
 import { useApp, useTenant } from '@/lib/session'
 import { selectionRule } from './modifier-groups'
@@ -229,6 +231,11 @@ export function Register() {
   const [picking, setPicking] = useState<Item | null>(null)
   const [cart, setCart] = useState<CartLine[]>([])
   const [charging, setCharging] = useState<Order | null>(null)
+  // How the customer pays: null asks (when there's more than cash), 'CASH' or a module's provider.
+  const [payWith, setPayWith] = useState<string | null>(null)
+  const checkoutModules = useCheckoutModules()
+  const modulesLoading = useCheckoutModulesLoading()
+  const payModule = checkoutModules.find((m) => m.provider === payWith)
   const [tabOpen, setTabOpen] = useState(false)
   const [tabName, setTabName] = useState('')
   // Set when a payment went through, so the dialog closing afterwards isn't read as "cancelled".
@@ -605,7 +612,44 @@ export function Register() {
         </Field>
       </FormDialog>
 
-      {charging && (
+      {charging && (modulesLoading || checkoutModules.length > 0) && payWith === null && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (open) return
+            toast.info(`Order ${charging.number} is still open in Orders & tabs`)
+            setCharging(null)
+          }}
+        >
+          <DialogContent className="sm:max-w-sm">
+            <DialogHeader>
+              <DialogTitle>How is the customer paying?</DialogTitle>
+            </DialogHeader>
+            <div className="grid gap-2">
+              <Button size="lg" variant="outline" onClick={() => setPayWith('CASH')}>
+                <Banknote /> Cash
+              </Button>
+              {modulesLoading && (
+                <p className="text-center text-sm text-muted-foreground">
+                  Checking other payment methods…
+                </p>
+              )}
+              {checkoutModules.map((m) => (
+                <Button
+                  key={m.provider}
+                  size="lg"
+                  variant="outline"
+                  onClick={() => setPayWith(m.provider)}
+                >
+                  <Wallet /> {m.label}
+                </Button>
+              ))}
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {charging && ((!modulesLoading && checkoutModules.length === 0) || payWith === 'CASH') && (
         <CashDialog
           key={`${charging.id}-${charging.version}`}
           order={charging}
@@ -618,8 +662,30 @@ export function Register() {
             }
             toast.info(`Order ${charging.number} is still open in Orders & tabs`)
             setCharging(null)
+            setPayWith(null)
           }}
-          onPaid={finish}
+          onPaid={(order) => {
+            setPayWith(null)
+            finish(order)
+          }}
+        />
+      )}
+
+      {charging && payModule && (
+        <CheckoutDialog
+          order={charging}
+          module={payModule}
+          onPaid={(order) => {
+            setPayWith(null)
+            finish(order)
+          }}
+          onClose={() => {
+            if (justPaid.current) {
+              justPaid.current = false
+              return
+            }
+            setPayWith(null)
+          }}
         />
       )}
     </>

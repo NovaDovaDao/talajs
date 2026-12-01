@@ -1,5 +1,11 @@
 import { type AdminRuntimeConfig, serveAdmin } from '@talajs/admin'
-import { createTalaApp, createTalaConsumer, type Mailer, redeliverEvents } from '@talajs/api'
+import {
+  createTalaApp,
+  createTalaConsumer,
+  type Mailer,
+  redeliverEvents,
+  sweepCheckouts,
+} from '@talajs/api'
 import { cloudflareAccess } from '@talajs/api/auth/cloudflare-access'
 import { oidc } from '@talajs/api/auth/oidc'
 import { serviceToken } from '@talajs/api/auth/service-token'
@@ -8,6 +14,7 @@ import { cleanupOAuthClients, createTalaAuth } from '@talajs/auth'
 import type { EventMessage } from '@talajs/contracts'
 import { createDb } from '@talajs/db'
 import { createTalaMcp, talaWellKnown } from '@talajs/mcp'
+import { usdcOnBase } from '@talajs/usdc'
 import { Hono } from 'hono'
 
 // Reference deployment: Tala mounted at /tala next to the consumer's own routes.
@@ -70,6 +77,15 @@ const tala = createTalaApp<AppEnv>({
     mailer: (env) => mailer(env, env.AUTH_FROM),
   },
   allowSelfServeTenants: false,
+  // USDC on Base, gas-free for customers. Each business sets it up under Payments.
+  payments: (env) => [
+    usdcOnBase({
+      network: (env.USDC_NETWORK as string) === 'base' ? 'base' : 'base-sepolia',
+      ...(env.BASE_RPC_URL ? { rpcUrl: env.BASE_RPC_URL } : {}),
+    }),
+  ],
+  // Encrypts each business's payment secrets (the operator wallet key).
+  encryptionKey: (env) => env.TALA_ENCRYPTION_KEY,
   // Domain events go to a queue; the `queue` handler below processes them.
   events: { queue: (env) => env.TALA_EVENTS },
 })
@@ -143,6 +159,7 @@ export default {
       Promise.all([
         redeliverEvents({ db: client, queue: env.TALA_EVENTS }),
         cleanupOAuthClients(client),
+        sweepCheckouts(client),
       ]).finally(() => client.dispose()),
     )
   },

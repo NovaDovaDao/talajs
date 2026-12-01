@@ -1,8 +1,9 @@
-import type { Customer, Order } from '@talajs/contracts'
-import { ArrowLeft, Ban, Banknote, CheckCircle2, Plus, Undo2, X } from 'lucide-react'
+import type { Customer, Order, PaymentModule } from '@talajs/contracts'
+import { ArrowLeft, Ban, Banknote, CheckCircle2, Plus, Undo2, Wallet, X } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { CashDialog } from '@/components/cash-dialog'
+import { CheckoutDialog } from '@/components/checkout-dialog'
 import { Confirm } from '@/components/confirm'
 import { FormDialog } from '@/components/form-dialog'
 import { MoneyInput } from '@/components/money-input'
@@ -33,6 +34,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { money, when } from '@/lib/format'
+import { useCheckoutModules } from '@/lib/payments'
 import { useAction, useResource } from '@/lib/queries'
 import { useTenant } from '@/lib/session'
 
@@ -53,15 +55,23 @@ function RefundDialog({ order }: { order: Order }) {
   const [restock, setRestock] = useState(false)
   const payment = payments.find((p) => p.id === paymentId)
   const refund = useAction(
-    (_: void, { api, tenant }) =>
-      api.post(tenant.path(`/orders/${order.id}/refunds`), {
-        id: crypto.randomUUID(),
+    async (_: void, { api, tenant }) => {
+      const id = crypto.randomUUID()
+      const updated = await api.post<Order>(tenant.path(`/orders/${order.id}/refunds`), {
+        id,
         paymentId,
         amountMinor: amount,
         reason,
         lineIds,
         restock: restock && lineIds.length > 0,
-      }),
+      })
+      // A provider refund can fail (e.g. not enough USDC in the refund wallet): say why.
+      const result = updated.refunds.find((r) => r.id === id)
+      if (result?.status === 'FAILED') {
+        throw new Error(result.failureReason ?? 'The refund failed')
+      }
+      return updated
+    },
     { success: 'Refund recorded' },
   )
   if (payments.length === 0) return null
@@ -73,7 +83,7 @@ function RefundDialog({ order }: { order: Order }) {
         </Button>
       }
       title="Refund"
-      description="Cash refunds are recorded at once; hand the money back from the drawer."
+      description="Cash refunds are recorded at once: hand the money back from the drawer. USDC refunds are sent from the refund wallet to the customer's wallet."
       submitLabel="Refund"
       onOpen={() => {
         const first = payments[0]
@@ -246,6 +256,8 @@ function EditOrderDialog({ order }: { order: Order }) {
 export function OrderDetail() {
   const { orderId = '' } = useParams()
   const tenant = useTenant()
+  const checkoutModules = useCheckoutModules()
+  const [payWith, setPayWith] = useState<PaymentModule | null>(null)
   const query = useResource<Order>(`/orders/${orderId}`)
   const order = query.data
   const act = useAction(
@@ -334,6 +346,20 @@ export function OrderDetail() {
                     destructive
                     reason="Reason"
                     onConfirm={(reason) => act.mutate({ action: 'void', reason })}
+                  />
+                )}
+                {order.balanceDueMinor > 0 &&
+                  checkoutModules.map((m) => (
+                    <Button key={m.provider} variant="outline" onClick={() => setPayWith(m)}>
+                      <Wallet /> {m.label}
+                    </Button>
+                  ))}
+                {payWith && (
+                  <CheckoutDialog
+                    order={order}
+                    module={payWith}
+                    onPaid={() => setPayWith(null)}
+                    onClose={() => setPayWith(null)}
                   />
                 )}
                 {order.balanceDueMinor > 0 && (

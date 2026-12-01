@@ -4,6 +4,7 @@ export {
   type InvitationOptions,
   type TalaAppOptions,
 } from './app.js'
+export { sweepCheckouts } from './domain/checkout.js'
 export {
   hasPendingInvitation,
   type InvitationEmailData,
@@ -30,12 +31,18 @@ export {
   type RateLimitResult,
   type RateLimitRule,
 } from './lib/rate-limit.js'
-export type {
-  ChargeRequest,
-  ChargeResult,
-  PaymentAdapter,
-  RefundRequest,
-  RefundResult,
+export {
+  type ChargeRequest,
+  type ChargeResult,
+  type CheckoutAdapter,
+  type CheckoutPayment,
+  type ModuleState,
+  type PaymentAccountContext,
+  type PaymentAdapter,
+  PaymentUnavailableError,
+  type RefundRequest,
+  type RefundResult,
+  type SetupResult,
 } from './payments.js'
 export type {
   AuthAdapter,

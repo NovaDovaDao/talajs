@@ -22,7 +22,12 @@
     "RECEIPTS_FROM": "Receipts <receipts@example.com>",
     // How merchants sign in to the admin: "better-auth" (built-in), or "token" (paste a service
     // token; set ADMIN_AUTH_MODE=token in .dev.vars for local development).
-    "ADMIN_AUTH_MODE": "better-auth"
+    "ADMIN_AUTH_MODE": "better-auth",
+    // USDC payments: "base-sepolia" (testnet, the default here) or "base" (real money).
+    "USDC_NETWORK": "base-sepolia",
+    // JSON-RPC for Base. Empty uses the public endpoint (fine for small volumes); for more, an
+    // Alchemy or QuickNode URL.
+    "BASE_RPC_URL": ""
   },
   // The admin's static build, served by serveAdmin() under /admin. run_worker_first keeps the
   // asset layer from answering any other path (the API, your own routes).
@@ -36,7 +41,9 @@
   // - BETTER_AUTH_SECRET: signs sign-in sessions; at least 32 random characters.
   // - RESEND_API_KEY (optional): sends sign-in links, invitations and receipts. Without it they
   //   are only logged, which is fine locally but means nobody can sign in in production.
-  "secrets": { "required": ["TALA_SERVICE_TOKEN", "BETTER_AUTH_SECRET"] },
+  // - TALA_ENCRYPTION_KEY: encrypts payment secrets (`openssl rand -base64 32`). Keep a copy:
+  //   without it, payment modules must be set up again.
+  "secrets": { "required": ["TALA_SERVICE_TOKEN", "BETTER_AUTH_SECRET", "TALA_ENCRYPTION_KEY"] },
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE",

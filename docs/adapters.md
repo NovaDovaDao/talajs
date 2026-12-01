@@ -34,18 +34,39 @@ Writing your own: return `null` for requests that aren't yours (so the next adap
 
 ```ts
 interface PaymentAdapter {
-  readonly id: string                      // stored as payment.provider
-  readonly methods: readonly PaymentMethod[] // 'CARD' | 'CRYPTO'
-  charge(request: ChargeRequest): Promise<ChargeResult>
-  refund(request: RefundRequest): Promise<RefundResult>
+  readonly id: string                          // stored as payment.provider
+  readonly label?: string                      // shown in the admin
+  readonly methods: readonly PaymentMethod[]   // 'CARD' | 'CRYPTO'
+  charge?(request, account): Promise<ChargeResult>       // settles at once
+  checkout?: {                                           // the customer completes it
+    expiresInMinutes?: number
+    start?(request, account): Promise<void>               // may throw PaymentUnavailableError
+    view(payment, account): Promise<unknown>              // public data for the checkout page
+    submit(payment, account, data): Promise<ChargeResult> // the customer's submission
+  }
+  refund(request, account): Promise<RefundResult>         // failureReason is shown to the merchant
+  setup?(settings, current): Promise<SetupResult>         // per business: config + secret
+  status?(account): Promise<ModuleState>                  // READY | NEEDS_FUNDS | NOT_SET_UP
+  actions?: Record<string, (account, input) => Promise<unknown>>
 }
 ```
 
-Cash is built in. For other methods, Tala records the payment as `PENDING` (reserving its amount against the balance), calls `charge` **outside** any database transaction, and stores the outcome under the order lock; a thrown error becomes a `FAILED` payment. Rules for implementers:
+Cash is built in. Every call gets the business's `account`:
+- `config`: public settings from `setup`;
+- `secret()`: the secret from `setup`, which Tala stores AES-GCM-encrypted under `encryptionKey`.
 
+**With `charge`:** Tala records the payment `PENDING`, which reserves its amount against the balance, then calls `charge` **outside** any database transaction and stores the outcome. A thrown error becomes a `FAILED` payment.
+
+**With `checkout`:**
+- The payment stays `PENDING` with a random checkout token and an expiry. The register shows `<admin>/pay/<token>`.
+- The public `GET /v1/checkout/{token}` returns `view`; `POST` calls `submit`.
+- Settling only changes a payment that's still `PENDING`, so it happens exactly once.
+- Unpaid checkouts are canceled at expiry. Cancel them from a cron with `sweepCheckouts`.
+
+**Rules for implementers:**
 - **Be idempotent on `paymentId` / `refundId`.** Pass them to the processor as idempotency keys: a retried request can call you again.
-- Return the processor's id as `externalId`; refunds receive it back.
-- Resolve with the final outcome. Processors that only confirm later through webhooks aren't supported yet (that needs a provider-event pipeline, which will arrive with the first such adapter).
+- **Never take raw card data.** Use hosted pages, QR codes or devices.
+- **Say what to do.** A `status` message or a refund `failureReason` is shown to the merchant as is.
 
 ## Email: `Mailer`
 

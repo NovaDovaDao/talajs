@@ -33,6 +33,9 @@ const ACTION: Record<string, string> = {
   'proposal.failed': 'Failed to apply',
   'connection.created': 'Connected an app',
   'connection.revoked': 'Disconnected an app',
+  'payment_module.updated': 'Set up payments',
+  'payment_module.disabled': 'Turned payments off',
+  'payment_module.action': 'Payments action',
 }
 
 const when = (iso: string) =>
