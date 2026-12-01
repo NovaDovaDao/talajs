@@ -5,6 +5,7 @@ import {
   type CreateOrder,
   type CreatePayment,
   type CreateRefund,
+  EXTERNAL_PROVIDER,
   type ListQuery,
   type OrderListQuery,
   priceOrder,
@@ -115,6 +116,7 @@ const paymentSelect = {
   checkoutToken: true,
   expiresAt: true,
   payer: true,
+  reference: true,
   createdAt: true,
   updatedAt: true,
 } satisfies Prisma.PaymentSelect
@@ -916,7 +918,9 @@ export async function createPayment(ctx: TenantContext, id: string, input: Creat
   ) {
     return { order: await loadOrder(ctx, ctx.db, id), created: false }
   }
-  const adapter = input.method === 'CASH' ? null : adapterFor(ctx, input.method, input.provider)
+  // Cash and externally charged payments are recorded as they are; others go through an adapter.
+  const adapter =
+    input.method === 'CASH' || input.external ? null : adapterFor(ctx, input.method, input.provider)
   let account: PaymentAccountContext | null = null
   let checkout: { token: string; expiresAt: Date } | null = null
   if (adapter) {
@@ -946,7 +950,7 @@ export async function createPayment(ctx: TenantContext, id: string, input: Creat
         tenantId: ctx.tenantId,
         orderId: id,
         method: input.method,
-        provider: adapter?.id ?? null,
+        provider: adapter?.id ?? (input.external ? EXTERNAL_PROVIDER : null),
         terminalId: ctx.terminal?.id ?? null,
         status: adapter ? 'PENDING' : 'SUCCESS',
         amountMinor: input.amountMinor,
@@ -954,6 +958,7 @@ export async function createPayment(ctx: TenantContext, id: string, input: Creat
         currency: locked.currency,
         checkoutToken: checkout?.token ?? null,
         expiresAt: checkout?.expiresAt ?? null,
+        reference: input.external ? (input.reference ?? null) : null,
       },
     })
     if (adapter) return locked
@@ -1067,10 +1072,11 @@ export async function createRefund(ctx: TenantContext, id: string, input: Create
       if (found !== lineIds.length) throw invalid('A line is not on this order or is voided')
     }
 
-    const adapter = payment.provider
-      ? ctx.payments.find((a) => a.id === payment.provider)
-      : undefined
-    if (payment.provider && !adapter) {
+    // Cash and external payments are refunded outside Tala (the drawer, the card terminal) and
+    // recorded here; others go back through their adapter.
+    const viaAdapter = payment.provider && payment.provider !== EXTERNAL_PROVIDER
+    const adapter = viaAdapter ? ctx.payments.find((a) => a.id === payment.provider) : undefined
+    if (viaAdapter && !adapter) {
       throw invalid(`The payment adapter "${payment.provider}" is not configured`)
     }
     await tx.refund.create({

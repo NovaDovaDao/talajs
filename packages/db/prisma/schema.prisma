@@ -639,7 +639,7 @@ model Payment {
   orderId       String        @map("order_id") @db.Uuid
   terminalId    String?       @map("terminal_id") @db.Uuid
   method        PaymentMethod
-  /// Adapter id, e.g. "stripe". Null for cash.
+  /// Adapter id, e.g. "stripe". Null for cash; "external" when charged outside Tala.
   provider      String?
   status        PaymentStatus @default(PENDING)
   amountMinor   Int           @map("amount_minor")
@@ -656,6 +656,8 @@ model Payment {
   expiresAt     DateTime?     @map("expires_at") @db.Timestamptz(3)
   /// Who paid, when the provider reports it (e.g. the wallet address), for refunds.
   payer         String?
+  /// For external payments: the card terminal's reference (approval code, last digits).
+  reference     String?
   createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
 

@@ -25,6 +25,9 @@ export const OrderSource = z.enum(['POS', 'ONLINE', 'ADMIN'])
 export type OrderSource = z.infer<typeof OrderSource>
 
 export const PaymentMethod = z.enum(['CASH', 'CARD', 'CRYPTO'])
+
+/** `payment.provider` for payments taken outside Tala (e.g. a standalone card terminal). Reserved. */
+export const EXTERNAL_PROVIDER = 'external'
 export type PaymentMethod = z.infer<typeof PaymentMethod>
 
 export const PaymentStatus = z.enum(['PENDING', 'SUCCESS', 'FAILED', 'CANCELED'])
@@ -89,6 +92,8 @@ export const Payment = z
     expiresAt: Timestamp.nullable(),
     /** Who paid, when the provider reports it (e.g. a wallet address). */
     payer: z.string().nullable(),
+    /** For payments charged outside Tala (`provider: "external"`): the terminal's reference. */
+    reference: z.string().nullable(),
     createdAt: Timestamp,
     updatedAt: Timestamp,
   })
@@ -259,7 +264,9 @@ export type CompleteOrder = z.infer<typeof CompleteOrder>
 /**
  * Take a payment on an open order. `amountMinor` is the amount applied to the order (for cash,
  * the register works out change) and can't exceed the balance due. Cash is built in; other
- * methods need a payment adapter configured for them.
+ * methods need a payment adapter configured for them, unless `external` says the payment was
+ * already taken outside Tala (e.g. on a card terminal that isn't connected): it is then simply
+ * recorded as successful, and refunds of it are recorded the same way.
  */
 export const CreatePayment = z
   .object({
@@ -270,6 +277,22 @@ export const CreatePayment = z
     provider: z.string().min(1).max(64).optional(),
     amountMinor: MinorUnits.refine((n) => n > 0, 'Amount must be > 0'),
     tipMinor: NonNegativeMinorUnits.default(0),
+    /** Charged outside Tala, e.g. on a standalone card terminal. Not for cash. */
+    external: z.boolean().default(false),
+    /** For external payments: the terminal's reference (approval code, last digits). */
+    reference: z.string().trim().min(1).max(64).optional(),
+  })
+  .refine((p) => !p.external || p.method !== 'CASH', {
+    path: ['external'],
+    message: 'Cash is always recorded directly',
+  })
+  .refine((p) => !p.external || !p.provider, {
+    path: ['provider'],
+    message: 'An external payment has no payment module',
+  })
+  .refine((p) => p.external || !p.reference, {
+    path: ['reference'],
+    message: 'Only external payments take a reference',
   })
   .meta({ id: 'CreatePayment' })
 export type CreatePayment = z.infer<typeof CreatePayment>
