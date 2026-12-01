@@ -8,6 +8,7 @@ import {
   PunchResult,
   ReopenTimecard,
   SetPayRate,
+  Shift,
   StaffPin,
   StaffProfile,
   TenantParams,
@@ -33,6 +34,7 @@ import {
   approveTimecards,
   correctTimecard,
   exportTimecards,
+  listShifts,
   listTimecards,
   reopenTimecard,
   whoIsWorking,
@@ -266,6 +268,28 @@ export function registerStaffRoutes<E>(app: TalaApp<E>) {
       responses: { 200: json(Timecards, 'The timecards'), ...errorResponses },
     }),
     async (c) => send(c, Timecards, await listTimecards(tenantOf(c), c.req.valid('query'))),
+  )
+
+  const ShiftList = z.object({ data: z.array(Shift.extend({ staffName: z.string() })) })
+  app.openapi(
+    createRoute({
+      method: 'get',
+      path: tenantPath('/shifts'),
+      tags: ['Timecards'],
+      summary: 'Shifts over a range of business days',
+      description: 'At most 62 days. Same visibility as timecards: staff see only their own.',
+      request: {
+        params: TenantParams,
+        query: z.object({
+          from: z.iso.date(),
+          to: z.iso.date(),
+          staffProfileId: z.uuid().optional(),
+          storeId: z.uuid().optional(),
+        }),
+      },
+      responses: { 200: json(ShiftList, 'Shifts'), ...errorResponses },
+    }),
+    async (c) => send(c, ShiftList, await listShifts(tenantOf(c), c.req.valid('query'))),
   )
 
   app.openapi(

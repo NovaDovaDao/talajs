@@ -417,6 +417,50 @@ describe('timecards', () => {
     expect(total?.[8]).toBe((ana.workedMinutes / 60).toFixed(2))
     expect(total?.[11]).toBe((ana.pay.grossMinor / 100).toFixed(2))
   })
+
+  it('lists shifts over a range, and assistants propose corrections a manager applies', async () => {
+    const { reg, profile, owner, t, barista, manager } = await setup()
+    await push(reg, [
+      punch(profile.id, 'CLOCK_IN', '2026-12-14T14:00:00Z'),
+      punch(profile.id, 'CLOCK_OUT', '2026-12-14T16:00:00Z'),
+      punch(profile.id, 'CLOCK_IN', '2026-12-15T14:00:00Z'),
+    ])
+    const range = await owner.get('/shifts?from=2026-12-14&to=2026-12-15')
+    expect(range.body.data.map((s: any) => [s.businessDay, s.staffName, s.endAt === null])).toEqual(
+      [
+        ['2026-12-14', 'Ana', false],
+        ['2026-12-15', 'Ana', true],
+      ],
+    )
+    expect((await owner.get('/shifts?from=2026-01-01&to=2026-12-31')).status).toBe(400)
+    expect(
+      (await t.as(barista.caller).get('/shifts?from=2026-12-14&to=2026-12-15')).body.data,
+    ).toHaveLength(2)
+
+    const open = range.body.data[1]
+    const m = t.as(manager.caller)
+    const fix = {
+      change: {
+        operation: 'timecard.correct',
+        correction: {
+          action: 'add',
+          staffProfileId: profile.id,
+          storeId: open.storeId,
+          kind: 'CLOCK_OUT',
+          at: '2026-12-15T18:00:00Z',
+          reason: 'Forgot to clock out',
+        },
+      },
+    }
+    const denied = await t.as(barista.caller).post('/proposals', fix)
+    expect(denied.status, JSON.stringify(denied.body)).toBe(403)
+    const p = await m.post('/proposals', fix)
+    expect(p.status).toBe(201)
+    expect(p.body.summary).toBe('Add a clock out for "Ana"')
+    expect((await m.post(`/proposals/${p.body.id}/apply`)).body.status).toBe('APPLIED')
+    const after = await owner.get('/shifts?from=2026-12-15&to=2026-12-15')
+    expect(after.body.data[0].workedMinutes).toBe(240)
+  })
 })
 
 const fetchCsv = (api: { raw(p: string): Promise<string> }, path: string) => api.raw(path)

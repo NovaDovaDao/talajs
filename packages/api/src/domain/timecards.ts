@@ -464,3 +464,50 @@ export async function whoIsWorking(ctx: TenantContext, query: { at?: string; sto
       }),
   }
 }
+
+/** Shifts over a range of business days (at most 62), with the same visibility as timecards. */
+export async function listShifts(
+  ctx: TenantContext,
+  query: {
+    from: string
+    to: string
+    staffProfileId?: string | undefined
+    storeId?: string | undefined
+  },
+) {
+  const days = (Date.parse(query.to) - Date.parse(query.from)) / 86_400_000
+  if (days < 0 || days > 62)
+    throw new HttpError(400, 'validation_error', 'The range must be 0 to 62 days')
+  const people = await visibleStaff(ctx, query.staffProfileId)
+  const names = new Map(people.map((p) => [p.id, p.displayName]))
+  const [s, shifts, stores] = await Promise.all([
+    settings(ctx),
+    ctx.db.shift.findMany({
+      where: {
+        staffProfileId: { in: people.map((p) => p.id) },
+        businessDay: { gte: asDate(query.from), lte: asDate(query.to) },
+        ...(query.storeId ? { storeId: query.storeId } : {}),
+      },
+      orderBy: { startAt: 'asc' },
+    }),
+    ctx.db.store.findMany({ select: { id: true, timezone: true, dayCutoffMinutes: true } }),
+  ])
+  const storeById = new Map(stores.map((st) => [st.id, st]))
+  return {
+    data: shifts
+      .filter((sh) => ctx.role === 'STAFF' || canAccessStore(ctx, sh.storeId))
+      .map((sh) => {
+        const live = withLiveFlags(
+          sh,
+          storeById.get(sh.storeId) ?? { timezone: 'UTC', dayCutoffMinutes: 240 },
+          s.maxShiftHours,
+        )
+        return {
+          ...live,
+          staffName: names.get(sh.staffProfileId) ?? '',
+          startAt: live.startAt.toISOString(),
+          endAt: live.endAt?.toISOString() ?? null,
+        }
+      }),
+  }
+}
