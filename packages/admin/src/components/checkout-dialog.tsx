@@ -1,11 +1,5 @@
 import type { Order, PaymentModule } from '@talajs/contracts'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { CheckCircle2, Copy, Loader2 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
-import { toast } from 'sonner'
-import { MoneyInput } from '@/components/money-input'
-import { QrCode } from '@/components/qr'
-import { Button } from '@/components/ui/button'
+import { Button } from '@talajs/ui/components/button'
 import {
   Dialog,
   DialogContent,
@@ -13,8 +7,14 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@/components/ui/dialog'
-import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
+} from '@talajs/ui/components/dialog'
+import { Field, FieldDescription, FieldLabel } from '@talajs/ui/components/field'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { CheckCircle2, Copy, Loader2 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
+import { MoneyInput } from '@/components/money-input'
+import { QrCode } from '@/components/qr'
 import { money } from '@/lib/format'
 import { checkoutUrl } from '@/lib/payments'
 import { errorMessage } from '@/lib/queries'

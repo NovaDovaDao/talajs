@@ -13,7 +13,7 @@
       "!**/*.sql",
       "!**/*.md",
       "!**/worker-configuration.d.ts",
-      "!packages/admin/src/components/ui",
+      "!packages/ui/src/components",
       "!**/*.css"
     ]
   },

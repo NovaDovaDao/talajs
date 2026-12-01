@@ -1,24 +1,23 @@
 import type { Category, Item, ModifierGroup, StockLevel, TaxRate } from '@talajs/contracts'
-import { ArrowLeft, Plus, Trash2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router'
-import { ArchiveButton, ArchivedBadge } from '@/components/archive'
-import { MoneyInput } from '@/components/money-input'
-import { PageBody, PageHeader } from '@/components/page'
-import { ErrorState, Loading } from '@/components/states'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Checkbox } from '@/components/ui/checkbox'
-import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
+import { Button } from '@talajs/ui/components/button'
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@talajs/ui/components/card'
+import { Checkbox } from '@talajs/ui/components/checkbox'
+import { Field, FieldGroup, FieldLabel } from '@talajs/ui/components/field'
+import { Input } from '@talajs/ui/components/input'
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/components/ui/select'
-import { Spinner } from '@/components/ui/spinner'
+} from '@talajs/ui/components/select'
+import { Spinner } from '@talajs/ui/components/spinner'
 import {
   Table,
   TableBody,
@@ -26,8 +25,15 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@/components/ui/table'
-import { Textarea } from '@/components/ui/textarea'
+} from '@talajs/ui/components/table'
+import { Textarea } from '@talajs/ui/components/textarea'
+import { ArrowLeft, Plus, Trash2 } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router'
+import { ArchiveButton, ArchivedBadge } from '@/components/archive'
+import { MoneyInput } from '@/components/money-input'
+import { PageBody, PageHeader } from '@/components/page'
+import { ErrorState, Loading } from '@/components/states'
 import { useAction, useAll, useResource } from '@/lib/queries'
 import { useTenant } from '@/lib/session'
 import { categoryTree } from './categories'

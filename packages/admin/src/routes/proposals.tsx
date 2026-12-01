@@ -1,13 +1,15 @@
 import type { Proposal, Tenant } from '@talajs/contracts'
 import { formatMoney } from '@talajs/contracts'
-import { Bot, Sparkles } from 'lucide-react'
-import { Link, useNavigate, useParams } from 'react-router'
-import { PageBody, PageHeader } from '@/components/page'
-import { EmptyState, ErrorState, Loading } from '@/components/states'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Switch } from '@/components/ui/switch'
+import { Badge } from '@talajs/ui/components/badge'
+import { Button } from '@talajs/ui/components/button'
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@talajs/ui/components/card'
+import { Switch } from '@talajs/ui/components/switch'
 import {
   Table,
   TableBody,
@@ -15,7 +17,11 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@/components/ui/table'
+} from '@talajs/ui/components/table'
+import { Bot, Sparkles } from 'lucide-react'
+import { Link, useNavigate, useParams } from 'react-router'
+import { PageBody, PageHeader } from '@/components/page'
+import { EmptyState, ErrorState, Loading } from '@/components/states'
 import { useAction, useList, useResource } from '@/lib/queries'
 import { useTenant } from '@/lib/session'
 

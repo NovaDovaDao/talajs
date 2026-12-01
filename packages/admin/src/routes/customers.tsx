@@ -1,24 +1,17 @@
 import type { Customer, Tag } from '@talajs/contracts'
-import { Plus, Search, UsersRound } from 'lucide-react'
-import { useDeferredValue, useState } from 'react'
-import { useNavigate } from 'react-router'
-import { ArchivedBadge } from '@/components/archive'
-import { FormDialog } from '@/components/form-dialog'
-import { PageBody, PageHeader } from '@/components/page'
-import { EmptyState, ErrorState, Loading, LoadMore } from '@/components/states'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
-import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
+import { Badge } from '@talajs/ui/components/badge'
+import { Button } from '@talajs/ui/components/button'
+import { Field, FieldDescription, FieldLabel } from '@talajs/ui/components/field'
+import { Input } from '@talajs/ui/components/input'
+import { InputGroup, InputGroupAddon, InputGroupInput } from '@talajs/ui/components/input-group'
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/components/ui/select'
-import { Switch } from '@/components/ui/switch'
+} from '@talajs/ui/components/select'
+import { Switch } from '@talajs/ui/components/switch'
 import {
   Table,
   TableBody,
@@ -26,7 +19,14 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@/components/ui/table'
+} from '@talajs/ui/components/table'
+import { Plus, Search, UsersRound } from 'lucide-react'
+import { useDeferredValue, useState } from 'react'
+import { useNavigate } from 'react-router'
+import { ArchivedBadge } from '@/components/archive'
+import { FormDialog } from '@/components/form-dialog'
+import { PageBody, PageHeader } from '@/components/page'
+import { EmptyState, ErrorState, Loading, LoadMore } from '@/components/states'
 import { useAction, useList, useResource } from '@/lib/queries'
 
 const ALL = '__all__'

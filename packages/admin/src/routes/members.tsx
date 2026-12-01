@@ -5,25 +5,18 @@ import type {
   Membership,
   SentInvitation,
 } from '@talajs/contracts'
-import { Mail, Pencil, Plus, Send, Users } from 'lucide-react'
-import { useState } from 'react'
-import { toast } from 'sonner'
-import { Confirm } from '@/components/confirm'
-import { FormDialog } from '@/components/form-dialog'
-import { PageBody, PageHeader } from '@/components/page'
-import { EmptyState, ErrorState, Loading } from '@/components/states'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
-import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
+import { Badge } from '@talajs/ui/components/badge'
+import { Button } from '@talajs/ui/components/button'
+import { Checkbox } from '@talajs/ui/components/checkbox'
+import { Field, FieldDescription, FieldLabel } from '@talajs/ui/components/field'
+import { Input } from '@talajs/ui/components/input'
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/components/ui/select'
+} from '@talajs/ui/components/select'
 import {
   Table,
   TableBody,
@@ -31,7 +24,14 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@/components/ui/table'
+} from '@talajs/ui/components/table'
+import { Mail, Pencil, Plus, Send, Users } from 'lucide-react'
+import { useState } from 'react'
+import { toast } from 'sonner'
+import { Confirm } from '@/components/confirm'
+import { FormDialog } from '@/components/form-dialog'
+import { PageBody, PageHeader } from '@/components/page'
+import { EmptyState, ErrorState, Loading } from '@/components/states'
 import { useAction, useAll, useResource } from '@/lib/queries'
 import { useTenant } from '@/lib/session'
 

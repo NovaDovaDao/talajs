@@ -1,16 +1,9 @@
 import type { Store } from '@talajs/contracts'
-import { Pencil, Plus, Store as StoreIcon } from 'lucide-react'
-import { useState } from 'react'
-import { useNavigate } from 'react-router'
-import { ArchiveButton, ArchivedBadge } from '@/components/archive'
-import { FormDialog } from '@/components/form-dialog'
-import { PageBody, PageHeader } from '@/components/page'
-import { EmptyState, ErrorState, Loading } from '@/components/states'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
-import { Switch } from '@/components/ui/switch'
+import { Badge } from '@talajs/ui/components/badge'
+import { Button } from '@talajs/ui/components/button'
+import { Field, FieldDescription, FieldLabel } from '@talajs/ui/components/field'
+import { Input } from '@talajs/ui/components/input'
+import { Switch } from '@talajs/ui/components/switch'
 import {
   Table,
   TableBody,
@@ -18,7 +11,14 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@/components/ui/table'
+} from '@talajs/ui/components/table'
+import { Pencil, Plus, Store as StoreIcon } from 'lucide-react'
+import { useState } from 'react'
+import { useNavigate } from 'react-router'
+import { ArchiveButton, ArchivedBadge } from '@/components/archive'
+import { FormDialog } from '@/components/form-dialog'
+import { PageBody, PageHeader } from '@/components/page'
+import { EmptyState, ErrorState, Loading } from '@/components/states'
 import { useAction, useAll } from '@/lib/queries'
 import { useTenant } from '@/lib/session'
 

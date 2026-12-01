@@ -1,12 +1,6 @@
 import type { ReviewItem } from '@talajs/contracts'
-import { CheckCircle2, TriangleAlert } from 'lucide-react'
-import { useState } from 'react'
-import { Link } from 'react-router'
-import { FormDialog } from '@/components/form-dialog'
-import { PageBody, PageHeader } from '@/components/page'
-import { EmptyState, ErrorState, Loading, LoadMore } from '@/components/states'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { Badge } from '@talajs/ui/components/badge'
+import { Button } from '@talajs/ui/components/button'
 import {
   Card,
   CardAction,
@@ -14,11 +8,17 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
-} from '@/components/ui/card'
-import { Field, FieldLabel } from '@/components/ui/field'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Textarea } from '@/components/ui/textarea'
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+} from '@talajs/ui/components/card'
+import { Field, FieldLabel } from '@talajs/ui/components/field'
+import { Tabs, TabsList, TabsTrigger } from '@talajs/ui/components/tabs'
+import { Textarea } from '@talajs/ui/components/textarea'
+import { ToggleGroup, ToggleGroupItem } from '@talajs/ui/components/toggle-group'
+import { CheckCircle2, TriangleAlert } from 'lucide-react'
+import { useState } from 'react'
+import { Link } from 'react-router'
+import { FormDialog } from '@/components/form-dialog'
+import { PageBody, PageHeader } from '@/components/page'
+import { EmptyState, ErrorState, Loading, LoadMore } from '@/components/states'
 import { when } from '@/lib/format'
 import { useAction, useList } from '@/lib/queries'
 

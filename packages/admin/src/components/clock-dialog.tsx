@@ -1,10 +1,6 @@
 import type { ClockEventKind, PunchResult, Tenant } from '@talajs/contracts'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Clock, Delete } from 'lucide-react'
-import { useCallback, useState, useSyncExternalStore } from 'react'
-import { toast } from 'sonner'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { Badge } from '@talajs/ui/components/badge'
+import { Button } from '@talajs/ui/components/button'
 import {
   Dialog,
   DialogContent,
@@ -12,8 +8,12 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from '@/components/ui/dialog'
-import { Spinner } from '@/components/ui/spinner'
+} from '@talajs/ui/components/dialog'
+import { Spinner } from '@talajs/ui/components/spinner'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Clock, Delete } from 'lucide-react'
+import { useCallback, useState, useSyncExternalStore } from 'react'
+import { toast } from 'sonner'
 import { errorMessage, useResource } from '@/lib/queries'
 import { useApp, useTenant } from '@/lib/session'
 

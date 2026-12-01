@@ -1,5 +1,4 @@
-import { type FormEvent, type ReactNode, useState } from 'react'
-import { Button } from '@/components/ui/button'
+import { Button } from '@talajs/ui/components/button'
 import {
   Dialog,
   DialogClose,
@@ -9,9 +8,10 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from '@/components/ui/dialog'
-import { FieldGroup } from '@/components/ui/field'
-import { Spinner } from '@/components/ui/spinner'
+} from '@talajs/ui/components/dialog'
+import { FieldGroup } from '@talajs/ui/components/field'
+import { Spinner } from '@talajs/ui/components/spinner'
+import { type FormEvent, type ReactNode, useState } from 'react'
 
 /**
  * A dialog with a form. `onSubmit` resolves to `true` to close (e.g. after a successful save).

@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react'
 import {
   InputGroup,
   InputGroupAddon,
   InputGroupInput,
   InputGroupText,
-} from '@/components/ui/input-group'
+} from '@talajs/ui/components/input-group'
+import { useEffect, useState } from 'react'
 import { parseMoney, toMoneyInput } from '@/lib/format'
 
 /** Edits integer minor units as a decimal amount ("4.50" ↔ 450). */

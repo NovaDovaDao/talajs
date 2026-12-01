@@ -1,7 +1,5 @@
-import { AlertCircle, Inbox } from 'lucide-react'
-import type { ReactNode } from 'react'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
+import { Alert, AlertDescription, AlertTitle } from '@talajs/ui/components/alert'
+import { Button } from '@talajs/ui/components/button'
 import {
   Empty,
   EmptyContent,
@@ -9,9 +7,11 @@ import {
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
-} from '@/components/ui/empty'
-import { Skeleton } from '@/components/ui/skeleton'
-import { Spinner } from '@/components/ui/spinner'
+} from '@talajs/ui/components/empty'
+import { Skeleton } from '@talajs/ui/components/skeleton'
+import { Spinner } from '@talajs/ui/components/spinner'
+import { AlertCircle, Inbox } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { errorMessage } from '@/lib/queries'
 
 export function Loading({ rows = 4 }: { rows?: number }) {

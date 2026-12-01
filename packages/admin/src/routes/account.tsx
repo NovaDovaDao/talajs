@@ -1,4 +1,15 @@
 import type { Tenant } from '@talajs/contracts'
+import { Badge } from '@talajs/ui/components/badge'
+import { Button } from '@talajs/ui/components/button'
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@talajs/ui/components/card'
+import { Field, FieldDescription, FieldGroup, FieldLabel } from '@talajs/ui/components/field'
+import { Input } from '@talajs/ui/components/input'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { KeyRound, LogOut, Monitor, PlugZap } from 'lucide-react'
 import { useState } from 'react'
@@ -7,11 +18,6 @@ import { toast } from 'sonner'
 import { Confirm } from '@/components/confirm'
 import { PageBody, PageHeader } from '@/components/page'
 import { ErrorState, Loading } from '@/components/states'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
 import { AuthError, authErrorMessage } from '@/lib/better-auth'
 import { useAction, useResource } from '@/lib/queries'
 import { useApp, useMe, useTenant } from '@/lib/session'

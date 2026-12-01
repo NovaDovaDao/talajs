@@ -1,4 +1,4 @@
-import { Badge } from '@/components/ui/badge'
+import { Badge } from '@talajs/ui/components/badge'
 
 export function OrderStatusBadge({ status, isTab }: { status: string; isTab?: boolean }) {
   if (status === 'COMPLETED') return <Badge variant="secondary">Completed</Badge>

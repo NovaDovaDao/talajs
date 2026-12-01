@@ -1,25 +1,24 @@
 import type { Membership, StaffProfile, Tenant } from '@talajs/contracts'
-import { IdCard, KeyRound, Pencil, Plus } from 'lucide-react'
-import { useState } from 'react'
-import { ArchiveButton, ArchivedBadge } from '@/components/archive'
-import { FormDialog } from '@/components/form-dialog'
-import { MoneyInput } from '@/components/money-input'
-import { PageBody, PageHeader } from '@/components/page'
-import { EmptyState, ErrorState, Loading } from '@/components/states'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Checkbox } from '@/components/ui/checkbox'
-import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
+import { Badge } from '@talajs/ui/components/badge'
+import { Button } from '@talajs/ui/components/button'
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@talajs/ui/components/card'
+import { Checkbox } from '@talajs/ui/components/checkbox'
+import { Field, FieldDescription, FieldLabel } from '@talajs/ui/components/field'
+import { Input } from '@talajs/ui/components/input'
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/components/ui/select'
-import { Switch } from '@/components/ui/switch'
+} from '@talajs/ui/components/select'
+import { Switch } from '@talajs/ui/components/switch'
 import {
   Table,
   TableBody,
@@ -27,7 +26,14 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@/components/ui/table'
+} from '@talajs/ui/components/table'
+import { IdCard, KeyRound, Pencil, Plus } from 'lucide-react'
+import { useState } from 'react'
+import { ArchiveButton, ArchivedBadge } from '@/components/archive'
+import { FormDialog } from '@/components/form-dialog'
+import { MoneyInput } from '@/components/money-input'
+import { PageBody, PageHeader } from '@/components/page'
+import { EmptyState, ErrorState, Loading } from '@/components/states'
 import { money } from '@/lib/format'
 import { useAction, useAll, useResource } from '@/lib/queries'
 import { useTenant } from '@/lib/session'

@@ -5,7 +5,7 @@
   "tsx": true,
   "tailwind": {
     "config": "",
-    "css": "src/index.css",
+    "css": "src/styles.css",
     "baseColor": "neutral",
     "cssVariables": true,
     "prefix": ""
@@ -13,11 +13,11 @@
   "iconLibrary": "lucide",
   "rtl": false,
   "aliases": {
-    "components": "@/components",
-    "utils": "@/lib/utils",
-    "ui": "@/components/ui",
-    "lib": "@/lib",
-    "hooks": "@/hooks"
+    "components": "@talajs/ui/components",
+    "utils": "@talajs/ui/utils",
+    "ui": "@talajs/ui/components",
+    "lib": "@talajs/ui",
+    "hooks": "@talajs/ui/hooks"
   },
   "menuColor": "default",
   "menuAccent": "subtle",

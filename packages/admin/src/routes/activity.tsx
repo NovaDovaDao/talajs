@@ -1,8 +1,5 @@
 import type { AuditEntry, Membership } from '@talajs/contracts'
-import { History } from 'lucide-react'
-import { PageBody, PageHeader } from '@/components/page'
-import { EmptyState, ErrorState, Loading } from '@/components/states'
-import { Button } from '@/components/ui/button'
+import { Button } from '@talajs/ui/components/button'
 import {
   Table,
   TableBody,
@@ -10,7 +7,10 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@/components/ui/table'
+} from '@talajs/ui/components/table'
+import { History } from 'lucide-react'
+import { PageBody, PageHeader } from '@/components/page'
+import { EmptyState, ErrorState, Loading } from '@/components/states'
 import { useAll, useList } from '@/lib/queries'
 
 const ACTION: Record<string, string> = {

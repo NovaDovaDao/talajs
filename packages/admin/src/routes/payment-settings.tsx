@@ -1,4 +1,15 @@
 import type { PaymentModule } from '@talajs/contracts'
+import { Badge } from '@talajs/ui/components/badge'
+import { Button } from '@talajs/ui/components/button'
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@talajs/ui/components/card'
+import { Field, FieldDescription, FieldLabel } from '@talajs/ui/components/field'
+import { Input } from '@talajs/ui/components/input'
 import { useQueryClient } from '@tanstack/react-query'
 import { Copy, ExternalLink, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
@@ -6,11 +17,6 @@ import { toast } from 'sonner'
 import { Confirm } from '@/components/confirm'
 import { PageBody, PageHeader } from '@/components/page'
 import { EmptyState, ErrorState, Loading } from '@/components/states'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
 import { usePaymentModules } from '@/lib/payments'
 import { useAction } from '@/lib/queries'
 import { useTenant } from '@/lib/session'

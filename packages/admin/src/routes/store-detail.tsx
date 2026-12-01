@@ -1,12 +1,6 @@
 import type { Item, Store, StoreItem } from '@talajs/contracts'
-import { ArrowLeft } from 'lucide-react'
-import { useEffect, useState } from 'react'
-import { Link, useParams } from 'react-router'
-import { MoneyInput } from '@/components/money-input'
-import { PageBody, PageHeader } from '@/components/page'
-import { ErrorState, Loading } from '@/components/states'
-import { Button } from '@/components/ui/button'
-import { Switch } from '@/components/ui/switch'
+import { Button } from '@talajs/ui/components/button'
+import { Switch } from '@talajs/ui/components/switch'
 import {
   Table,
   TableBody,
@@ -14,7 +8,13 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@/components/ui/table'
+} from '@talajs/ui/components/table'
+import { ArrowLeft } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Link, useParams } from 'react-router'
+import { MoneyInput } from '@/components/money-input'
+import { PageBody, PageHeader } from '@/components/page'
+import { ErrorState, Loading } from '@/components/states'
 import { useAction, useAll, useResource } from '@/lib/queries'
 import { useTenant } from '@/lib/session'
 import { priceRange } from './items'

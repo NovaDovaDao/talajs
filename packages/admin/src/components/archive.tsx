@@ -1,6 +1,6 @@
+import { Badge } from '@talajs/ui/components/badge'
+import { Button } from '@talajs/ui/components/button'
 import { Archive, ArchiveRestore } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
 import { useAction } from '@/lib/queries'
 
 /** Archive (DELETE) or restore (POST …/restore) a resource at `path`. */

@@ -7,6 +7,22 @@ import {
   type StoreItem,
   type TaxRate,
 } from '@talajs/contracts'
+import { Button } from '@talajs/ui/components/button'
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@talajs/ui/components/card'
+import { Checkbox } from '@talajs/ui/components/checkbox'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@talajs/ui/components/dialog'
+import { Field, FieldLabel, FieldLegend, FieldSet } from '@talajs/ui/components/field'
+import { Input } from '@talajs/ui/components/input'
+import { InputGroup, InputGroupAddon, InputGroupInput } from '@talajs/ui/components/input-group'
+import { ScrollArea } from '@talajs/ui/components/scroll-area'
+import { ToggleGroup, ToggleGroupItem } from '@talajs/ui/components/toggle-group'
 import { Banknote, Coffee, Minus, Plus, Search, Trash2, Wallet } from 'lucide-react'
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
@@ -17,22 +33,6 @@ import { ClockButton, useOnRegister } from '@/components/clock-dialog'
 import { FormDialog } from '@/components/form-dialog'
 import { PageHeader } from '@/components/page'
 import { EmptyState, ErrorState, Loading } from '@/components/states'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
-import { Checkbox } from '@/components/ui/checkbox'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import { Field, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
-import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
-import { ScrollArea } from '@/components/ui/scroll-area'
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { money } from '@/lib/format'
 import { useCheckoutModules, useCheckoutModulesLoading } from '@/lib/payments'
 import { errorMessage, useAction, useAll, useResource } from '@/lib/queries'
