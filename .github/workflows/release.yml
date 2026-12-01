@@ -39,6 +39,10 @@ jobs:
           cache: pnpm
       # Trusted publishing needs npm >= 11.5.1.
       - run: npm install -g npm@^11.5.1
+      # anvil (a local Ethereum node) for the @talajs/usdc tests.
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
       - uses: changesets/action@v1

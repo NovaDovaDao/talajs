@@ -158,7 +158,9 @@ export function Pay() {
     <AuthPage title={v.businessName} description={`Pay ${total} in USDC on ${data.network.name}`}>
       <div className="flex flex-col gap-4">
         <div className="rounded-md border p-4 text-center">
-          <p className="font-heading text-3xl font-semibold">{data.amount} USDC</p>
+          <p className="font-heading text-3xl font-semibold">
+            {Number(data.amount).toFixed(2)} USDC
+          </p>
           <p className="text-xs text-muted-foreground">
             No network fee for you: {v.businessName} covers it.
           </p>
@@ -209,8 +211,8 @@ export function Pay() {
         )}
         {error && <p className="text-sm text-destructive">{error}</p>}
         <p className="text-xs text-muted-foreground">
-          You'll be asked to sign a payment of exactly {data.amount} USDC to {v.businessName} (
-          {data.payTo.slice(0, 6)}…{data.payTo.slice(-4)}). Nothing else.
+          You'll be asked to sign a payment of exactly {Number(data.amount).toFixed(2)} USDC to{' '}
+          {v.businessName} ({data.payTo.slice(0, 6)}…{data.payTo.slice(-4)}). Nothing else.
         </p>
       </div>
     </AuthPage>

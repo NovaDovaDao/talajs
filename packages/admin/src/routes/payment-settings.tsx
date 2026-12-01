@@ -146,17 +146,23 @@ function UsdcModule({ module }: { module: PaymentModule }) {
             <Address
               label="Address"
               value={d.operatorAddress}
-              hint="Send ETH and USDC on Base here."
+              hint={`Send ETH and USDC on ${String(d.network ?? 'Base')} here.`}
             />
             <div className="grid grid-cols-2 gap-3">
               <div className="rounded-md bg-muted/50 p-3">
                 <p className="text-xs text-muted-foreground">For network fees</p>
-                <p className="font-heading text-lg font-semibold">{d.gasEth ?? '…'} ETH</p>
+                <p className="font-heading text-lg font-semibold">
+                  {d.gasEth === undefined
+                    ? '…'
+                    : Number(d.gasEth).toLocaleString(undefined, { maximumFractionDigits: 6 })}{' '}
+                  ETH
+                </p>
               </div>
               <div className="rounded-md bg-muted/50 p-3">
                 <p className="text-xs text-muted-foreground">For refunds</p>
                 <p className="font-heading text-lg font-semibold">
-                  {d.refundFloatUsdc ?? '…'} USDC
+                  {d.refundFloatUsdc === undefined ? '…' : Number(d.refundFloatUsdc).toFixed(2)}{' '}
+                  USDC
                 </p>
               </div>
             </div>

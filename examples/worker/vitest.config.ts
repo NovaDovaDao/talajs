@@ -21,6 +21,7 @@ export default defineConfig({
         bindings: {
           TALA_SERVICE_TOKEN: 'test-service-token-0123456789abcdef0123456789',
           BETTER_AUTH_SECRET: 'test-secret-test-secret-test-secret-0123',
+          TALA_ENCRYPTION_KEY: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
         },
       },
     }),

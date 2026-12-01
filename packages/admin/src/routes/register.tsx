@@ -33,7 +33,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/in
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { money } from '@/lib/format'
-import { useCheckoutModules } from '@/lib/payments'
+import { useCheckoutModules, useCheckoutModulesLoading } from '@/lib/payments'
 import { errorMessage, useAction, useAll, useResource } from '@/lib/queries'
 import { useApp, useTenant } from '@/lib/session'
 import { selectionRule } from './modifier-groups'
@@ -234,6 +234,7 @@ export function Register() {
   // How the customer pays: null asks (when there's more than cash), 'CASH' or a module's provider.
   const [payWith, setPayWith] = useState<string | null>(null)
   const checkoutModules = useCheckoutModules()
+  const modulesLoading = useCheckoutModulesLoading()
   const payModule = checkoutModules.find((m) => m.provider === payWith)
   const [tabOpen, setTabOpen] = useState(false)
   const [tabName, setTabName] = useState('')
@@ -611,7 +612,7 @@ export function Register() {
         </Field>
       </FormDialog>
 
-      {charging && checkoutModules.length > 0 && payWith === null && (
+      {charging && (modulesLoading || checkoutModules.length > 0) && payWith === null && (
         <Dialog
           open
           onOpenChange={(open) => {
@@ -628,6 +629,11 @@ export function Register() {
               <Button size="lg" variant="outline" onClick={() => setPayWith('CASH')}>
                 <Banknote /> Cash
               </Button>
+              {modulesLoading && (
+                <p className="text-center text-sm text-muted-foreground">
+                  Checking other payment methods…
+                </p>
+              )}
               {checkoutModules.map((m) => (
                 <Button
                   key={m.provider}
@@ -643,7 +649,7 @@ export function Register() {
         </Dialog>
       )}
 
-      {charging && (checkoutModules.length === 0 || payWith === 'CASH') && (
+      {charging && ((!modulesLoading && checkoutModules.length === 0) || payWith === 'CASH') && (
         <CashDialog
           key={`${charging.id}-${charging.version}`}
           order={charging}

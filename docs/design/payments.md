@@ -1,6 +1,6 @@
 # Design: payment providers (stablecoins on Base, Salvadoran cards, Stripe)
 
-Status: **approved** (2026-11-29). Answers in §9 and §12; the USDC design is §10 as amended by §12. Implementation starts with a spike. Nothing here is implemented yet. Reverses PLAN.md decision 7 ("cash-only for now") once approved.
+Status: **approved and implemented** (2026-11-30): answers in §9 and §12, with §10 as amended by §12. Results and remaining steps are in PLAN.md ("Payments results", §8). Nothing here is implemented yet. Reverses PLAN.md decision 7 ("cash-only for now") once approved.
 
 ## 1. Goal
 

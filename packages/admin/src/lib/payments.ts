@@ -20,6 +20,11 @@ export function useCheckoutModules() {
   return (modules.data ?? []).filter((m) => m.available)
 }
 
+/** True until the modules are known (so Charge doesn't skip a method that's still loading). */
+export function useCheckoutModulesLoading() {
+  return usePaymentModules().isPending
+}
+
 /** The page the customer opens from the QR code: `<admin>/pay/<token>`. */
 export const checkoutUrl = (token: string) =>
   new URL(`pay/${token}`, new URL(document.baseURI)).href

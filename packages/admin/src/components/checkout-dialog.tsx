@@ -50,6 +50,8 @@ export function CheckoutDialog({
     queryFn: () => api.get<Order>(tenant.path(`/orders/${order.id}`)),
     enabled: paymentId !== null,
     refetchInterval: 1500,
+    // Keep watching even if the cashier switches to another window or tab.
+    refetchIntervalInBackground: true,
   })
   const payment = live.data?.payments.find((p) => p.id === paymentId)
   const [now, setNow] = useState(Date.now())

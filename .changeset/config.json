@@ -9,6 +9,7 @@
       "@talajs/api",
       "@talajs/auth",
       "@talajs/mcp",
+      "@talajs/usdc",
       "@talajs/admin"
     ]
   ],
