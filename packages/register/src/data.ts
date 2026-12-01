@@ -1,0 +1,75 @@
+import type {
+  Category,
+  Item,
+  ModifierGroup,
+  Order,
+  OrderHeader,
+  Store,
+  StoreItem,
+  TaxRate,
+} from '@talajs/contracts'
+import type { ReactNode } from 'react'
+
+/** Everything the register needs to sell in one store. */
+export interface Catalog {
+  store: Store
+  items: Item[]
+  modifierGroups: ModifierGroup[]
+  categories: Category[]
+  /** Include archived rates: items may still point at them. */
+  taxRates: TaxRate[]
+  /** Per-store availability and price overrides. */
+  storeItems: StoreItem[]
+}
+
+/** A cart line as the register sends it. Ids are made on the device, so retries never double. */
+export interface LineInput {
+  id: string
+  variantId: string
+  quantity: number
+  modifierIds: string[]
+  note?: string
+}
+
+/** A payment taken at the counter. */
+export interface Tender {
+  id: string
+  method: 'CASH' | 'CARD'
+  amountMinor: number
+  tipMinor: number
+  /** Card payments on a terminal outside Tala: its approval code or last digits. */
+  reference?: string
+}
+
+/**
+ * Where the register reads and writes. The admin implements it over the REST API (online); the
+ * POS app over a local database and the sync outbox (offline-first). The screens don't know
+ * which one they talk to.
+ */
+export interface RegisterData {
+  /** Changes when the source changes (another store or business); part of every cache key. */
+  key: string
+  loadCatalog(): Promise<Catalog>
+  /** Item (or variant) ids, most sold first, for the favourites row. Optional. */
+  loadFavourites?(): Promise<string[]>
+  /** Open tabs in this store, newest first. */
+  loadOpenTabs(): Promise<OrderHeader[]>
+  loadOrder(id: string): Promise<Order>
+  /** Open an order (a sale, or a tab with `tabName`) with its first lines. */
+  openOrder(input: { id: string; lines: LineInput[]; tabName?: string }): Promise<Order>
+  addLines(order: Order, lines: LineInput[]): Promise<Order>
+  pay(order: Order, tender: Tender): Promise<Order>
+  /** Close a fully paid order. */
+  complete(order: Order): Promise<Order>
+  /** Offer "Card" for payments taken on a card terminal that isn't connected to Tala. */
+  cardTerminal: boolean
+}
+
+/** Another way to pay that the host app provides (e.g. a QR code checkout). Online only. */
+export interface ExtraTender {
+  id: string
+  label: string
+  icon?: ReactNode
+  /** Rendered instead of the tender sheet; call `onPaid` with the updated order. */
+  render(props: { order: Order; onPaid: (order: Order) => void; onClose: () => void }): ReactNode
+}

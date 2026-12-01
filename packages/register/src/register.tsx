@@ -1,0 +1,413 @@
+import type { Item, Order, OrderHeader } from '@talajs/contracts'
+import { Button } from '@talajs/ui/components/button'
+import { Input } from '@talajs/ui/components/input'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Coffee, Receipt } from 'lucide-react'
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { toast } from 'sonner'
+import { useCart, useCatalogIndex } from './cart'
+import {
+  type CartActions,
+  CartBar,
+  CartColumn,
+  CartSheetBody,
+  CartSheetFooter,
+} from './components/cart'
+import { ALL, Favourites, ItemFilters, ItemGrid } from './components/item-grid'
+import { ItemSheet } from './components/item-sheet'
+import { Panel } from './components/panel'
+import { ReceiptSheet } from './components/receipt'
+import { TabsSheet } from './components/tabs-sheet'
+import { type Paid, TenderSheet } from './components/tender'
+import type { ExtraTender, RegisterData } from './data'
+import { useMedia, WIDE } from './hooks/use-media'
+import { money } from './money'
+
+const FAVOURITES = 8
+const FLASH_MS = 400
+const UNDO_MS = 4000
+
+export interface RegisterProps {
+  data: RegisterData
+  /** Left of the toolbar: usually the store's name. */
+  title?: ReactNode
+  /** Right of the toolbar: e.g. clock in/out, counter mode. */
+  toolbar?: ReactNode
+  /** Ways to pay that the host adds (online only, e.g. a QR checkout). */
+  extraTenders?: ExtraTender[]
+  /** Shown on the receipt, e.g. Print. */
+  receiptActions?: (order: Order) => ReactNode
+  /** Start by adding to this order (a tab), e.g. when coming from its page. */
+  initialOrderId?: string | null
+  /** A charge was closed with the order still open. */
+  onOrderLeftOpen?: (order: Order) => void
+  /** Lines were added to an existing order. */
+  onLinesAdded?: (order: Order) => void
+  /** Turns an error from `data` into a message. */
+  errorMessage?: (error: unknown) => string
+}
+
+const defaultMessage = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+/** Register notices go to the top, never over the total and Charge at the bottom. */
+export const NOTICE = { position: 'top-center' } as const
+const ADDED = 'register-added'
+
+/**
+ * The register: items, the cart, tabs, payment and the receipt, for phones up to landscape
+ * tablets. On wide screens the cart is a column; on narrow ones a bar at the bottom keeps the
+ * total and Charge in view. Reads and writes go through `data`.
+ */
+export function Register({
+  data,
+  title,
+  toolbar,
+  extraTenders = [],
+  receiptActions,
+  initialOrderId = null,
+  onOrderLeftOpen,
+  onLinesAdded,
+  errorMessage = defaultMessage,
+}: RegisterProps) {
+  const client = useQueryClient()
+  const wide = useMedia(WIDE)
+  const catalog = useQuery({
+    queryKey: ['register', data.key, 'catalog'],
+    queryFn: () => data.loadCatalog(),
+    staleTime: 30_000,
+  })
+  const favourites = useQuery({
+    queryKey: ['register', data.key, 'favourites'],
+    queryFn: () => data.loadFavourites?.() ?? Promise.resolve([]),
+    enabled: !!data.loadFavourites,
+    staleTime: 10 * 60_000,
+  })
+  const index = useCatalogIndex(catalog.data)
+  const cart = useCart(catalog.data, index)
+
+  const [category, setCategory] = useState(ALL)
+  const [search, setSearch] = useState('')
+  const [picking, setPicking] = useState<Item | null>(null)
+  const [flashing, setFlashing] = useState<string | null>(null)
+  const [bump, setBump] = useState(0)
+  const [cartOpen, setCartOpen] = useState(false)
+  const [tabsOpen, setTabsOpen] = useState(false)
+  const [naming, setNaming] = useState(false)
+  const [tabName, setTabName] = useState('')
+  const [target, setTarget] = useState<Order | null>(null)
+  const [charging, setCharging] = useState<Order | null>(null)
+  const [receipt, setReceipt] = useState<Paid | null>(null)
+  const [busy, setBusy] = useState(false)
+  const flashTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const tabNameId = useId()
+
+  const fail = (error: unknown) => toast.error(errorMessage(error), NOTICE)
+  const refreshTabs = () => client.invalidateQueries({ queryKey: ['register', data.key, 'tabs'] })
+
+  const failRef = useRef(fail)
+  failRef.current = fail
+  useEffect(() => {
+    if (!initialOrderId) return
+    data.loadOrder(initialOrderId).then(setTarget, (error) => failRef.current(error))
+  }, [initialOrderId, data])
+
+  const items = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return (catalog.data?.items ?? []).filter(
+      (i) =>
+        index.sellable(i) &&
+        (category === ALL || i.categoryIds.includes(category)) &&
+        (!q || i.name.toLowerCase().includes(q)),
+    )
+  }, [catalog.data, index, category, search])
+  const popular = useMemo(
+    () =>
+      [
+        ...new Set(
+          (favourites.data ?? [])
+            .map((id) => index.items.get(id) ?? index.itemOfVariant.get(id))
+            .filter((i): i is Item => !!i && index.sellable(i)),
+        ),
+      ].slice(0, FAVOURITES),
+    [favourites.data, index],
+  )
+
+  const confirmAdded = (item: Item, undo: () => void) => {
+    clearTimeout(flashTimer.current)
+    setFlashing(item.id)
+    flashTimer.current = setTimeout(() => setFlashing(null), FLASH_MS)
+    setBump((n) => n + 1)
+    toast(`Added ${item.name}`, {
+      ...NOTICE,
+      id: ADDED,
+      duration: UNDO_MS,
+      action: { label: 'Undo', onClick: undo },
+      classNames: { actionButton: '!h-11 !min-w-16 !px-4 !text-sm' },
+    })
+  }
+
+  const tap = (item: Item) => {
+    if (index.needsChoice(item) || index.groupsOf(item).length > 0) {
+      setPicking(item)
+      return
+    }
+    const variant = index.liveVariants(item)[0]
+    if (!variant) return
+    const undo = cart.add({
+      itemId: item.id,
+      variantId: variant.id,
+      modifierIds: [],
+      quantity: 1,
+      note: '',
+    })
+    confirmAdded(item, undo)
+  }
+
+  const run = async (work: () => Promise<void>) => {
+    toast.dismiss(ADDED)
+    setBusy(true)
+    try {
+      await work()
+    } catch (error) {
+      fail(error)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const charge = () =>
+    run(async () => {
+      let order: Order
+      if (target) {
+        order =
+          cart.lines.length > 0
+            ? await data.addLines(target, cart.toInput())
+            : await data.loadOrder(target.id)
+        setTarget(null)
+      } else {
+        order = await data.openOrder({ id: crypto.randomUUID(), lines: cart.toInput() })
+      }
+      cart.clear()
+      setCartOpen(false)
+      void refreshTabs()
+      if (order.balanceDueMinor <= 0) return finish({ order, changeMinor: 0 })
+      setCharging(order)
+    })
+
+  const finish = async (paid: Paid) => {
+    setCharging(null)
+    try {
+      const done = await data.complete(paid.order)
+      setReceipt({ ...paid, order: done })
+    } catch (error) {
+      fail(error)
+      onOrderLeftOpen?.(paid.order)
+    }
+    void refreshTabs()
+  }
+
+  const openTab = () =>
+    run(async () => {
+      const order = await data.openOrder({
+        id: crypto.randomUUID(),
+        lines: cart.toInput(),
+        tabName: tabName.trim(),
+      })
+      cart.clear()
+      setNaming(false)
+      setCartOpen(false)
+      toast.success(`Tab "${order.tabName}" opened`, NOTICE)
+      void refreshTabs()
+    })
+
+  const addToTab = () =>
+    run(async () => {
+      if (!target) return
+      const order = await data.addLines(target, cart.toInput())
+      cart.clear()
+      setTarget(null)
+      setCartOpen(false)
+      toast.success(`Added to ${order.tabName ?? `order ${order.number}`}`, NOTICE)
+      void refreshTabs()
+      onLinesAdded?.(order)
+    })
+
+  const pickTab = (tab: OrderHeader) =>
+    run(async () => {
+      setTarget(await data.loadOrder(tab.id))
+      setTabsOpen(false)
+    })
+
+  const actions: CartActions = {
+    target,
+    onClearTarget: () => setTarget(null),
+    onCharge: charge,
+    onOpenTab: () => {
+      setTabName('')
+      setNaming(true)
+    },
+    onAddToTab: addToTab,
+    busy,
+  }
+
+  const total = money(cart.totals.totalMinor, index.currency)
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex items-center gap-2 border-b px-3 py-2">
+        <div className="min-w-0 flex-1">{title}</div>
+        <Button variant="outline" className="h-11" onClick={() => setTabsOpen(true)}>
+          <Receipt /> Tabs
+        </Button>
+        {toolbar}
+      </div>
+      <div className="flex min-h-0 flex-1">
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {catalog.isPending ? (
+            <p className="p-6 text-center text-muted-foreground">Loading the menu…</p>
+          ) : catalog.error ? (
+            <div className="flex flex-col items-center gap-3 p-6 text-center">
+              <p className="text-destructive">{errorMessage(catalog.error)}</p>
+              <Button variant="outline" onClick={() => catalog.refetch()}>
+                Try again
+              </Button>
+            </div>
+          ) : (
+            <>
+              <div className="p-3 pb-2">
+                <ItemFilters
+                  categories={catalog.data.categories}
+                  category={category}
+                  onCategory={setCategory}
+                  search={search}
+                  onSearch={setSearch}
+                />
+              </div>
+              <div
+                data-scroll="items"
+                className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain p-3 pt-1"
+              >
+                {category === ALL && !search.trim() && (
+                  <Favourites items={popular} index={index} flashing={flashing} onTap={tap} />
+                )}
+                {items.length === 0 ? (
+                  <div className="flex flex-col items-center gap-2 p-6 text-center text-muted-foreground">
+                    <Coffee className="size-8" />
+                    <p>
+                      {search.trim()
+                        ? `Nothing matches "${search.trim()}".`
+                        : 'Nothing to sell here.'}
+                    </p>
+                  </div>
+                ) : (
+                  <ItemGrid items={items} index={index} flashing={flashing} onTap={tap} />
+                )}
+              </div>
+            </>
+          )}
+          {!wide && (
+            <CartBar
+              cart={cart}
+              index={index}
+              actions={actions}
+              bump={bump}
+              onOpen={() => setCartOpen(true)}
+            />
+          )}
+        </main>
+        {wide && <CartColumn cart={cart} index={index} actions={actions} />}
+      </div>
+
+      <div aria-live="polite" className="sr-only">
+        {cart.count > 0 ? `Total ${total}` : ''}
+      </div>
+
+      {picking && (
+        <ItemSheet
+          item={picking}
+          index={index}
+          onClose={() => setPicking(null)}
+          onAdd={(line) => {
+            const undo = cart.add(line)
+            confirmAdded(picking, undo)
+            setPicking(null)
+          }}
+        />
+      )}
+
+      {cartOpen && !wide && (
+        <Panel
+          onOpenChange={setCartOpen}
+          title="Current order"
+          footer={<CartSheetFooter cart={cart} index={index} actions={actions} />}
+        >
+          <CartSheetBody cart={cart} index={index} actions={actions} />
+        </Panel>
+      )}
+
+      {tabsOpen && <TabsSheet data={data} onPick={pickTab} onClose={() => setTabsOpen(false)} />}
+
+      {naming && (
+        <Panel
+          onOpenChange={setNaming}
+          title="Open a tab"
+          description="Add to it later from Tabs."
+          footer={
+            <Button
+              size="touch"
+              className="w-full"
+              disabled={!tabName.trim() || busy}
+              onClick={openTab}
+            >
+              Open tab
+            </Button>
+          }
+        >
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor={tabNameId} className="text-sm font-medium">
+              Name
+            </label>
+            <Input
+              id={tabNameId}
+              className="h-12 text-base"
+              value={tabName}
+              maxLength={100}
+              placeholder="Table 4"
+              autoFocus
+              onChange={(e) => setTabName(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && tabName.trim() && openTab()}
+            />
+          </div>
+        </Panel>
+      )}
+
+      {charging && (
+        <TenderSheet
+          order={charging}
+          data={data}
+          extras={extraTenders}
+          onError={fail}
+          onPaid={(paid) => void finish(paid)}
+          onClose={(order) => {
+            setCharging(null)
+            void refreshTabs()
+            onOrderLeftOpen?.(order)
+          }}
+        />
+      )}
+
+      {receipt && (
+        <ReceiptSheet
+          order={receipt.order}
+          changeMinor={receipt.changeMinor}
+          showVariant={(variantId) => {
+            const item = variantId ? index.itemOfVariant.get(variantId) : undefined
+            return !item || index.liveVariants(item).length > 1
+          }}
+          actions={receiptActions?.(receipt.order)}
+          onNext={() => setReceipt(null)}
+        />
+      )}
+    </div>
+  )
+}

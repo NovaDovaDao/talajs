@@ -1,0 +1,44 @@
+{
+  "name": "@talajs/register",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The register screens (items, cart, tabs, payment, receipt) shared by the admin and the POS app, over a data interface (bundled, not published).",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./styles.css": "./src/styles.css"
+  },
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@talajs/contracts": "workspace:*",
+    "@talajs/ui": "workspace:*",
+    "lucide-react": "^1.75.0",
+    "sonner": "^2.0.8"
+  },
+  "peerDependencies": {
+    "@tanstack/react-query": "~5.107.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4",
+    "@tanstack/react-query": "~5.107.1",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^6",
+    "@vitest/browser-playwright": "5.1.0",
+    "playwright": "1.65.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwindcss": "^4",
+    "vite": "^8",
+    "vitest": "^5.1.0"
+  }
+}

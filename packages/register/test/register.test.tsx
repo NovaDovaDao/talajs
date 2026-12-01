@@ -1,0 +1,245 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { Toaster } from 'sonner'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { page, userEvent } from 'vitest/browser'
+import { Register } from '../src'
+import { fakeData } from './fake-data'
+import './setup.css'
+
+const PHONE = [390, 844] as const
+const TABLET = [1280, 800] as const
+
+let root: Root | null = null
+let host: HTMLElement | null = null
+
+async function mount(
+  [width, height]: readonly [number, number],
+  opts?: { cardTerminal?: boolean },
+) {
+  await page.viewport(width, height)
+  const fake = fakeData(undefined, opts)
+  host = document.createElement('div')
+  host.style.height = '100svh'
+  document.body.style.margin = '0'
+  document.body.appendChild(host)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  root = createRoot(host)
+  await act(async () => {
+    root?.render(
+      <QueryClientProvider client={client}>
+        <Register data={fake.data} title="Main" />
+        <Toaster />
+      </QueryClientProvider>,
+    )
+  })
+  await vi.waitFor(() => expect(tile('Croissant')).toBeTruthy())
+  return fake
+}
+
+afterEach(async () => {
+  await act(async () => root?.unmount())
+  host?.remove()
+  root = null
+})
+
+const tile = (name: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>('[data-item]')].find(
+    (b) => b.querySelector('span')?.textContent === name,
+  ) as HTMLButtonElement
+const byText = (selector: string, text: string | RegExp) =>
+  [...document.querySelectorAll<HTMLElement>(selector)].find((e) =>
+    typeof text === 'string' ? e.textContent?.trim() === text : text.test(e.textContent ?? ''),
+  )
+const button = (text: string | RegExp) => byText('button', text) as HTMLButtonElement
+/** The total shown in the bar (phones) or the cart column (tablets). */
+const total = () => document.querySelector<HTMLElement>('[data-total]') as HTMLElement
+const onScreen = (el: HTMLElement) => {
+  const r = el.getBoundingClientRect()
+  return (
+    r.width > 0 &&
+    r.top >= 0 &&
+    r.bottom <= window.innerHeight &&
+    r.left >= 0 &&
+    r.right <= window.innerWidth
+  )
+}
+const count = () => {
+  const bar = byText('span', /^\d+ items?$/)
+  if (bar) return Number(bar.textContent?.split(' ')[0])
+  return document.querySelectorAll('aside li').length
+}
+
+function pointer(el: Element, type: string, x: number, y: number) {
+  el.dispatchEvent(
+    new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      clientX: x,
+      clientY: y,
+      pointerId: 7,
+      pointerType: 'touch',
+      isPrimary: true,
+      button: 0,
+    }),
+  )
+}
+
+describe('layout', () => {
+  for (const size of [PHONE, TABLET]) {
+    it(`keeps the total in view at ${size[0]}×${size[1]}, even with the items scrolled`, async () => {
+      await mount(size)
+      await userEvent.click(tile('Croissant'))
+      await userEvent.click(tile('Brownie'))
+      await vi.waitFor(() => expect(total().textContent).toBe('$6.60'))
+      expect(onScreen(total())).toBe(true)
+      expect(onScreen(button(/^Charge/))).toBe(true)
+
+      const items = document.querySelector('[data-scroll="items"]') as HTMLElement
+      expect(items.scrollHeight).toBeGreaterThan(items.clientHeight) // the grid does scroll
+      items.scrollTop = items.scrollHeight
+      await new Promise((r) => requestAnimationFrame(r))
+      expect(onScreen(total())).toBe(true)
+      expect(document.scrollingElement?.scrollTop ?? 0).toBe(0) // the page itself never moves
+    })
+  }
+
+  it('puts every register control at 44px or more on a phone', async () => {
+    await mount(PHONE)
+    await userEvent.click(tile('Croissant'))
+    const small = [...document.querySelectorAll<HTMLElement>('button, input')]
+      .filter((el) => el.getClientRects().length > 0)
+      .filter((el) => {
+        const r = el.getBoundingClientRect()
+        return r.height < 44 || r.width < 44
+      })
+      .map((el) => el.getAttribute('aria-label') ?? el.textContent?.trim())
+    expect(small).toEqual([])
+  })
+})
+
+describe('deliberate taps', () => {
+  it('adds on a tap, never on a scroll or a long press that starts on a tile', async () => {
+    await mount(PHONE)
+    const t = tile('Croissant')
+    const { left, top } = t.getBoundingClientRect()
+    const x = left + 20
+    const y = top + 20
+
+    // A scroll: the finger moves well past the slop.
+    pointer(t, 'pointerdown', x, y)
+    pointer(t, 'pointermove', x, y - 6)
+    pointer(t, 'pointermove', x, y - 40)
+    pointer(t, 'pointerup', x, y - 40)
+    // The browser takes the gesture over for a native scroll.
+    pointer(t, 'pointerdown', x, y)
+    pointer(t, 'pointercancel', x, y)
+    pointer(t, 'pointerup', x, y)
+    // A long press.
+    pointer(t, 'pointerdown', x, y)
+    await new Promise((r) => setTimeout(r, 650))
+    pointer(t, 'pointerup', x, y)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(count()).toBe(0)
+
+    // A tap, with a little jitter.
+    pointer(t, 'pointerdown', x, y)
+    pointer(t, 'pointermove', x + 3, y + 2)
+    pointer(t, 'pointerup', x + 3, y + 2)
+    await vi.waitFor(() => expect(count()).toBe(1))
+  })
+
+  it('confirms an add and offers Undo', async () => {
+    await mount(PHONE)
+    await userEvent.click(tile('Croissant'))
+    await vi.waitFor(() => expect(count()).toBe(1))
+    await vi.waitFor(() => expect(button('Undo')).toBeTruthy())
+    await userEvent.click(button('Undo'))
+    await vi.waitFor(() => expect(count()).toBe(0))
+  })
+})
+
+describe('the item sheet', () => {
+  it('blocks Add until required modifiers are chosen', async () => {
+    await mount(PHONE)
+    await userEvent.click(tile('Latte'))
+    await vi.waitFor(() => expect(button(/^Choose Milk/)).toBeTruthy())
+    // Still tappable while blocked, to point at what's missing (aria-disabled, not disabled).
+    button(/^Choose Milk/).click()
+    await vi.waitFor(() => expect(byText('[role=alert]', /Choose one/)).toBeTruthy())
+    expect(count()).toBe(0)
+
+    // Big options: every choice is a row or segment of at least 48px, prices on one line.
+    const options = [...document.querySelectorAll<HTMLElement>('[role=radio], [role=checkbox]')]
+    expect(options.length).toBeGreaterThan(0)
+    for (const o of options)
+      expect(Math.round(o.getBoundingClientRect().height)).toBeGreaterThanOrEqual(48)
+
+    await userEvent.click(byText('[role=radio]', /^Oat/) as HTMLElement)
+    await userEvent.click(byText('[role=checkbox]', /^Extra shot/) as HTMLElement)
+    await vi.waitFor(() => expect(button('Add · $5.50')).toBeTruthy()) // 3.75 + 0.75 + 1.00
+    expect(onScreen(button('Add · $5.50'))).toBe(true)
+    await userEvent.click(button('Add · $5.50'))
+    await vi.waitFor(() => expect(count()).toBe(1))
+    expect(total().textContent).toBe('$6.05') // + 10% tax
+  })
+})
+
+describe('payment', () => {
+  it('splits a bill between cash and a card terminal, then shows the change', async () => {
+    const fake = await mount(TABLET)
+    await userEvent.click(tile('Croissant'))
+    await userEvent.click(tile('Croissant'))
+    await vi.waitFor(() => expect(total().textContent).toBe('$6.60'))
+    await userEvent.click(button(/^Charge$/))
+
+    await vi.waitFor(() => expect(button('Cash')).toBeTruthy())
+    await userEvent.click(button('Cash'))
+    await userEvent.click(button(/^Half/))
+    await userEvent.click(button('$5.00'))
+    await vi.waitFor(() => expect(byText('[role=status]', 'Change $1.70')).toBeTruthy())
+    await userEvent.click(button(/^Take \$3\.30 cash/))
+    await vi.waitFor(() => expect(byText('[role=status]', /\$3\.30 left to pay/)).toBeTruthy())
+
+    await userEvent.click(button('Card'))
+    await userEvent.click(button(/^Approved on the terminal/))
+    await vi.waitFor(() => expect(byText('span', 'Paid')).toBeTruthy())
+    expect(fake.calls).toEqual([
+      'open:',
+      'pay:CASH:330:0',
+      'pay:CARD:330:0',
+      expect.stringMatching(/^complete:/),
+    ])
+    await userEvent.click(button('New sale'))
+    await vi.waitFor(() => expect(total().textContent).toBe('$0.00'))
+  })
+
+  it('offers Card only with a card terminal', async () => {
+    await mount(TABLET, { cardTerminal: false })
+    await userEvent.click(tile('Croissant'))
+    await userEvent.click(button(/^Charge$/))
+    await vi.waitFor(() => expect(button('Cash')).toBeTruthy())
+    expect(button('Card')).toBeUndefined()
+  })
+})
+
+describe('tabs', () => {
+  it('opens a tab, adds to it later, and charges it', async () => {
+    const fake = await mount(TABLET)
+    await userEvent.click(tile('Croissant'))
+    await userEvent.click(button('Open tab'))
+    await userEvent.fill(page.getByLabelText('Name'), 'Table 4')
+    await userEvent.click(byText('[role=dialog] button', 'Open tab') as HTMLElement)
+    await vi.waitFor(() => expect(count()).toBe(0))
+
+    await userEvent.click(button(/Tabs/))
+    await vi.waitFor(() => expect(button(/Table 4/)).toBeTruthy())
+    await userEvent.click(button(/Table 4/))
+    await vi.waitFor(() => expect(byText('aside div', 'Table 4')).toBeTruthy())
+    await userEvent.click(tile('Brownie'))
+    await userEvent.click(button('Charge tab'))
+    await vi.waitFor(() => expect(byText('span', '$6.60')).toBeTruthy())
+    expect(fake.calls.slice(0, 2)).toEqual(['open:Table 4', expect.stringMatching(/^add:.+:1$/)])
+  })
+})
