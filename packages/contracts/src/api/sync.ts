@@ -114,6 +114,12 @@ export const SyncPayloads = {
     note: z.string().max(500).nullable().default(null),
     openedAt: Timestamp.optional(),
   }),
+  /** A punch at the register: `id` (the mutation id) is the clock event's dedupe key. */
+  'clock.event': z.object({
+    staffProfileId: Id,
+    kind: z.enum(['CLOCK_IN', 'BREAK_START', 'BREAK_END', 'CLOCK_OUT']),
+    at: Timestamp,
+  }),
   /** Adding lines never conflicts: drinks poured on two registers both happened. */
   'order.add_lines': z.object({ ...OrderRef, lines: z.array(SyncLine).min(1).max(200) }),
   'order.void_line': z.object({ ...OrderRef, lineId: Id, reason: z.string().min(1).max(500) }),
@@ -145,10 +151,12 @@ export const SyncMutation = z
      */
     baseVersion: z.number().int().min(1).optional(),
     /**
-     * The staff member (membership id) who did this at the counter, from a PIN check. Recorded
-     * for attribution only; it grants nothing (see docs/sync-protocol.md).
+     * Deprecated: use `actorStaffId`. A member id, mapped to their linked staff profile.
+     * Accepted until the next minor release.
      */
     actorMembershipId: Id.optional(),
+    /** The staff profile who did this (from a PIN). Preferred over `actorMembershipId`. */
+    actorStaffId: Id.optional(),
   })
   .meta({ id: 'SyncMutation' })
 export type SyncMutation = z.infer<typeof SyncMutation>

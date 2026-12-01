@@ -19,6 +19,7 @@ const storeSelect = {
   currency: true,
   timezone: true,
   pricesIncludeTax: true,
+  dayCutoffMinutes: true,
   archivedAt: true,
   createdAt: true,
   updatedAt: true,

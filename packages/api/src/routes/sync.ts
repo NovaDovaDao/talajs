@@ -21,8 +21,8 @@ import {
   VerifyPin,
 } from '@talajs/contracts'
 import { z } from 'zod'
-import { verifyPin } from '../domain/pins.js'
 import * as review from '../domain/review.js'
+import { verifyTerminalPin } from '../domain/staff.js'
 import * as sync from '../domain/sync.js'
 import * as terminals from '../domain/terminals.js'
 import {
@@ -223,7 +223,11 @@ export function registerSyncRoutes<E>(app: TalaApp<E>) {
     }),
     async (c) => {
       const terminal = requireTerminal(c)
-      return send(c, StaffMember, await verifyPin(tenantOf(c), terminal, c.req.valid('json').pin))
+      return send(
+        c,
+        StaffMember,
+        await verifyTerminalPin(tenantOf(c), terminal, c.req.valid('json').pin),
+      )
     },
   )
 

@@ -13,6 +13,11 @@ export const EventType = z.enum([
   'payment.succeeded',
   'payment.failed',
   'refund.succeeded',
+  'shift.started',
+  'shift.ended',
+  'timecard.corrected',
+  'timecard.approved',
+  'timecard.reopened',
 ])
 export type EventType = z.infer<typeof EventType>
 

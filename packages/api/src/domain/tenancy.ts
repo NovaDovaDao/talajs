@@ -22,7 +22,7 @@ export const membershipSelect = {
   storeIds: true,
   email: true,
   displayName: true,
-  pinDigest: true,
+  staffProfile: { select: { id: true, pinDigest: true } },
   revokedAt: true,
   createdAt: true,
   updatedAt: true,
@@ -35,15 +35,19 @@ type MembershipRow = {
   storeIds: string[]
   email: string | null
   displayName: string | null
-  pinDigest: string | null
+  staffProfile: { id: string; pinDigest: string | null } | null
   revokedAt: Date | null
   createdAt: Date
   updatedAt: Date
 }
 
 /** The API shape: the PIN digest never leaves the server except in the terminal sync feed. */
-export function toMembership({ pinDigest, ...m }: MembershipRow) {
-  return { ...m, hasPin: pinDigest !== null }
+export function toMembership({ staffProfile, ...m }: MembershipRow) {
+  return {
+    ...m,
+    hasPin: Boolean(staffProfile?.pinDigest),
+    staffProfileId: staffProfile?.id ?? null,
+  }
 }
 
 /** Registers learn about people through the sync feed's `staff` entity. */
@@ -51,9 +55,15 @@ export async function recordStaffChange(
   tx: TenantTx,
   tenantId: string,
   membershipId: string,
-  op: 'upsert' | 'archive' | 'restore' = 'upsert',
+  _op: 'upsert' | 'archive' | 'restore' = 'upsert',
 ) {
-  await tx.changeLog.create({ data: { tenantId, entity: 'staff', entityId: membershipId, op } })
+  // The `staff` entity is the member's staff profile (their name and role show at registers).
+  const profile = await tx.staffProfile.findFirst({ where: { membershipId }, select: { id: true } })
+  if (profile) {
+    await tx.changeLog.create({
+      data: { tenantId, entity: 'staff', entityId: profile.id, op: 'upsert' },
+    })
+  }
 }
 
 export interface SelfServeTenants {
@@ -122,14 +132,20 @@ export async function createTenant(
       subjectId: id,
       details: { owner: owner.subject, selfServe: identity.kind !== 'service' },
     })
-    return tenant
+    return tenantView(tenant)
   })
 }
+
+/** Dates without times, as the API shows them. */
+const tenantView = <T extends { payPeriodAnchor: Date }>(t: T) => ({
+  ...t,
+  payPeriodAnchor: t.payPeriodAnchor.toISOString().slice(0, 10),
+})
 
 export async function getTenant(ctx: TenantContext) {
   const tenant = await ctx.db.tenant.findFirst()
   if (!tenant) throw notFound('Tenant')
-  return tenant
+  return tenantView(tenant)
 }
 
 export async function updateTenant(ctx: TenantContext, input: UpdateTenant) {
@@ -140,6 +156,10 @@ export async function updateTenant(ctx: TenantContext, input: UpdateTenant) {
         name = COALESCE(${input.name ?? null}, name),
         pin_length = COALESCE(${input.pinLength ?? null}::smallint, pin_length),
         write_approval = COALESCE(${input.writeApproval ?? null}::tala.write_approval, write_approval),
+        pay_period = COALESCE(${input.payPeriod ?? null}::tala.pay_period, pay_period),
+        pay_period_anchor = COALESCE(${input.payPeriodAnchor ?? null}::date, pay_period_anchor),
+        max_shift_hours = COALESCE(${input.maxShiftHours ?? null}::smallint, max_shift_hours),
+        managers_see_pay = COALESCE(${input.managersSeePay ?? null}::boolean, managers_see_pay),
         updated_at = now()
       WHERE id = ${ctx.tenantId}::uuid`
     await audit(tx, ctx.tenantId, {
@@ -151,7 +171,7 @@ export async function updateTenant(ctx: TenantContext, input: UpdateTenant) {
     })
     const tenant = await tx.tenant.findFirst()
     if (!tenant) throw notFound('Tenant')
-    return tenant
+    return tenantView(tenant)
   })
 }
 
@@ -180,13 +200,17 @@ export async function getMe(db: TalaDb, identity: Identity, selfServe: number | 
           role: 'STAFF',
           storeIds: [storeId],
           hasPin: false,
+          staffProfileId: null,
         },
       ],
     }
   }
   const rows = await db.client.membership.findMany({
     where: { subject: identity.subject, revokedAt: null, tenant: { disabledAt: null } },
-    include: { tenant: { select: { name: true } } },
+    include: {
+      tenant: { select: { name: true } },
+      staffProfile: { select: { id: true, pinDigest: true, archivedAt: true } },
+    },
     orderBy: { createdAt: 'asc' },
   })
   return {
@@ -199,7 +223,8 @@ export async function getMe(db: TalaDb, identity: Identity, selfServe: number | 
       membershipId: m.id,
       role: m.role,
       storeIds: m.storeIds,
-      hasPin: m.pinDigest !== null,
+      hasPin: Boolean(m.staffProfile?.pinDigest),
+      staffProfileId: m.staffProfile && !m.staffProfile.archivedAt ? m.staffProfile.id : null,
     })),
   }
 }

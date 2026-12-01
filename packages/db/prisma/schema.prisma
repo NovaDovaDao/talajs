@@ -46,6 +46,13 @@ model Tenant {
   pinLength       Int           @default(4) @map("pin_length") @db.SmallInt
   /// How changes proposed by an AI assistant (MCP) are confirmed.
   writeApproval   WriteApproval @default(CHAT) @map("write_approval")
+  /// Pay periods for timecards, counted from `payPeriodAnchor` (a business day).
+  payPeriod       PayPeriod     @default(WEEKLY) @map("pay_period")
+  payPeriodAnchor DateTime      @default(dbgenerated("'2026-01-05'::date")) @map("pay_period_anchor") @db.Date
+  /// Shifts longer than this are flagged.
+  maxShiftHours   Int           @default(16) @map("max_shift_hours") @db.SmallInt
+  /// Managers may see pay rates and gross pay (owners always can).
+  managersSeePay  Boolean       @default(false) @map("managers_see_pay")
   disabledAt      DateTime?     @map("disabled_at") @db.Timestamptz(3)
   createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -68,6 +75,11 @@ model Tenant {
   invitations     Invitation[]
   auditLogs       AuditLog[]
   proposals       Proposal[]
+  staffProfiles   StaffProfile[]
+  staffPayRates   StaffPayRate[]
+  clockEvents     ClockEvent[]
+  shifts          Shift[]
+  timecards       Timecard[]
 
   @@map("tenant")
   @@schema("tala")
@@ -81,6 +93,9 @@ model Store {
   currency         String    @db.Char(3)
   timezone         String    @default("UTC")
   pricesIncludeTax Boolean   @default(false) @map("prices_include_tax")
+  /// When a business day ends, in minutes after local midnight (240 = 04:00): a shift started
+  /// before then belongs to the previous day.
+  dayCutoffMinutes Int       @default(240) @map("day_cutoff_minutes") @db.SmallInt
   /// Next server-assigned order number for this store.
   nextOrderNumber  Int       @default(1) @map("next_order_number")
   archivedAt       DateTime? @map("archived_at") @db.Timestamptz(3)
@@ -92,6 +107,8 @@ model Store {
   storeItems  StoreItem[]
   stockLevels StockLevel[]
   orders      Order[]
+  clockEvents ClockEvent[]
+  shifts      Shift[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, slug])
@@ -119,14 +136,12 @@ model Membership {
   /// Lower-cased verified email, when the identity source provides one.
   email       String?
   displayName String?    @map("display_name")
-  /// sha256(membership id + PIN); see docs/sync-protocol.md for why PINs only attribute offline.
-  pinDigest   String?    @map("pin_digest")
-  pinSetAt    DateTime?  @map("pin_set_at") @db.Timestamptz(3)
   revokedAt   DateTime?  @map("revoked_at") @db.Timestamptz(3)
   createdAt   DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt   DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  staffProfile StaffProfile?
 
   @@unique([tenantId, id])
   @@unique([tenantId, subject])
@@ -160,6 +175,7 @@ model Terminal {
   orders        Order[]
   payments      Payment[]
   syncMutations SyncMutation[]
+  clockEvents   ClockEvent[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, storeId, code])
@@ -497,44 +513,47 @@ enum OrderSource {
 
 model Order {
   /// Client-generated UUID; doubles as the idempotency key.
-  id            String      @id @db.Uuid
-  tenantId      String      @map("tenant_id") @db.Uuid
-  storeId       String      @map("store_id") @db.Uuid
-  terminalId    String?     @map("terminal_id") @db.Uuid
-  customerId    String?     @map("customer_id") @db.Uuid
+  id             String      @id @db.Uuid
+  tenantId       String      @map("tenant_id") @db.Uuid
+  storeId        String      @map("store_id") @db.Uuid
+  terminalId     String?     @map("terminal_id") @db.Uuid
+  customerId     String?     @map("customer_id") @db.Uuid
+  /// Who sold it, when someone was clocked in at the register (for sales per shift).
+  staffProfileId String?     @map("staff_profile_id") @db.Uuid
   /// Display number: per-store counter ("42") or terminal-prefixed offline ("T2-0042").
-  number        String
-  status        OrderStatus @default(OPEN)
-  source        OrderSource
-  isTab         Boolean     @default(false) @map("is_tab")
-  tabName       String?     @map("tab_name")
-  note          String?
-  currency      String      @db.Char(3)
-  subtotalMinor Int         @default(0) @map("subtotal_minor")
-  discountMinor Int         @default(0) @map("discount_minor")
-  taxMinor      Int         @default(0) @map("tax_minor")
-  totalMinor    Int         @default(0) @map("total_minor")
-  tipMinor      Int         @default(0) @map("tip_minor")
+  number         String
+  status         OrderStatus @default(OPEN)
+  source         OrderSource
+  isTab          Boolean     @default(false) @map("is_tab")
+  tabName        String?     @map("tab_name")
+  note           String?
+  currency       String      @db.Char(3)
+  subtotalMinor  Int         @default(0) @map("subtotal_minor")
+  discountMinor  Int         @default(0) @map("discount_minor")
+  taxMinor       Int         @default(0) @map("tax_minor")
+  totalMinor     Int         @default(0) @map("total_minor")
+  tipMinor       Int         @default(0) @map("tip_minor")
   /// Optimistic-concurrency version; bumped on every change (tabs edited from several terminals).
-  version       Int         @default(1)
-  openedAt      DateTime    @default(now()) @map("opened_at") @db.Timestamptz(3)
+  version        Int         @default(1)
+  openedAt       DateTime    @default(now()) @map("opened_at") @db.Timestamptz(3)
   /// Actor (member subject, service or terminal) who opened, completed or voided the order.
-  openedBy      String      @map("opened_by")
-  completedAt   DateTime?   @map("completed_at") @db.Timestamptz(3)
-  completedBy   String?     @map("completed_by")
-  voidedAt      DateTime?   @map("voided_at") @db.Timestamptz(3)
-  voidedBy      String?     @map("voided_by")
-  voidReason    String?     @map("void_reason")
-  receiptSentAt DateTime?   @map("receipt_sent_at") @db.Timestamptz(3)
-  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt     DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+  openedBy       String      @map("opened_by")
+  completedAt    DateTime?   @map("completed_at") @db.Timestamptz(3)
+  completedBy    String?     @map("completed_by")
+  voidedAt       DateTime?   @map("voided_at") @db.Timestamptz(3)
+  voidedBy       String?     @map("voided_by")
+  voidReason     String?     @map("void_reason")
+  receiptSentAt  DateTime?   @map("receipt_sent_at") @db.Timestamptz(3)
+  createdAt      DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant   Tenant      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  store    Store       @relation(fields: [tenantId, storeId], references: [tenantId, id], onDelete: Restrict)
-  terminal Terminal?   @relation(fields: [tenantId, terminalId], references: [tenantId, id], onDelete: Restrict)
-  customer Customer?   @relation(fields: [tenantId, customerId], references: [tenantId, id], onDelete: Restrict)
-  lines    OrderLine[]
-  payments Payment[]
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  store        Store         @relation(fields: [tenantId, storeId], references: [tenantId, id], onDelete: Restrict)
+  terminal     Terminal?     @relation(fields: [tenantId, terminalId], references: [tenantId, id], onDelete: Restrict)
+  customer     Customer?     @relation(fields: [tenantId, customerId], references: [tenantId, id], onDelete: Restrict)
+  staffProfile StaffProfile? @relation(fields: [tenantId, staffProfileId], references: [tenantId, id], onDelete: Restrict)
+  lines        OrderLine[]
+  payments     Payment[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, storeId, number])
@@ -1238,4 +1257,179 @@ model AuthOAuthClientAssertion {
   @@index([expiresAt])
   @@map("oauth_client_assertion")
   @@schema("tala_auth")
+}
+
+// ───────────────────────────── staff & time clock ─────────────────────────────
+
+enum PayPeriod {
+  WEEKLY
+  BIWEEKLY
+  SEMI_MONTHLY
+
+  @@map("pay_period")
+  @@schema("tala")
+}
+
+/// Someone who works shifts. A PIN identifies them at the register; a member link (optional)
+/// lets them see their own hours in the admin.
+model StaffProfile {
+  id           String    @id @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  displayName  String    @map("display_name")
+  storeIds     String[]  @default([]) @map("store_ids") @db.Uuid
+  membershipId String?   @unique @map("membership_id") @db.Uuid
+  /// sha256(staff profile id + PIN); unique per business. See docs/sync-protocol.md.
+  pinDigest    String?   @map("pin_digest")
+  pinSetAt     DateTime? @map("pin_set_at") @db.Timestamptz(3)
+  archivedAt   DateTime? @map("archived_at") @db.Timestamptz(3)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant      Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  membership  Membership?    @relation(fields: [tenantId, membershipId], references: [tenantId, id], onDelete: Restrict)
+  payRates    StaffPayRate[]
+  clockEvents ClockEvent[]
+  shifts      Shift[]
+  timecards   Timecard[]
+  orders      Order[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, membershipId])
+  @@map("staff_profile")
+  @@schema("tala")
+}
+
+/// Pay rate history: each rate applies from its business day on.
+model StaffPayRate {
+  id             String   @id @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  staffProfileId String   @map("staff_profile_id") @db.Uuid
+  /// Per hour, in minor units.
+  rateMinor      Int      @map("rate_minor")
+  currency       String   @db.Char(3)
+  effectiveFrom  DateTime @map("effective_from") @db.Date
+  createdBy      String   @map("created_by")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  staffProfile StaffProfile @relation(fields: [tenantId, staffProfileId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, staffProfileId, effectiveFrom])
+  @@map("staff_pay_rate")
+  @@schema("tala")
+}
+
+enum ClockEventKind {
+  CLOCK_IN
+  BREAK_START
+  BREAK_END
+  CLOCK_OUT
+
+  @@map("clock_event_kind")
+  @@schema("tala")
+}
+
+enum ClockEventSource {
+  REGISTER
+  WEB
+  CORRECTION
+
+  @@map("clock_event_source")
+  @@schema("tala")
+}
+
+/// A punch, never changed. Corrections are new events that amend (`correctsId`) or void an
+/// earlier one; shifts are rebuilt from the effective events.
+model ClockEvent {
+  /// Client-generated UUID; the dedupe key for offline registers.
+  id             String           @id @db.Uuid
+  tenantId       String           @map("tenant_id") @db.Uuid
+  staffProfileId String           @map("staff_profile_id") @db.Uuid
+  storeId        String           @map("store_id") @db.Uuid
+  terminalId     String?          @map("terminal_id") @db.Uuid
+  kind           ClockEventKind
+  /// When it happened (the device's clock), UTC.
+  at             DateTime         @db.Timestamptz(3)
+  recordedAt     DateTime         @default(now()) @map("recorded_at") @db.Timestamptz(3)
+  source         ClockEventSource
+  /// For corrections: the event this one replaces or voids.
+  correctsId     String?          @map("corrects_id") @db.Uuid
+  /// A correction that removes `correctsId` (a mistaken punch).
+  voids          Boolean          @default(false)
+  /// Who recorded it: the actor, e.g. a manager for corrections.
+  actor          String
+  reason         String?
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  staffProfile StaffProfile @relation(fields: [tenantId, staffProfileId], references: [tenantId, id], onDelete: Restrict)
+  store        Store        @relation(fields: [tenantId, storeId], references: [tenantId, id], onDelete: Restrict)
+  terminal     Terminal?    @relation(fields: [tenantId, terminalId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, staffProfileId, at])
+  @@index([tenantId, correctsId])
+  @@map("clock_event")
+  @@schema("tala")
+}
+
+/// A shift, derived from clock events (rebuilt whenever they change). Its id is the id of the
+/// event that started it, so it's stable across rebuilds.
+model Shift {
+  id             String    @id @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  staffProfileId String    @map("staff_profile_id") @db.Uuid
+  storeId        String    @map("store_id") @db.Uuid
+  startAt        DateTime  @map("start_at") @db.Timestamptz(3)
+  endAt          DateTime? @map("end_at") @db.Timestamptz(3)
+  breakMinutes   Int       @default(0) @map("break_minutes")
+  workedMinutes  Int       @default(0) @map("worked_minutes")
+  /// The store's business day the shift started on (local date, after the cut-off).
+  businessDay    DateTime  @map("business_day") @db.Date
+  /// e.g. OPEN_PAST_DAY_END, TOO_LONG, OVERLAP, OUT_WITHOUT_IN, BREAK_OPEN.
+  flags          String[]  @default([])
+  /// [{ start, end }] in UTC.
+  breaks         Json      @default("[]")
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  staffProfile StaffProfile @relation(fields: [tenantId, staffProfileId], references: [tenantId, id], onDelete: Restrict)
+  store        Store        @relation(fields: [tenantId, storeId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, staffProfileId, businessDay])
+  @@index([tenantId, storeId, businessDay])
+  @@map("shift")
+  @@schema("tala")
+}
+
+enum TimecardStatus {
+  APPROVED
+  REOPENED
+
+  @@map("timecard_status")
+  @@schema("tala")
+}
+
+/// A person's hours for one pay period, once approved (or reopened). No row means open.
+model Timecard {
+  id             String         @id @db.Uuid
+  tenantId       String         @map("tenant_id") @db.Uuid
+  staffProfileId String         @map("staff_profile_id") @db.Uuid
+  periodStart    DateTime       @map("period_start") @db.Date
+  periodEnd      DateTime       @map("period_end") @db.Date
+  status         TimecardStatus
+  approvedAt     DateTime?      @map("approved_at") @db.Timestamptz(3)
+  approvedBy     String?        @map("approved_by")
+  /// Totals at approval, for the export.
+  workedMinutes  Int            @default(0) @map("worked_minutes")
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  staffProfile StaffProfile @relation(fields: [tenantId, staffProfileId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, staffProfileId, periodStart])
+  @@map("timecard")
+  @@schema("tala")
 }

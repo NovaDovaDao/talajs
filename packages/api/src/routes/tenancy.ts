@@ -17,7 +17,6 @@ import {
   Membership,
   Page,
   SentInvitation,
-  SetPin,
   Tenant,
   TenantParams,
   TenantResourceParams,
@@ -36,7 +35,6 @@ import {
   resendInvitation,
   revokeInvitation,
 } from '../domain/invitations.js'
-import { clearPin, setPin } from '../domain/pins.js'
 import {
   createMembership,
   createTenant,
@@ -254,38 +252,6 @@ export function registerTenancyRoutes<E>(app: TalaApp<E>, settings: TeamSettings
     async (c) => {
       requireRole(c, 'OWNER')
       return send(c, Membership, await revokeMembership(tenantOf(c), c.req.valid('param').id))
-    },
-  )
-
-  app.openapi(
-    createRoute({
-      method: 'put',
-      path: tenantPath('/memberships/{id}/pin'),
-      tags: ['Team'],
-      summary: 'Set a register PIN',
-      description:
-        "Your own, or a staff member's as a manager (any member's as an owner). PINs are unique within a store and have the tenant's `pinLength` digits.",
-      request: { params: TenantResourceParams, ...jsonBody(SetPin) },
-      responses: { 204: { description: 'PIN set' }, ...errorResponses },
-    }),
-    async (c) => {
-      await setPin(tenantOf(c), c.req.valid('param').id, c.req.valid('json').pin)
-      return c.body(null, 204)
-    },
-  )
-
-  app.openapi(
-    createRoute({
-      method: 'delete',
-      path: tenantPath('/memberships/{id}/pin'),
-      tags: ['Team'],
-      summary: 'Clear a register PIN',
-      request: { params: TenantResourceParams },
-      responses: { 204: { description: 'PIN cleared' }, ...errorResponses },
-    }),
-    async (c) => {
-      await clearPin(tenantOf(c), c.req.valid('param').id)
-      return c.body(null, 204)
     },
   )
 
