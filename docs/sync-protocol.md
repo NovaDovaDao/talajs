@@ -32,7 +32,7 @@ The register generates every id itself, as UUIDv7: order, line, payment, and eac
   "type": "order.add_lines",
   "payload": { "orderId": "0193…", "lines": [ … ] },
   "baseVersion": 3,                    // optional, see §4
-  "actorMembershipId": "0192…"         // optional, who did it, see §6
+  "actorStaffId": "0192…"              // optional, who did it, see §6
 }
 ```
 
@@ -44,6 +44,7 @@ The register generates every id itself, as UUIDv7: order, line, payment, and eac
 | `order.pay` | `orderId`, `paymentId`, `method: CASH`, `amountMinor`, `tipMinor` | Only cash can be recorded offline. |
 | `order.complete` | `orderId`, `completedAt?` | Needs the order to be paid in full. |
 | `order.void` | `orderId`, `reason` | Only before payment; puts all stock back. |
+| `clock.event` | `staffProfileId`, `kind`, `at` | A time clock punch, see §6. |
 
 A complete offline sale is four mutations: open, add_lines, pay, complete.
 
@@ -110,24 +111,50 @@ Resolving records the decision. Any fix (a refund, a recount, voiding by hand) i
 - In practice a change made in the admin shows up on the next poll.
 - Long-running write transactions anywhere in the database, such as a big migration, hold the feed back until they finish.
 
-## 6. Staff and PINs
+## 6. Staff, PINs and the time clock
 
-The terminal token says which *register* is talking. A PIN says which *person* is at it, so sales, voids and payments are recorded against them. People set their own PIN in the admin (Your account), or a manager resets it. A PIN has the tenant's `pinLength` digits (4 by default, up to 6) and is unique within a store, so the PIN alone identifies the person.
+The terminal token says which *register* is talking. A PIN says which *person* is at it, so sales, voids, payments and clock punches are recorded against them.
 
-**Online:** `POST /v1/tenants/{tenantId}/sync/pin` with `{ pin }` returns the staff member: `{ id, displayName, role, active }`, where `id` is their membership id.
+People who work shifts have a **staff profile**. It may be linked to a team member who signs in, but it doesn't have to be: a barista needs only a PIN. Managers set or reset PINs on the admin's Staff page; linked staff can change their own under Your account. A PIN has the tenant's `pinLength` digits (4 by default, up to 6) and is unique within the business, so the PIN alone identifies the person.
+
+**Online:** `POST /v1/tenants/{tenantId}/sync/pin` with `{ pin }` returns the person: `{ id, displayName, role, active }`.
+- `id` is the staff profile id. `role` is the linked member's role, or null for someone who doesn't sign in.
 - A wrong PIN is `403 invalid_pin`, with `details.attemptsLeft`.
 - After 5 wrong PINs in a row, the register's PIN entry is locked for 15 minutes: `423 pin_locked`, with `details.lockedUntil`. The lock is logged in the tenant's audit log.
 - A right PIN resets the count. A `403` here is about the PIN, not the token: don't re-pair.
 
 **Offline:** the pull feed's `staff` entity lists the people who can work this store's registers: `{ id, displayName, role, active, pinDigest }`.
+- `id` is the staff profile id.
 - `pinDigest` is `sha256("<id>:<pin>")` as lower-case hex, or null without a PIN.
-- `active: false` means revoked, or no longer allowed in this store: drop them locally.
+- `active: false` means archived, or no longer working at this store: drop them locally.
 - To check a PIN offline, compute the digest for each active person and compare.
 
 **PINs attribute; they don't authorize.** A 4–6 digit PIN can be found from its digest in well under a second by anyone holding the register's storage, and no amount of hashing changes that for so few digits. So:
-- Offline, a PIN only says who did something. Put their id in the mutation's `actorMembershipId`. The server records the actor as `pin:<membershipId>@terminal:<terminalId>` if that person is active in the store, and the terminal otherwise. It grants nothing: the register can do exactly what its token allows.
+- Offline, a PIN only says who did something. Put their staff profile id in the mutation's `actorStaffId`. If that person works at the store, the server records the actor as `staff:<staffProfileId>@terminal:<terminalId>`, and an `order.open` from them attributes the order (`staffProfileId`) for sales and tips per person. Otherwise the actor is the terminal. It grants nothing: the register can do exactly what its token allows.
 - Anything that needs a manager (a refund, a void after payment, overriding a price) must be checked online, with `/sync/pin` returning `role: MANAGER` or higher. Or leave it to the review queue. Voids after completion and refunds are already unavailable in sync.
 - Treat the digests like the rest of the register's data: in app-private storage, cleared when the register is unpaired.
+
+**Clocking in and out** is a mutation like any other, so it works offline:
+
+```json
+{
+  "id": "0193…",
+  "clientTs": "2026-11-30T21:58:00Z",
+  "type": "clock.event",
+  "payload": { "staffProfileId": "0192…", "kind": "CLOCK_IN", "at": "2026-11-30T21:58:00Z" }
+}
+```
+
+- `kind` is `CLOCK_IN`, `BREAK_START`, `BREAK_END` or `CLOCK_OUT`; `at` is the device time. The mutation id is the punch's id, so a retried push never punches twice.
+- The person must work at the terminal's store, or the punch is `REJECTED`.
+- Punches into a pay period whose timecard a manager has approved are `REJECTED` too (with a review item), until the timecard is reopened.
+- Punches in an odd order are still recorded; the server flags the shift for a manager (a clock-out without a clock-in, a break never ended, a shift left open) rather than refusing what happened.
+- Shifts belong to the store's **business day**: the local date they started on, or the day before if they started before the store's day cut-off (04:00 by default). A 22:00–02:00 bar shift counts on the evening.
+
+**Changed in 0.4.0.** PINs moved from memberships to staff profiles:
+- the `staff` entity's `id` is now the staff profile id, not the membership id;
+- PINs set before 0.4.0 stopped working and must be set again (the digest is salted with the new id);
+- use `actorStaffId`; `actorMembershipId` is still accepted for one release and mapped through the member's linked profile.
 
 ## 7. Recommended register loop
 
@@ -139,6 +166,6 @@ every N seconds:   if online:
                      pull with the stored cursor until hasMore is false
                        → apply changes, then store the new cursor
 on PIN entry:      online: POST /sync/pin; offline: compare against staff digests
-                   → put the person's id in actorMembershipId on their mutations
+                   → put the person's staff profile id in actorStaffId on their mutations
 on token 401:      stop syncing; ask a manager to re-pair
 ```

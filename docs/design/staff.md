@@ -1,6 +1,6 @@
 # Design: staff profiles, time clock and scheduling
 
-Status: **approved** (2026-11-30), with every recommendation in §11 accepted. Phase 1 is in progress.
+Status: **approved** (2026-11-30), with every recommendation in §11 accepted. Phase 1 is built (0.4.0); the guide is [`docs/staff.md`](../staff.md).
 
 ## 1. Goal and scope
 

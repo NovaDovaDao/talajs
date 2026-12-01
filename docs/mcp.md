@@ -71,6 +71,9 @@ From then on Claude refreshes its access itself:
 | `sales_summary` | Staff | Completed sales between two dates in the store's time zone, by day, item or payment method. |
 | `modifier_usage` | Staff | Per item: units sold, how often each option was chosen and its share, and options never chosen. |
 | `list_orders`, `get_order` | Staff | Recent orders and tabs with lines, payments and refunds. |
+| `who_is_working` | Manager | Who is clocked in now or at a given time, per store, and who is on a break. |
+| `list_shifts` | Staff | Worked shifts between two business days, for a person or a store. Staff see only their own. |
+| `hours_summary` | Staff | Hours per person for a pay period: worked and break hours, flags, approval and (for those allowed) gross pay. With a person, also each punch's id. |
 
 **Results:**
 - Results are compact JSON: ids with names, money as `{ minor, formatted }`, and times in the store's time zone with the offset.
@@ -88,6 +91,7 @@ Write tools need the `tala:write` scope and the role the matching admin action n
 | `propose_item_change` | Manager | Prepare one change to an item or one of its variants (create, update, archive; attach modifier groups). |
 | `propose_modifier_group_change` | Manager | Prepare one change to a modifier group or one option. |
 | `propose_category_change` | Manager | Prepare one change to a category. |
+| `propose_timecard_correction` | Manager | Prepare a fix to someone's punches: add a missing one, move one, or remove a mistaken one. |
 | `get_proposal`, `discard_proposal` | Staff | Look at or throw away your own proposal. |
 | `apply_proposal` | As the proposal needs | Apply a proposal the person confirmed (`destructiveHint`). |
 

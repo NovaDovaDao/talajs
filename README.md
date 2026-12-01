@@ -12,10 +12,11 @@
 - **Offline-first registers.** Terminals sell without the cloud and sync later. The server deduplicates every mutation, and conflicts land in a review queue instead of disappearing.
 - **Multi-tenant from the start.** Every row is tenant-scoped, and the scoping is enforced in one place and backed by database constraints.
 - **Take USDC, gas-free for customers.** An optional payment module (`@talajs/usdc`): customers scan a QR code at the register and pay USDC on Base from their own wallet, with no network fee; the money lands in the business's own wallet. See [`docs/payments.md`](docs/payments.md).
+- **Staff and the time clock.** People clock in and out at the register with a PIN, also offline. Managers check flagged shifts, fix punches without losing the originals, approve timecards by pay period and export approved hours as CSV for payroll. See [`docs/staff.md`](docs/staff.md).
 - **Ask Claude about your business.** An optional MCP server (`@talajs/mcp`): add it to Claude as a custom connector, sign in through Tala, and ask about stock, the menu, modifier choices and sales. See [`docs/mcp.md`](docs/mcp.md).
 - **Sign-in for the people who use it.** Optional built-in sign-in (`@talajs/auth`, on Better Auth): owners invite staff by email, and people sign in with an emailed link. Nobody has to set up an identity provider.
 - **Pluggable edges.** Auth (built-in sign-in, Cloudflare Access, OIDC or your own), payment processors and email (Resend) are adapters.
-- **Admin included.** A React admin (register, orders and tabs, menu, inventory, customers, registers, review queue, team) ships as a static build you serve from the same Worker.
+- **Admin included.** A React admin (register, orders and tabs, menu, inventory, customers, registers, review queue, team, staff and timecards) ships as a static build you serve from the same Worker.
 
 ## Usage
 
