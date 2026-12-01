@@ -7,7 +7,7 @@ Tala's admin web app: React 19, Vite, Tailwind 4 and [shadcn/ui](https://ui.shad
 | Section | What it covers |
 |---|---|
 | Overview | Today's sales and tips, open tabs, out-of-stock items, the review count |
-| Register | A web point of sale: item grid by category, size and modifier picker, live totals (the same `priceOrder` the server uses), charge cash with change, open a tab, or add to an existing order |
+| Register | A touch-first web point of sale, from phones to landscape tablets: the total and Charge always in view, items added only on a deliberate tap (with Undo), a modifier sheet sized for fingers, tabs, split tender (cash with change, card on your own terminal, USDC) and a receipt. **Counter mode** shows it full screen without the admin's menus and keeps the screen on. The screens come from `@talajs/register`, shared with the POS app |
 | Orders & tabs | Open tabs, open, completed and voided orders; an order page with lines, voids, cash payments, completing, refunds and the customer link |
 | Customers | Search and tag filter; a customer page with contact details, notes and order history |
 | Items, Categories, Modifiers, Tax rates | The menu: items with variants (sizes), categories, modifier groups with selection rules, stock links and tax |
@@ -61,4 +61,4 @@ pnpm build   # dist/ (the app) and server/ (serveAdmin)
 pnpm test
 ```
 
-Components live in `src/components/ui` and are managed by the shadcn CLI (`pnpm exec shadcn add <component>`). The repo's `.mcp.json` registers the shadcn MCP server for Claude Code, pointed at this package.
+Components live in the private `@talajs/ui` package (`packages/ui`), shared with the register screens, and are managed by the shadcn CLI there (`pnpm --filter @talajs/ui exec shadcn add <component>`). The repo's `.mcp.json` registers the shadcn MCP server for Claude Code, pointed at this package.

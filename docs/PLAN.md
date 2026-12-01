@@ -320,6 +320,10 @@ Verified, in `examples/worker/test/spike-db.test.ts` (inside workerd, through a 
     - **Clock events are append-only;** corrections are new events, and shifts are rebuilt from them. Shifts belong to the store's business day (cut-off 04:00 by default).
     - **Approval** per person or for everyone who worked; approved timecards are locked until an audited reopen. Pay rates keep history.
     - **Phase 1** (staff and time clock) is **0.4.0**; scheduling is phase 2.
+14. **A register for the counter (2026-12-01).** Two phases, each a minor release.
+    - **Phase 1 (0.5.0):** the admin's Register made for touch screens, on shared screens in a private `@talajs/register` package (with the shadcn components moved to a private `@talajs/ui`). The screens talk to a `RegisterData` interface: the admin implements it over REST, the POS app will over a local database and the sync outbox.
+    - **Card payments on an external terminal** are recorded with `external: true` (provider `external`, an optional `reference`); refunds of them are recorded the same way. Card processors that Tala drives stay payment adapters.
+    - **Phase 2:** `@talajs/pos`, a Tauri 2 app for Android tablets first, offline-first over the sync protocol. Its platform choices are researched and written down before building.
 11. **MCP server for merchants (2026-11-29).** A new, optional `@talajs/mcp` lets people manage their business from Claude (custom connectors) and other MCP clients, as themselves. Design: [`docs/design/mcp.md`](design/mcp.md).
     - **Sign-in:** OAuth 2.1 through `@talajs/auth`, on `@better-auth/oauth-provider`. No API keys.
     - **Scope of a connection:** each one is bound to one business and to the person's current role. Tools call the REST API in-process as the person, so there's no second permission system.
@@ -554,6 +558,12 @@ Design: [`docs/design/mcp.md`](design/mcp.md). Guide: [`docs/mcp.md`](mcp.md).
 - **Verified:** api 119 tests and mcp 11 in workerd (including an overnight shift in America/El_Salvador, offline punches and attribution, corrections, approval locks and CSV totals); in headless Chrome against `wrangler dev`: add a person, set a PIN, clock in at the register, sell (attributed), a wrong PIN, fix a forgotten clock-out, approve, export.
 - **Fixed during verification:** a timecard listed punches from other periods; a forgotten clock-out also flagged the person's next shift as overlapping; "approve all" included people who hadn't worked.
 
+### Register phase 1 results (2026-12-01)
+
+- **Built:** `@talajs/ui` (shared design system), `@talajs/register` (item grid with deliberate taps and Undo, item sheet, cart column or bottom bar, tabs, split tender, receipt), the admin's Register on it with counter mode and a wake lock, favourites from the last 30 days, and external card payments in the API (migration `0007`).
+- **Verified:** register 9 component tests in Chromium at 390×844 and 1280×800 (the total stays on screen with the items scrolled; a scroll or long press that starts on a tile never adds; required modifiers block Add; every control is at least 44px; split cash and card; tabs); api 120 tests; screenshots before and after against `wrangler dev`.
+- **Fixed during verification:** the Undo notice covered the total and Charge (notices now go to the top); sonner's Undo button was under 44px; receipts named the size of single-size items.
+
 ---
 
 ## 8. Open items for the maintainer
@@ -578,6 +588,11 @@ Things only the maintainer can do. Updated at each milestone; tick them off here
 - [x] Push the initial commit to `NovaDovaDao/talajs` (2026-11-23).
 - [x] First publish: 0.1.0 of all four packages, from the maintainer's machine (2026-11-24; no provenance on this version).
 - [x] npm trusted publishing for the four packages (2026-11-24; 0.1.1 was published by GitHub Actions with provenance). The trusted publisher's Environment field must be empty.
+
+**Register (0.5.0)**
+- [ ] After deploying: `tala-db migrate` (migration `0007`).
+- [ ] Try it on the counter tablet: Register → counter mode (the expand button), sell, split a bill between cash and your card terminal. Report anything awkward to the touch.
+- [ ] Attach the before and after screenshots to the PR (`~/dev/intermezzo/talajs-register-screenshots/`).
 
 **Staff and time clock (0.4.0)**
 - [ ] After deploying: `tala-db migrate` (migration `0006`). Everyone who had a register PIN must set it again (Your account), or a manager sets it on the Staff page. Paired registers need an update for the new `staff` ids and `actorStaffId` (sync protocol §6).
