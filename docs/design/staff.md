@@ -1,6 +1,6 @@
 # Design: staff profiles, time clock and scheduling
 
-Status: **draft, awaiting review** (2026-11-30). Nothing here is implemented yet.
+Status: **approved** (2026-11-30), with every recommendation in §11 accepted. Phase 1 is in progress.
 
 ## 1. Goal and scope
 
@@ -165,12 +165,12 @@ Responses omit pay fields for callers who can't see them; they aren't merely bla
 5. **MCP:** the three read tools and `propose_timecard_correction`.
 6. **Tests** (the brief's list, in workerd); docs; minor changeset.
 
-## 11. Open questions
+## 11. Decisions (approved 2026-11-30)
 
-1. **PIN migration:** existing PINs move from memberships to staff profiles and must be **set again** once, because the salt changes. Alternatively I could keep the old digests working under a transitional rule, but that adds complexity. I recommend a reset; there's at most one café using it today. OK?
-2. **Uniqueness:** the brief says per **business**, versus today's per store. With 4-digit PINs, that caps a business at a few thousand staff, which is fine, but people across stores can no longer share a PIN. OK?
-3. **Business-day cut-off:** a store setting, default 04:00 local, so a bar's late shift counts for the evening it started. OK?
-4. **Web register PIN lockout:** the admin's web register has no terminal. I'd lock PIN entry per signed-in session, 5 wrong PINs then 15 minutes, logged. OK?
-5. **Approval:** per person per period (a timecard), with "approve all" for the period? Or only the whole period at once?
-6. **Pay rate history:** a rate change applies to shifts **from that business day on**. That keeps old gross pay right, and needs a small rate history table. Recommend yes. Or simply use the current rate?
-7. **Release:** 0.3.0 (payments) isn't on npm yet. Release phase 1 as its own minor afterwards (0.4.0), or merge it before the version PR so both go out as 0.3.0?
+1. **PIN migration:** existing PINs move to staff profiles and must be set again once (the salt changes).
+2. **Uniqueness:** per business.
+3. **Business-day cut-off:** a store setting, default 04:00 local.
+4. **Web register lockout:** per signed-in session, 5 wrong PINs, then 15 minutes, logged.
+5. **Approval:** per person per period, with "approve all" for the period.
+6. **Pay rates:** with history; a change applies from its business day on.
+7. **Release:** phase 1 is 0.4.0, after 0.3.0 (payments).
