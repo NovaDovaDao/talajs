@@ -360,7 +360,8 @@ function PaymentTypes() {
   const owner = tenant.role === 'OWNER'
   const types = useAll<PaymentType>('/payment-types', { includeArchived: true })
   const [name, setName] = useState('')
-  const [method, setMethod] = useState<PaymentType['method']>('CARD')
+  // "Card" usually exists already; new entries are more often transfers or vouchers.
+  const [method, setMethod] = useState<PaymentType['method']>('OTHER')
   const [requireReference, setRequireReference] = useState(false)
   const create = useAction(
     (_: void, { api, tenant }) =>
