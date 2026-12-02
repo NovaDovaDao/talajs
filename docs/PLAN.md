@@ -565,6 +565,12 @@ Design: [`docs/design/mcp.md`](design/mcp.md). Guide: [`docs/mcp.md`](mcp.md).
 - **Verified:** register 9 component tests in Chromium at 390×844 and 1280×800 (the total stays on screen with the items scrolled; a scroll or long press that starts on a tile never adds; required modifiers block Add; every control is at least 44px; split cash and card; tabs); api 120 tests; screenshots before and after against `wrangler dev`.
 - **Fixed during verification:** the Undo notice covered the total and Charge (notices now go to the top); sonner's Undo button was under 44px; receipts named the size of single-size items.
 
+### Payment types results (2026-12-02)
+
+- **Asked for:** the cashier picks how the customer pays, and cash, the card terminal and the payment modules are told apart.
+- **Built:** payment types per business (migration `0008`; every business starts with "Card"), recorded as external payments with an optional or required reference; a `label` on every payment; the sales report by payment method has one line per type, module and cash; the register offers the business's types after Cash; the admin manages them under Payments.
+- **Verified:** api 124 tests (types, reference rule, archived types, older registers filed under "Card", report lines); register 9 browser tests (a business without a card terminal, a transfer that requires its reference).
+
 ### Wompi results (2026-12-01)
 
 - **Researched** Wompi El Salvador's API (docs.wompi.sv): OAuth client credentials (App ID, API Secret) at `id.wompi.sv`; payment links (`POST /EnlacePago`, amounts in dollars, a per-link webhook URL); `GET /EnlacePago/{id}` lists its transactions; webhooks signed with HMAC-SHA256 of the raw body under the API Secret (`wompi_hash`); test mode per business; **no refund API**.
@@ -596,7 +602,11 @@ Things only the maintainer can do. Updated at each milestone; tick them off here
 - [x] First publish: 0.1.0 of all four packages, from the maintainer's machine (2026-11-24; no provenance on this version).
 - [x] npm trusted publishing for the four packages (2026-11-24; 0.1.1 was published by GitHub Actions with provenance). The trusted publisher's Environment field must be empty.
 
-**Wompi (0.6.0)**
+**Payment types (0.6.0)**
+- [ ] After deploying: `tala-db migrate` (migration `0008`). Every business gets "Card"; past card-terminal payments are filed under it.
+- [ ] Check Payments → At the register: rename "Card" if the café calls it something else, or turn on "Reference required" when you want approval codes.
+
+**Wompi (released in 0.5.0)**
 - [ ] `@talajs/wompi` is a new package: its first publish is manual, then add its trusted publisher (RELEASING.md, "Adding a package").
 - [ ] Create a business in the Wompi panel (it starts in development: test payments), copy its App ID and API Secret into Tala under Payments → Wompi, and pay a test latte with a phone. CVV `111` declines.
 - [ ] Check the first real webhook arrives (Wompi must reach `https://<host>/tala/v1/webhooks/wompi`), and that the `wompi_hash` header survives anything in front of the Worker.
