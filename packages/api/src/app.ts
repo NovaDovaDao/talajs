@@ -108,6 +108,7 @@ export function createTalaApp<E = unknown>(options: TalaAppOptions<E>) {
     ...(options.encryptionKey ? { encryptionKey: options.encryptionKey } : {}),
   }
   app.use('/v1/checkout/*', dbMiddleware(options.db), publishEvents(options.events?.queue))
+  app.use('/v1/webhooks/*', dbMiddleware(options.db), publishEvents(options.events?.queue))
   registerCheckoutRoutes(app, paymentOptions)
   if (options.invitations) {
     app.on('GET', '/v1/invitations/:token{tala_i_[A-Za-z0-9_-]+}', dbMiddleware(options.db))

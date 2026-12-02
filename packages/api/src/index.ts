@@ -43,6 +43,8 @@ export {
   type RefundRequest,
   type RefundResult,
   type SetupResult,
+  type StartResult,
+  type WebhookAdapter,
 } from './payments.js'
 export type {
   AuthAdapter,

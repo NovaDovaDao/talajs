@@ -49,6 +49,8 @@ export async function moduleOf(
     provider: adapter.id,
     label: adapter.label ?? adapter.id,
     methods: [...adapter.methods],
+    checkoutHint: adapter.checkoutHint ?? null,
+    refundsAtProvider: !adapter.refund,
   }
   const row = adapter.setup ? await rowFor(ctx, adapter.id) : null
   if (adapter.setup && !row) {

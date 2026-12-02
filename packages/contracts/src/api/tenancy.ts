@@ -277,6 +277,7 @@ export const AuditAction = z.enum([
   'payment_module.updated',
   'payment_module.disabled',
   'payment_module.action',
+  'payment.confirmed_by_hand',
   'staff.created',
   'staff.updated',
   'staff.archived',

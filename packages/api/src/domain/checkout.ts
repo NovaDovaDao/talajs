@@ -1,7 +1,7 @@
 import type { CheckoutView } from '@talajs/contracts'
 import type { TalaDb } from '@talajs/db'
 import { HttpError, notFound } from '../errors.js'
-import type { ChargeResult, CheckoutPayment } from '../payments.js'
+import type { ChargeResult, CheckoutPayment, PaymentAdapter } from '../payments.js'
 import type { TenantContext } from '../types.js'
 import { expireCheckouts, settlePayment } from './orders.js'
 import { accountFor, adapterById } from './payment-modules.js'
@@ -38,6 +38,7 @@ export async function findCheckout(db: TalaDb, token: string) {
       tipMinor: true,
       currency: true,
       expiresAt: true,
+      externalId: true,
     },
   })
   if (!payment?.provider) throw notFound('Payment')
@@ -58,6 +59,7 @@ const toCheckoutPayment = (p: Found): CheckoutPayment => ({
   tipMinor: p.tipMinor,
   currency: p.currency,
   expiresAt: p.expiresAt,
+  externalId: p.externalId,
 })
 
 /** What the customer's page shows. Expired checkouts are canceled on sight. */
@@ -111,14 +113,17 @@ export async function submitCheckout(
     )
   }
   const adapter = adapterById(ctx, found.provider as string)
-  if (!adapter.checkout) throw new HttpError(409, 'invalid_state', 'Not a checkout payment')
+  const submit = adapter.checkout?.submit
+  if (!submit) {
+    await ctx.db.payment.updateMany({
+      where: { id: found.id, status: 'PENDING', payer: 'submitting' },
+      data: { payer: null },
+    })
+    throw new HttpError(409, 'invalid_state', 'This payment is completed on the provider’s page')
+  }
   let result: ChargeResult
   try {
-    result = await adapter.checkout.submit(
-      toCheckoutPayment(found),
-      await accountFor(ctx, adapter),
-      data,
-    )
+    result = await submit(toCheckoutPayment(found), await accountFor(ctx, adapter), data)
   } catch (error) {
     // Let the customer try again (e.g. a wrong network or a rejected signature).
     await ctx.db.payment.updateMany({
@@ -140,9 +145,14 @@ export async function submitCheckout(
 
 /**
  * Cancel unpaid checkouts past their expiry, in every business (for a Cron Trigger). Their
- * events land in the outbox and go out with `redeliverEvents`.
+ * events land in the outbox and go out with `redeliverEvents`. Pass the app's payment adapters
+ * and encryption key so providers are asked first (a last-minute payment wins) and their
+ * payment pages are closed too.
  */
-export async function sweepCheckouts(db: TalaDb) {
+export async function sweepCheckouts(
+  db: TalaDb,
+  services: { payments?: readonly PaymentAdapter[]; encryptionKey?: string | null } = {},
+) {
   const tenants = await db.client.payment.findMany({
     where: { status: 'PENDING', expiresAt: { lt: new Date() } },
     select: { tenantId: true },
@@ -151,7 +161,11 @@ export async function sweepCheckouts(db: TalaDb) {
   })
   let canceled = 0
   for (const { tenantId } of tenants) {
-    const ctx = checkoutContext(db, tenantId, { payments: [], encryptionKey: null, events: [] })
+    const ctx = checkoutContext(db, tenantId, {
+      payments: services.payments ?? [],
+      encryptionKey: services.encryptionKey ?? null,
+      events: [],
+    })
     canceled += await expireCheckouts(ctx)
   }
   return canceled

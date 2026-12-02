@@ -8,8 +8,11 @@ import type { PaymentMethod } from '@talajs/contracts'
  *   and stores the outcome. For processors that answer at once.
  * - **`checkout`**: the customer completes it (a QR code at the counter, a link online). Tala
  *   records the payment `PENDING` with a random checkout token and an expiry; the customer's
- *   checkout page shows `checkout.view` and posts to `checkout.submit`, which settles it. An
- *   unpaid checkout is canceled when it expires.
+ *   checkout page shows `checkout.view`. It settles either through `checkout.submit` (the
+ *   customer's page posts to Tala) or, for payment pages the provider hosts, through
+ *   `checkout.check` (Tala asks the provider: when the register polls, when a `webhook` arrives,
+ *   and before an expiry). An unpaid checkout is canceled when it expires, and `checkout.cancel`
+ *   closes it at the provider too.
  *
  * Adapters must be idempotent on `paymentId` / `refundId`: a retried request can call them again.
  *
@@ -22,10 +25,18 @@ export interface PaymentAdapter {
   readonly id: string
   /** Shown in the admin, e.g. "USDC on Base". */
   readonly label?: string
+  /** Shown under the register's QR code, e.g. "Scan with your wallet app". */
+  readonly checkoutHint?: string
   readonly methods: readonly PaymentMethod[]
   charge?(request: ChargeRequest, account: PaymentAccountContext): Promise<ChargeResult>
   checkout?: CheckoutAdapter
-  refund(request: RefundRequest, account: PaymentAccountContext): Promise<RefundResult>
+  /**
+   * Refund through the provider. Without it, refunds happen in the provider's own dashboard and
+   * Tala records them, as it does for cash.
+   */
+  refund?(request: RefundRequest, account: PaymentAccountContext): Promise<RefundResult>
+  /** Provider notifications at `POST /v1/webhooks/{id}`. They only prompt a `checkout.check`. */
+  webhook?: WebhookAdapter
   /** Connect or update the business's module. Without `setup`, the adapter needs no setup. */
   setup?(
     settings: Record<string, unknown>,
@@ -43,16 +54,35 @@ export interface PaymentAdapter {
 export interface CheckoutAdapter {
   /** Minutes until an unpaid checkout is canceled. Default 15. */
   expiresInMinutes?: number
-  /** Called when the payment is created; throw `PaymentUnavailableError` to refuse. */
-  start?(request: ChargeRequest, account: PaymentAccountContext): Promise<void>
-  /** Public data for the customer's checkout page. */
+  /**
+   * Called when the payment is created; throw `PaymentUnavailableError` to refuse. Return the
+   * provider's id for it (e.g. a payment link's id), kept as the payment's `externalId`.
+   */
+  // biome-ignore lint/suspicious/noConfusingVoidType: adapters that return nothing (Promise<void>) stay valid
+  start?(request: ChargeRequest, account: PaymentAccountContext): Promise<void | StartResult>
+  /** Public data for the customer's checkout page, e.g. `{ redirectUrl }` to a hosted page. */
   view(payment: CheckoutPayment, account: PaymentAccountContext): Promise<unknown>
   /** The customer's submission: complete the payment and report the outcome. */
-  submit(
+  submit?(
     payment: CheckoutPayment,
     account: PaymentAccountContext,
     data: Record<string, unknown>,
   ): Promise<ChargeResult>
+  /** Ask the provider how the payment went; `null` while the customer hasn't finished. */
+  check?(payment: CheckoutPayment, account: PaymentAccountContext): Promise<ChargeResult | null>
+  /** Tala canceled the payment (expired, or canceled at the register): close it at the provider. */
+  cancel?(payment: CheckoutPayment, account: PaymentAccountContext): Promise<void>
+}
+
+export interface StartResult {
+  externalId?: string
+}
+
+export interface WebhookAdapter {
+  /** Which Tala payment a notification is about, from its raw body; null to ignore it. */
+  paymentId(body: string, headers: Headers): string | null
+  /** Whether the notification really comes from the provider (its signature). */
+  verify(body: string, headers: Headers, account: PaymentAccountContext): Promise<boolean>
 }
 
 /** A business's connection to an adapter. */
@@ -95,6 +125,8 @@ export interface ChargeRequest {
   amountMinor: number
   tipMinor: number
   currency: string
+  /** What the customer sees on a provider's page, e.g. "Order 42 · Corner Café". */
+  description: string
 }
 
 export interface ChargeResult {
@@ -106,6 +138,8 @@ export interface ChargeResult {
   asset?: string
   /** Who paid, e.g. a wallet address: refunds go back there. */
   payer?: string
+  /** A reference for the business, e.g. the authorization code. */
+  reference?: string
 }
 
 export interface CheckoutPayment {
@@ -116,6 +150,8 @@ export interface CheckoutPayment {
   tipMinor: number
   currency: string
   expiresAt: Date | null
+  /** From `StartResult.externalId`. */
+  externalId: string | null
 }
 
 export interface RefundRequest {
