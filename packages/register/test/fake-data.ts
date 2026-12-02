@@ -93,11 +93,27 @@ export function cafeCatalog(): Catalog {
     categories: [coffee, bakery],
     taxRates: [tax],
     storeItems: [],
+    paymentTypes: [],
   } as unknown as Catalog
 }
 
 /** RegisterData in memory: prices orders with `priceOrder`, records every call. */
-export function fakeData(catalog = cafeCatalog(), opts: { cardTerminal?: boolean } = {}) {
+export function fakeData(
+  catalog = cafeCatalog(),
+  opts: {
+    paymentTypes?: { name: string; method: 'CARD' | 'OTHER'; requireReference?: boolean }[]
+  } = {},
+) {
+  catalog.paymentTypes = (opts.paymentTypes ?? [{ name: 'Card', method: 'CARD' }]).map((t, i) => ({
+    id: id(),
+    name: t.name,
+    method: t.method,
+    requireReference: t.requireReference ?? false,
+    position: i,
+    archivedAt: null,
+    createdAt: now(),
+    updatedAt: now(),
+  }))
   const orders = new Map<string, Order>()
   const calls: string[] = []
   let number = 0
@@ -179,7 +195,6 @@ export function fakeData(catalog = cafeCatalog(), opts: { cardTerminal?: boolean
 
   const data: RegisterData = {
     key: 'fake',
-    cardTerminal: opts.cardTerminal ?? true,
     async loadCatalog() {
       return catalog
     },
@@ -238,14 +253,19 @@ export function fakeData(catalog = cafeCatalog(), opts: { cardTerminal?: boolean
       return save(reprice({ ...o, lines: [...o.lines, ...toLines(lines)] } as Order))
     },
     async pay(order, tender: Tender) {
-      calls.push(`pay:${tender.method}:${tender.amountMinor}:${tender.tipMinor}`)
+      calls.push(
+        `pay:${tender.method}:${tender.amountMinor}:${tender.tipMinor}${tender.reference ? `:${tender.reference}` : ''}`,
+      )
+      const type = catalog.paymentTypes.find((t) => t.id === tender.paymentTypeId)
       const o = get(order.id)
       if (tender.amountMinor > o.balanceDueMinor) throw new Error('More than the balance due')
       const payment = {
         id: tender.id,
         orderId: o.id,
         method: tender.method,
-        provider: tender.method === 'CARD' ? 'external' : null,
+        provider: type ? 'external' : null,
+        paymentTypeId: type?.id ?? null,
+        label: type?.name ?? 'Cash',
         status: 'SUCCESS',
         amountMinor: tender.amountMinor,
         tipMinor: tender.tipMinor,

@@ -31,6 +31,7 @@ import type { TenantContext, TenantTx } from '../types.js'
 import { assertStoreAccess, storeFilter } from './access.js'
 import { audit } from './audit.js'
 import { accountFor, moduleOf } from './payment-modules.js'
+import { paymentTypeFor } from './payment-types.js'
 
 // ── errors ──────────────────────────────────────────────────────────────────
 
@@ -119,9 +120,31 @@ const paymentSelect = {
   expiresAt: true,
   payer: true,
   reference: true,
+  paymentTypeId: true,
+  paymentType: { select: { name: true } },
   createdAt: true,
   updatedAt: true,
 } satisfies Prisma.PaymentSelect
+
+const METHOD_LABEL: Record<string, string> = {
+  CASH: 'Cash',
+  CARD: 'Card',
+  CRYPTO: 'Crypto',
+  OTHER: 'Other',
+}
+
+/** How a payment is shown: "Cash", its payment type's name, or its payment module's label. */
+export function paymentLabel(
+  ctx: Pick<TenantContext, 'payments'>,
+  p: { method: string; provider: string | null; paymentType: { name: string } | null },
+) {
+  if (p.method === 'CASH') return 'Cash'
+  if (p.paymentType) return p.paymentType.name
+  const method = METHOD_LABEL[p.method] ?? p.method
+  if (p.provider === EXTERNAL_PROVIDER) return `${method} (outside Tala)`
+  if (p.provider) return ctx.payments.find((a) => a.id === p.provider)?.label ?? p.provider
+  return method
+}
 
 const refundSelect = {
   id: true,
@@ -175,7 +198,10 @@ export async function loadOrder(ctx: TenantContext, tx: Pick<TenantTx, 'order'>,
   const order = withBalance(row)
   return {
     ...order,
-    payments: order.payments.map(({ refunds, ...p }) => p),
+    payments: order.payments.map(({ refunds, paymentType, ...p }) => ({
+      ...p,
+      label: paymentLabel(ctx, { ...p, paymentType }),
+    })),
     refunds: order.payments.flatMap((p) => p.refunds),
   }
 }
@@ -971,14 +997,20 @@ export async function recordByHand(
     failureReason: 'Confirmed by hand',
     canceled: true,
   })
-  const { order } = await createPayment(ctx, orderId, {
-    id: uuidv7(),
-    method: found.row.method,
-    amountMinor: found.row.amountMinor,
-    tipMinor: found.row.tipMinor,
-    external: true,
-    reference,
-  })
+  const { order } = await createPayment(
+    ctx,
+    orderId,
+    {
+      id: uuidv7(),
+      method: found.row.method,
+      amountMinor: found.row.amountMinor,
+      tipMinor: found.row.tipMinor,
+      external: true,
+      reference,
+    },
+    // Not the business's card terminal: it stays "Card (outside Tala)", with the reference.
+    { defaultType: false },
+  )
   await ctx.db.$transaction((tx) =>
     audit(tx, ctx.tenantId, {
       actor: ctx.actor,
@@ -1078,7 +1110,12 @@ export async function cancelPayment(ctx: TenantContext, orderId: string, payment
  * their adapter: the payment is recorded `PENDING` (reserving its amount against the balance),
  * the adapter is called outside the transaction, and the outcome is stored.
  */
-export async function createPayment(ctx: TenantContext, id: string, input: CreatePayment) {
+export async function createPayment(
+  ctx: TenantContext,
+  id: string,
+  input: CreatePayment,
+  { defaultType = true } = {},
+) {
   const paymentId = input.id ?? uuidv7()
   if (
     input.id &&
@@ -1090,9 +1127,25 @@ export async function createPayment(ctx: TenantContext, id: string, input: Creat
   ) {
     return { order: await loadOrder(ctx, ctx.db, id), created: false }
   }
+  // A payment type (the business's card terminal, a transfer) is an external payment of its method.
+  let type: { id: string; name: string; method: string } | null = input.paymentTypeId
+    ? await paymentTypeFor(ctx, input.paymentTypeId, input.reference)
+    : null
+  if (type && input.method !== type.method) {
+    throw invalid(`"${type.name}" takes ${type.method} payments`)
+  }
+  const external = input.external || type !== null
+  // Older registers record card terminals without a type: file them under the matching one.
+  if (external && !type && defaultType && input.method !== 'CASH') {
+    type = await ctx.db.paymentType.findFirst({
+      where: { method: input.method, archivedAt: null },
+      orderBy: [{ position: 'asc' }, { id: 'asc' }],
+      select: { id: true, name: true, method: true },
+    })
+  }
   // Cash and externally charged payments are recorded as they are; others go through an adapter.
   const adapter =
-    input.method === 'CASH' || input.external ? null : adapterFor(ctx, input.method, input.provider)
+    input.method === 'CASH' || external ? null : adapterFor(ctx, input.method, input.provider)
   let account: PaymentAccountContext | null = null
   let checkout: { token: string; expiresAt: Date } | null = null
   if (adapter) {
@@ -1122,7 +1175,7 @@ export async function createPayment(ctx: TenantContext, id: string, input: Creat
         tenantId: ctx.tenantId,
         orderId: id,
         method: input.method,
-        provider: adapter?.id ?? (input.external ? EXTERNAL_PROVIDER : null),
+        provider: adapter?.id ?? (external ? EXTERNAL_PROVIDER : null),
         terminalId: ctx.terminal?.id ?? null,
         status: adapter ? 'PENDING' : 'SUCCESS',
         amountMinor: input.amountMinor,
@@ -1130,7 +1183,8 @@ export async function createPayment(ctx: TenantContext, id: string, input: Creat
         currency: locked.currency,
         checkoutToken: checkout?.token ?? null,
         expiresAt: checkout?.expiresAt ?? null,
-        reference: input.external ? (input.reference ?? null) : null,
+        reference: external ? (input.reference ?? null) : null,
+        paymentTypeId: type?.id ?? null,
       },
     })
     if (adapter) return locked

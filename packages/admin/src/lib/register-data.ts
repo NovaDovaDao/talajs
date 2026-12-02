@@ -4,6 +4,7 @@ import type {
   ModifierGroup,
   Order,
   OrderHeader,
+  PaymentType,
   SalesReport,
   Store,
   StoreItem,
@@ -54,9 +55,8 @@ export function useOnlineRegisterData(
     }
     return {
       key: `${tenant.tenantId}:${store.id}`,
-      cardTerminal: true,
       async loadCatalog() {
-        const [current, items, modifierGroups, categories, taxRates, storeItems] =
+        const [current, items, modifierGroups, categories, taxRates, storeItems, paymentTypes] =
           await Promise.all([
             api.get<Store>(path(`/stores/${store.id}`)),
             all<Item>(api, path('/items')),
@@ -64,6 +64,7 @@ export function useOnlineRegisterData(
             all<Category>(api, path('/categories')),
             all<TaxRate>(api, path('/tax-rates'), { includeArchived: true }),
             api.get<{ data: StoreItem[] }>(path(`/stores/${store.id}/items`)),
+            all<PaymentType>(api, path('/payment-types')),
           ])
         return {
           store: current,
@@ -72,6 +73,7 @@ export function useOnlineRegisterData(
           categories,
           taxRates,
           storeItems: storeItems.data,
+          paymentTypes,
         }
       },
       async loadFavourites() {
@@ -124,9 +126,12 @@ export function useOnlineRegisterData(
             amountMinor: tender.amountMinor,
             tipMinor: tender.tipMinor,
             expectedVersion: order.version,
-            // Cards are charged on the business's own terminal and recorded here.
-            ...(tender.method === 'CARD'
-              ? { external: true, ...(tender.reference ? { reference: tender.reference } : {}) }
+            // The business's payment types (its card terminal, a transfer) are recorded here.
+            ...(tender.paymentTypeId
+              ? {
+                  paymentTypeId: tender.paymentTypeId,
+                  ...(tender.reference ? { reference: tender.reference } : {}),
+                }
               : {}),
           }),
         ),

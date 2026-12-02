@@ -1,13 +1,15 @@
-import type {
-  ModifierUsage,
-  ModifierUsageQuery,
-  ReportQuery,
-  SalesReport,
-  SalesReportQuery,
+import {
+  EXTERNAL_PROVIDER,
+  type ModifierUsage,
+  type ModifierUsageQuery,
+  type ReportQuery,
+  type SalesReport,
+  type SalesReportQuery,
 } from '@talajs/contracts'
 import { HttpError, notFound } from '../errors.js'
 import type { TenantContext } from '../types.js'
 import { assertStoreAccess } from './access.js'
+import { paymentLabel } from './orders.js'
 
 const MAX_DAYS = 366
 
@@ -96,18 +98,51 @@ export async function salesReport(ctx: TenantContext, q: SalesReportQuery): Prom
         AND o.completed_at < ((${p.hi}::date + 1)::timestamp AT TIME ZONE ${p.tz})
       GROUP BY 1, 2 ORDER BY "amountMinor" DESC, label`
   } else {
-    rows = await db.$queryRaw<SalesReport['rows']>`
-      SELECT pay.method::text AS key, pay.method::text AS label,
+    // One row per way of paying: cash, each payment type (the card terminal, a transfer), each
+    // payment module (Wompi, USDC), and anything else taken outside Tala, by method.
+    const raw = await db.$queryRaw<
+      {
+        method: string
+        provider: string | null
+        typeId: string | null
+        typeName: string | null
+        count: number
+        amountMinor: number
+        tipMinor: number
+      }[]
+    >`
+      SELECT pay.method::text AS method, pay.provider, pay.payment_type_id::text AS "typeId",
+             pt.name AS "typeName",
              count(*)::int AS count,
              sum(pay.amount_minor)::int AS "amountMinor",
              sum(pay.tip_minor)::int AS "tipMinor"
       FROM tala.payment pay
       JOIN tala."order" o ON o.tenant_id = pay.tenant_id AND o.id = pay.order_id
+      LEFT JOIN tala.payment_type pt ON pt.tenant_id = pay.tenant_id AND pt.id = pay.payment_type_id
       WHERE pay.tenant_id = ${p.tenantId}::uuid AND o.store_id = ${p.storeId}::uuid
         AND pay.status = 'SUCCESS' AND o.status = 'COMPLETED'
         AND o.completed_at >= (${p.lo}::timestamp AT TIME ZONE ${p.tz})
         AND o.completed_at < ((${p.hi}::date + 1)::timestamp AT TIME ZONE ${p.tz})
-      GROUP BY 1, 2 ORDER BY "amountMinor" DESC`
+      GROUP BY 1, 2, 3, 4 ORDER BY "amountMinor" DESC`
+    rows = raw.map((r) => ({
+      key:
+        r.method === 'CASH'
+          ? 'CASH'
+          : r.typeId
+            ? `type:${r.typeId}`
+            : r.provider && r.provider !== EXTERNAL_PROVIDER
+              ? `provider:${r.provider}`
+              : `${r.method}:external`,
+      label: paymentLabel(ctx, {
+        method: r.method,
+        provider: r.provider,
+        paymentType: r.typeName ? { name: r.typeName } : null,
+      }),
+      count: r.count,
+      amountMinor: r.amountMinor,
+      tipMinor: r.tipMinor,
+    }))
+    rows.sort((a, b) => b.amountMinor - a.amountMinor || a.label.localeCompare(b.label))
   }
 
   return {

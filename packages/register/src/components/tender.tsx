@@ -1,14 +1,14 @@
-import type { Order } from '@talajs/contracts'
+import type { Order, PaymentType } from '@talajs/contracts'
 import { Button } from '@talajs/ui/components/button'
 import { Input } from '@talajs/ui/components/input'
-import { ArrowLeft, Banknote, CreditCard } from 'lucide-react'
+import { ArrowLeft, Banknote, CreditCard, HandCoins } from 'lucide-react'
 import { useId, useState } from 'react'
 import type { ExtraTender, RegisterData, Tender } from '../data'
 import { cashSuggestions, money } from '../money'
 import { MoneyField } from './money-field'
 import { Panel } from './panel'
 
-type Step = 'choose' | 'cash' | 'card'
+type Step = 'choose' | 'cash' | PaymentType
 
 export interface Paid {
   order: Order
@@ -24,6 +24,7 @@ export interface Paid {
 export function TenderSheet({
   order: initial,
   data,
+  paymentTypes,
   extras = [],
   onPaid,
   onClose,
@@ -31,6 +32,8 @@ export function TenderSheet({
 }: {
   order: Order
   data: RegisterData
+  /** The business's payment types, offered after Cash. */
+  paymentTypes: PaymentType[]
   extras?: ExtraTender[]
   onPaid: (paid: Paid) => void
   /** Closed with the order still open (some or nothing paid). */
@@ -66,21 +69,28 @@ export function TenderSheet({
     setStep('choose')
   }
 
-  const pay = async (method: Tender['method']) => {
-    if (!validAmount || (change !== null && change < 0)) return
+  const type = typeof step === 'object' ? step : null
+  const needsReference = type?.requireReference === true && !reference.trim()
+
+  const pay = async () => {
+    if (!validAmount || (change !== null && change < 0) || needsReference) return
     setBusy(true)
     try {
-      const next = await data.pay(order, {
-        id: crypto.randomUUID(),
-        method,
-        amountMinor: towards,
-        tipMinor: tip ?? 0,
-        ...(method === 'CARD' && reference.trim() ? { reference: reference.trim() } : {}),
-      })
+      const tender: Tender = type
+        ? {
+            id: crypto.randomUUID(),
+            method: type.method,
+            paymentTypeId: type.id,
+            amountMinor: towards,
+            tipMinor: tip ?? 0,
+            ...(reference.trim() ? { reference: reference.trim() } : {}),
+          }
+        : { id: crypto.randomUUID(), method: 'CASH', amountMinor: towards, tipMinor: tip ?? 0 }
+      const next = await data.pay(order, tender)
       after(
         next,
-        method === 'CASH' && change !== null ? change : 0,
-        `${money(towards, currency)} ${method === 'CASH' ? 'cash' : 'card'} taken`,
+        !type && change !== null ? change : 0,
+        `${money(towards, currency)} ${type ? type.name : 'cash'} taken`,
       )
     } catch (error) {
       onError(error)
@@ -162,7 +172,7 @@ export function TenderSheet({
             >
               <ArrowLeft />
             </Button>
-            {step === 'cash' ? 'Cash' : 'Card'}
+            {type ? type.name : 'Cash'}
           </span>
         )
       }
@@ -172,18 +182,20 @@ export function TenderSheet({
             size="touch"
             className="w-full"
             disabled={busy || !validAmount || (change !== null && change < 0)}
-            onClick={() => pay('CASH')}
+            onClick={pay}
           >
             Take {money(owed, currency)} cash
           </Button>
-        ) : step === 'card' ? (
+        ) : type ? (
           <Button
             size="touch"
             className="w-full"
-            disabled={busy || !validAmount}
-            onClick={() => pay('CARD')}
+            disabled={busy || !validAmount || needsReference}
+            onClick={pay}
           >
-            Approved on the terminal · {money(owed, currency)}
+            {type.method === 'CARD'
+              ? `Approved on the terminal · ${money(owed, currency)}`
+              : `Record ${money(owed, currency)} ${type.name}`}
           </Button>
         ) : undefined
       }
@@ -206,16 +218,17 @@ export function TenderSheet({
             >
               <Banknote /> Cash
             </Button>
-            {data.cardTerminal && (
+            {paymentTypes.map((t) => (
               <Button
+                key={t.id}
                 size="touch"
                 variant="outline"
                 className="h-14 justify-start"
-                onClick={() => setStep('card')}
+                onClick={() => setStep(t)}
               >
-                <CreditCard /> Card
+                {t.method === 'CARD' ? <CreditCard /> : <HandCoins />} {t.name}
               </Button>
-            )}
+            ))}
             {extras.map((x) => (
               <Button
                 key={x.id}
@@ -277,11 +290,12 @@ export function TenderSheet({
           </>
         )}
 
-        {step === 'card' && (
+        {type && (
           <>
             <p className="text-sm text-muted-foreground">
-              Charge {money(owed, currency)} on the card terminal, then record it here once it's
-              approved.
+              {type.method === 'CARD'
+                ? `Charge ${money(owed, currency)} on the card terminal, then record it here once it's approved.`
+                : `Take ${money(owed, currency)} by ${type.name}, then record it here.`}
             </p>
             {amountField}
             <MoneyField
@@ -293,7 +307,8 @@ export function TenderSheet({
             />
             <div className="flex flex-col gap-1.5">
               <label htmlFor={refId} className="text-sm font-medium">
-                Approval code or last digits (optional)
+                {type.method === 'CARD' ? 'Approval code or last digits' : 'Reference'}
+                {type.requireReference ? '' : ' (optional)'}
               </label>
               <Input
                 id={refId}

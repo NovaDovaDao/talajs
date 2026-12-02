@@ -141,7 +141,13 @@ async function sendReceipt<E>(
       payments: {
         where: { status: 'SUCCESS' },
         orderBy: { id: 'asc' },
-        select: { method: true, amountMinor: true, tipMinor: true },
+        select: {
+          method: true,
+          provider: true,
+          amountMinor: true,
+          tipMinor: true,
+          paymentType: { select: { name: true } },
+        },
       },
     },
   })
@@ -155,7 +161,13 @@ async function sendReceipt<E>(
     tenantName: tenant.name,
     storeName: store.name,
     timezone: store.timezone,
-    order: rest,
+    order: {
+      ...rest,
+      payments: rest.payments.map(({ provider, paymentType, ...p }) => ({
+        ...p,
+        label: receiptLabel(p.method, provider, paymentType?.name ?? null),
+      })),
+    },
   })
   await mailer.send({
     to,
@@ -166,6 +178,16 @@ async function sendReceipt<E>(
     where: { id: orderId, receiptSentAt: null },
     data: { receiptSentAt: new Date() },
   })
+}
+
+const titled = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase()
+
+/** "Cash", the payment type's name, or the provider's id ("Wompi"); the consumer has no adapters. */
+function receiptLabel(method: string, provider: string | null, typeName: string | null) {
+  if (method === 'CASH') return 'Cash'
+  if (typeName) return typeName
+  if (provider && provider !== 'external') return titled(provider.split('-')[0] ?? provider)
+  return titled(method)
 }
 
 export interface RedeliverOptions {

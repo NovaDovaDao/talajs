@@ -1,6 +1,6 @@
 # Payments
 
-Cash is built in. Other methods come from **payment modules**: adapters you add to `createTalaApp({ payments })`, which each business then connects in the admin under **Payments**. The modules so far are [`@talajs/usdc`](../packages/usdc) (USDC on Base, gas-free for customers) and [`@talajs/wompi`](../packages/wompi) (card payments on a Wompi payment link, El Salvador). A card terminal that isn't connected to Tala needs no module: the register's **Card** records the payment with its approval code. Design and the provider research behind it: [`docs/design/payments.md`](design/payments.md).
+Cash is built in. Other methods come from **payment modules**: adapters you add to `createTalaApp({ payments })`, which each business then connects in the admin under **Payments**. The modules so far are [`@talajs/usdc`](../packages/usdc) (USDC on Base, gas-free for customers) and [`@talajs/wompi`](../packages/wompi) (card payments on a Wompi payment link, El Salvador). Money taken outside Tala needs no module: see **Payment types** below. Design and the provider research behind it: [`docs/design/payments.md`](design/payments.md).
 
 ## For the deployment
 
@@ -18,6 +18,14 @@ Cash is built in. Other methods come from **payment modules**: adapters you add 
 4. Serve the admin. The customer's checkout page is `<admin>/pay/<token>`, so it must be reachable without signing in. Don't put Cloudflare Access in front of it.
 
 `examples/worker` does all of this, on Base Sepolia by default (`USDC_NETWORK`).
+
+## Payment types (no module needed)
+
+The ways a business takes money **outside Tala**: its own card terminal, a bank transfer, a voucher. Each business lists them under **Payments → At the register**; every business starts with **Card**.
+- At the register, after **Cash**, each type is a button. The cashier charges it outside Tala, then records it, optionally with a reference (an approval code, a transfer number). A type can require the reference.
+- Payments show the type's name on the order, the receipt and the **sales by payment method** report, where each type, each payment module and cash is its own line.
+- Rename or archive a type any time; past payments follow the new name. Only owners change them.
+- API: `GET/POST/PATCH/DELETE /payment-types`, and `paymentTypeId` (plus `reference`) on `POST /orders/{id}/payments`. Every payment has a `label` for showing it.
 
 ## For a business (in the admin)
 
@@ -39,11 +47,11 @@ The page shows both balances, warns when ETH for fees runs low, and can withdraw
 
 **Wompi** works the same way: the QR code opens Wompi's payment page, where the customer pays by card. Managers can **confirm by hand** a payment they can see in the Wompi panel when its confirmation doesn't arrive.
 
-**Card** (your own terminal): charge it on the terminal, then **Approved on the terminal**, optionally with the approval code.
+**Card**, or any other payment type: charge it on your terminal (or take the transfer), then **Approved on the terminal** (or **Record**), with a reference when it's needed.
 
 ## Refunds
 
-- **Cash, Card (your terminal), Wompi:** make the refund there (the drawer, the terminal, the Wompi panel), then record it in Tala. Wompi has no refund API.
+- **Cash, payment types, Wompi:** make the refund there (the drawer, the terminal, the Wompi panel), then record it in Tala. Wompi has no refund API.
 - **USDC:** refunds go from the operator wallet back to the wallet that paid. If it doesn't hold enough USDC, the refund fails with a message naming the shortfall and the address to fund. It's recorded as failed, so you can try again once funded.
 
 ## Writing a payment module

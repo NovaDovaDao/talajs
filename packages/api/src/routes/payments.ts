@@ -1,12 +1,15 @@
 import { createRoute } from '@hono/zod-openapi'
 import {
   CheckoutView,
+  CreatePaymentType,
   Order,
   PaymentModule,
   PaymentModuleAction,
+  PaymentType,
   SetupPaymentModule,
   SubmitCheckout,
   TenantParams,
+  UpdatePaymentType,
 } from '@talajs/contracts'
 import { z } from 'zod'
 import { checkoutContext, findCheckout, submitCheckout, viewCheckout } from '../domain/checkout.js'
@@ -18,11 +21,13 @@ import {
   runModuleAction,
   setupModule,
 } from '../domain/payment-modules.js'
+import * as paymentTypes from '../domain/payment-types.js'
 import { HttpError } from '../errors.js'
 import {
   errorResponses,
   json,
   jsonBody,
+  registerCrud,
   send,
   type TalaApp,
   tenantOf,
@@ -142,6 +147,23 @@ export function registerCheckoutRoutes<E>(app: TalaApp<E>, services: PaymentServ
 
 export function registerPaymentRoutes<E>(app: TalaApp<E>) {
   const tags = ['Payments']
+
+  registerCrud(app, {
+    tag: 'Payments',
+    path: '/payment-types',
+    noun: 'payment type',
+    item: PaymentType,
+    create: CreatePaymentType,
+    update: UpdatePaymentType,
+    writeRole: 'OWNER',
+    handlers: {
+      list: paymentTypes.listPaymentTypes,
+      get: paymentTypes.getPaymentType,
+      create: paymentTypes.createPaymentType,
+      update: paymentTypes.updatePaymentType,
+      archive: paymentTypes.setPaymentTypeArchived,
+    },
+  })
   const Modules = z.object({ data: z.array(PaymentModule) })
 
   app.openapi(

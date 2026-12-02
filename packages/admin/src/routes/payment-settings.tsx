@@ -1,4 +1,4 @@
-import type { PaymentModule } from '@talajs/contracts'
+import type { PaymentModule, PaymentType } from '@talajs/contracts'
 import { Badge } from '@talajs/ui/components/badge'
 import { Button } from '@talajs/ui/components/button'
 import {
@@ -10,15 +10,25 @@ import {
 } from '@talajs/ui/components/card'
 import { Field, FieldDescription, FieldLabel } from '@talajs/ui/components/field'
 import { Input } from '@talajs/ui/components/input'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@talajs/ui/components/select'
+import { Switch } from '@talajs/ui/components/switch'
 import { useQueryClient } from '@tanstack/react-query'
-import { Copy, ExternalLink, RefreshCw } from 'lucide-react'
+import { Copy, ExternalLink, Pencil, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
+import { ArchiveButton, ArchivedBadge } from '@/components/archive'
 import { Confirm } from '@/components/confirm'
+import { FormDialog } from '@/components/form-dialog'
 import { PageBody, PageHeader } from '@/components/page'
-import { EmptyState, ErrorState, Loading } from '@/components/states'
+import { ErrorState, Loading } from '@/components/states'
 import { usePaymentModules } from '@/lib/payments'
-import { useAction } from '@/lib/queries'
+import { useAction, useAll } from '@/lib/queries'
 import { useTenant } from '@/lib/session'
 
 const STATUS: Record<
@@ -338,21 +348,195 @@ function WompiModule({ module }: { module: PaymentModule }) {
   )
 }
 
+const KIND: Record<PaymentType['method'], string> = {
+  CARD: 'Card',
+  CRYPTO: 'Crypto',
+  OTHER: 'Other',
+}
+
+/** The business's own ways of taking money outside Tala, offered at the register after Cash. */
+function PaymentTypes() {
+  const tenant = useTenant()
+  const owner = tenant.role === 'OWNER'
+  const types = useAll<PaymentType>('/payment-types', { includeArchived: true })
+  const [name, setName] = useState('')
+  // "Card" usually exists already; new entries are more often transfers or vouchers.
+  const [method, setMethod] = useState<PaymentType['method']>('OTHER')
+  const [requireReference, setRequireReference] = useState(false)
+  const create = useAction(
+    (_: void, { api, tenant }) =>
+      api.post(tenant.path('/payment-types'), { name: name.trim(), method, requireReference }),
+    { success: 'Added' },
+  )
+  const update = useAction(
+    (v: { id: string; body: Partial<PaymentType> }, { api, tenant }) =>
+      api.patch(tenant.path(`/payment-types/${v.id}`), v.body),
+    { success: 'Saved' },
+  )
+  const sorted = [...(types.data ?? [])].sort(
+    (a, b) =>
+      Number(!!a.archivedAt) - Number(!!b.archivedAt) ||
+      a.position - b.position ||
+      a.name.localeCompare(b.name),
+  )
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>At the register</CardTitle>
+        <CardDescription>
+          Cash, then these: the ways you take money outside Tala, such as your own card terminal or
+          a bank transfer. The cashier picks one when charging, and reports show each separately.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        {types.isPending ? (
+          <Loading rows={2} />
+        ) : types.error ? (
+          <ErrorState error={types.error} retry={() => types.refetch()} />
+        ) : (
+          <ul className="flex flex-col divide-y rounded-md border">
+            {sorted.map((t) => (
+              <li key={t.id} className="flex flex-wrap items-center gap-3 p-3">
+                <div className="min-w-0 flex-1">
+                  <div className="font-medium">
+                    {t.name} <ArchivedBadge archivedAt={t.archivedAt} />
+                  </div>
+                  <div className="text-xs text-muted-foreground">{KIND[t.method]}</div>
+                </div>
+                {owner && !t.archivedAt && (
+                  <>
+                    <label className="flex items-center gap-2 text-sm">
+                      <Switch
+                        checked={t.requireReference}
+                        onCheckedChange={(v) =>
+                          update.mutate({ id: t.id, body: { requireReference: v } })
+                        }
+                      />
+                      Reference required
+                    </label>
+                    <RenameType type={t} />
+                  </>
+                )}
+                {owner && (
+                  <ArchiveButton
+                    path={`/payment-types/${t.id}`}
+                    archivedAt={t.archivedAt}
+                    noun={t.name}
+                  />
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {owner ? (
+          <form
+            className="flex flex-wrap items-end gap-2"
+            onSubmit={(e) => {
+              e.preventDefault()
+              create.mutate(undefined, {
+                onSuccess: () => {
+                  setName('')
+                  setRequireReference(false)
+                },
+              })
+            }}
+          >
+            <Field className="w-56">
+              <FieldLabel htmlFor="pt-name">Add a way to pay</FieldLabel>
+              <Input
+                id="pt-name"
+                value={name}
+                maxLength={60}
+                placeholder="Bank transfer"
+                onChange={(e) => setName(e.target.value)}
+              />
+            </Field>
+            <Field className="w-36">
+              <FieldLabel>Kind</FieldLabel>
+              <Select value={method} onValueChange={(v) => setMethod(v as PaymentType['method'])}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="CARD">Card</SelectItem>
+                  <SelectItem value="OTHER">Other</SelectItem>
+                </SelectContent>
+              </Select>
+            </Field>
+            <label className="flex h-8 items-center gap-2 text-sm">
+              <Switch checked={requireReference} onCheckedChange={setRequireReference} />
+              Reference required
+            </label>
+            <Button type="submit" disabled={!name.trim() || create.isPending}>
+              Add
+            </Button>
+          </form>
+        ) : (
+          <p className="text-sm text-muted-foreground">Only owners can change these.</p>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+function RenameType({ type }: { type: PaymentType }) {
+  const [name, setName] = useState(type.name)
+  const save = useAction(
+    (_: void, { api, tenant }) =>
+      api.patch(tenant.path(`/payment-types/${type.id}`), { name: name.trim() }),
+    { success: 'Renamed' },
+  )
+  return (
+    <FormDialog
+      trigger={
+        <Button size="sm" variant="ghost">
+          <Pencil /> Rename
+        </Button>
+      }
+      title={`Rename ${type.name}`}
+      description="Past payments show the new name too."
+      onOpen={() => setName(type.name)}
+      pending={save.isPending}
+      disabled={!name.trim()}
+      onSubmit={() =>
+        save
+          .mutateAsync()
+          .then(() => true)
+          .catch(() => false)
+      }
+    >
+      <Field>
+        <FieldLabel htmlFor={`pt-rename-${type.id}`}>Name</FieldLabel>
+        <Input
+          id={`pt-rename-${type.id}`}
+          value={name}
+          maxLength={60}
+          onChange={(e) => setName(e.target.value)}
+        />
+      </Field>
+    </FormDialog>
+  )
+}
+
 export function PaymentSettings() {
   const modules = usePaymentModules()
   return (
     <>
-      <PageHeader title="Payments" description="Ways customers can pay, besides cash." />
+      <PageHeader
+        title="Payments"
+        description="How customers can pay: at the register, and through payment modules."
+      />
       <PageBody className="max-w-3xl">
+        <PaymentTypes />
         {modules.isPending ? (
           <Loading />
         ) : modules.error ? (
           <ErrorState error={modules.error} retry={() => modules.refetch()} />
         ) : modules.data.length === 0 ? (
-          <EmptyState
-            title="Cash only"
-            description="This deployment has no payment modules configured (see @talajs/usdc and @talajs/wompi)."
-          />
+          <p className="text-sm text-muted-foreground">
+            No payment modules (QR payments such as Wompi or USDC) are configured in this
+            deployment.
+          </p>
         ) : (
           modules.data.map((m) =>
             m.provider === 'usdc-base' ? (
