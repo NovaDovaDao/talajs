@@ -4,6 +4,7 @@ import type {
   ModifierGroup,
   Order,
   OrderHeader,
+  PaymentType,
   Store,
   StoreItem,
   TaxRate,
@@ -20,6 +21,11 @@ export interface Catalog {
   taxRates: TaxRate[]
   /** Per-store availability and price overrides. */
   storeItems: StoreItem[]
+  /**
+   * The business's ways of taking money outside Tala (its card terminal, a transfer), offered
+   * after Cash. Archived ones are left out.
+   */
+  paymentTypes: PaymentType[]
 }
 
 /** A cart line as the register sends it. Ids are made on the device, so retries never double. */
@@ -31,13 +37,15 @@ export interface LineInput {
   note?: string
 }
 
-/** A payment taken at the counter. */
+/** A payment taken at the counter: cash, or one of the business's payment types. */
 export interface Tender {
   id: string
-  method: 'CASH' | 'CARD'
+  method: 'CASH' | PaymentType['method']
   amountMinor: number
   tipMinor: number
-  /** Card payments on a terminal outside Tala: its approval code or last digits. */
+  /** Taken as this payment type (the card terminal, a transfer). Absent for cash. */
+  paymentTypeId?: string
+  /** For a payment type: the approval code, last digits, transfer number. */
   reference?: string
 }
 
@@ -61,8 +69,6 @@ export interface RegisterData {
   pay(order: Order, tender: Tender): Promise<Order>
   /** Close a fully paid order. */
   complete(order: Order): Promise<Order>
-  /** Offer "Card" for payments taken on a card terminal that isn't connected to Tala. */
-  cardTerminal: boolean
 }
 
 /** Another way to pay that the host app provides (e.g. a QR code checkout). Online only. */

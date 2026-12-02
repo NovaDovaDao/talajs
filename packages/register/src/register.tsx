@@ -83,6 +83,13 @@ export function Register({
     staleTime: 10 * 60_000,
   })
   const index = useCatalogIndex(catalog.data)
+  const paymentTypes = useMemo(
+    () =>
+      (catalog.data?.paymentTypes ?? [])
+        .filter((t) => !t.archivedAt)
+        .sort((a, b) => a.position - b.position || a.name.localeCompare(b.name)),
+    [catalog.data],
+  )
   const cart = useCart(catalog.data, index)
 
   const [category, setCategory] = useState(ALL)
@@ -385,6 +392,7 @@ export function Register({
         <TenderSheet
           order={charging}
           data={data}
+          paymentTypes={paymentTypes}
           extras={extraTenders}
           onError={fail}
           onPaid={(paid) => void finish(paid)}

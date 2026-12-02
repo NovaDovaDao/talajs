@@ -16,7 +16,7 @@ let host: HTMLElement | null = null
 
 async function mount(
   [width, height]: readonly [number, number],
-  opts?: { cardTerminal?: boolean },
+  opts?: Parameters<typeof fakeData>[1],
 ) {
   await page.viewport(width, height)
   const fake = fakeData(undefined, opts)
@@ -215,12 +215,25 @@ describe('payment', () => {
     await vi.waitFor(() => expect(total().textContent).toBe('$0.00'))
   })
 
-  it('offers Card only with a card terminal', async () => {
-    await mount(TABLET, { cardTerminal: false })
+  it("offers the business's own payment types, and asks for a reference when required", async () => {
+    const fake = await mount(TABLET, {
+      paymentTypes: [{ name: 'Bank transfer', method: 'OTHER', requireReference: true }],
+    })
     await userEvent.click(tile('Croissant'))
     await userEvent.click(button(/^Charge$/))
     await vi.waitFor(() => expect(button('Cash')).toBeTruthy())
-    expect(button('Card')).toBeUndefined()
+    expect(button('Card')).toBeUndefined() // this business has no card terminal
+
+    await userEvent.click(button('Bank transfer'))
+    const record = () => button(/^Record \$3\.30 Bank transfer/)
+    await vi.waitFor(() => expect(record()).toBeTruthy())
+    expect(record().disabled).toBe(true)
+    await userEvent.fill(page.getByLabelText('Reference'), 'TR-88')
+    await userEvent.click(record())
+    await vi.waitFor(() => expect(byText('span', 'Paid')).toBeTruthy())
+    expect(fake.calls[1]).toBe('pay:OTHER:330:0:TR-88')
+    // The receipt names it as the business does.
+    expect(byText('dt', 'Bank transfer')).toBeTruthy()
   })
 })
 

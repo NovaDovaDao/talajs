@@ -5,8 +5,6 @@ import type { ReactNode } from 'react'
 import { money } from '../money'
 import { Panel } from './panel'
 
-const METHOD: Record<string, string> = { CASH: 'Cash', CARD: 'Card', CRYPTO: 'Crypto' }
-
 /** After a sale: the change to hand back, what was sold and paid, and the host's actions. */
 export function ReceiptSheet({
   order,
@@ -81,7 +79,7 @@ export function ReceiptSheet({
             .filter((p) => p.status === 'SUCCESS')
             .map((p) => (
               <div key={p.id} className="col-span-2 grid grid-cols-2">
-                <dt className="text-muted-foreground">{METHOD[p.method] ?? p.method}</dt>
+                <dt className="text-muted-foreground">{p.label}</dt>
                 <dd className="text-right tabular-nums">{money(p.amountMinor + p.tipMinor, c)}</dd>
               </div>
             ))}
