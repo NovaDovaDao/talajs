@@ -2,7 +2,7 @@ import type { CheckoutView } from '@talajs/contracts'
 import { Button } from '@talajs/ui/components/button'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, Copy, Loader2, Wallet } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useParams } from 'react-router'
 import { toast } from 'sonner'
 import { ApiError } from '@/lib/api'
@@ -114,6 +114,38 @@ export function Pay() {
     )
   }
 
+  // Paid on a page the provider hosts (e.g. Wompi): send the customer there.
+  const hosted = (v.data as { redirectUrl?: unknown } | null)?.redirectUrl
+  if (typeof hosted === 'string' && /^https:\/\//.test(hosted)) {
+    return <Redirect url={hosted} business={v.businessName} total={total} />
+  }
+  // A test module without a provider behind it.
+  if ((v.data as { mock?: unknown } | null)?.mock === true) {
+    const answer = async (approve: boolean) => {
+      try {
+        const result = await api.post<CheckoutView>(`/v1/checkout/${encodeURIComponent(token)}`, {
+          data: { approve },
+        })
+        client.setQueryData(['checkout', token], result)
+      } catch (e) {
+        setError(walletError(e))
+      }
+    }
+    return (
+      <AuthPage title={v.businessName} description={`Pay ${total} (test: no money moves)`}>
+        <div className="grid grid-cols-2 gap-2">
+          <Button size="lg" onClick={() => answer(true)}>
+            Approve
+          </Button>
+          <Button size="lg" variant="outline" onClick={() => answer(false)}>
+            Decline
+          </Button>
+        </div>
+        {error && <p className="text-sm text-destructive">{error}</p>}
+      </AuthPage>
+    )
+  }
+
   const data = v.data as UsdcData
   const wallet = injected()
   const pay = async () => {
@@ -214,6 +246,23 @@ export function Pay() {
           You'll be asked to sign a payment of exactly {Number(data.amount).toFixed(2)} USDC to{' '}
           {v.businessName} ({data.payTo.slice(0, 6)}…{data.payTo.slice(-4)}). Nothing else.
         </p>
+      </div>
+    </AuthPage>
+  )
+}
+
+function Redirect({ url, business, total }: { url: string; business: string; total: string }) {
+  useEffect(() => {
+    window.location.replace(url)
+  }, [url])
+  return (
+    <AuthPage title={business} description={`Pay ${total}`}>
+      <div className="flex flex-col items-center gap-3 py-2 text-center">
+        <Loader2 className="size-6 animate-spin" />
+        <p className="text-sm text-muted-foreground">Opening the payment page…</p>
+        <Button asChild variant="outline">
+          <a href={url}>Continue to payment</a>
+        </Button>
       </div>
     </AuthPage>
   )

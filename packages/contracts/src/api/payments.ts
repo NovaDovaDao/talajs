@@ -20,6 +20,10 @@ export const PaymentModule = z
     /** Can take payments now. */
     available: z.boolean(),
     details: z.record(z.string(), z.unknown()),
+    /** Shown under the register's QR code. */
+    checkoutHint: z.string().nullable(),
+    /** Refunds are made in the provider's own dashboard; Tala only records them. */
+    refundsAtProvider: z.boolean(),
   })
   .meta({ id: 'PaymentModule' })
 export type PaymentModule = z.infer<typeof PaymentModule>

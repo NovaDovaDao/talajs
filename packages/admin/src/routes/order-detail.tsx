@@ -34,7 +34,7 @@ import { OrderStatusBadge } from '@/components/order-status'
 import { PageBody, PageHeader } from '@/components/page'
 import { ErrorState, Loading } from '@/components/states'
 import { money, when } from '@/lib/format'
-import { useCheckoutModules } from '@/lib/payments'
+import { useCheckoutModules, usePaymentModules } from '@/lib/payments'
 import { useAction, useResource } from '@/lib/queries'
 import { useTenant } from '@/lib/session'
 
@@ -54,6 +54,18 @@ function RefundDialog({ order }: { order: Order }) {
   const [lineIds, setLineIds] = useState<string[]>([])
   const [restock, setRestock] = useState(false)
   const payment = payments.find((p) => p.id === paymentId)
+  const modules = usePaymentModules()
+  const module = modules.data?.find((m) => m.provider === payment?.provider)
+  // Where the money actually goes back, for the chosen payment.
+  const where = !payment
+    ? null
+    : payment.method === 'CASH'
+      ? 'Hand the money back from the drawer; Tala records it.'
+      : payment.provider === 'external'
+        ? 'Refund it on your card terminal first; Tala records it.'
+        : module?.refundsAtProvider
+          ? `Refund it in the ${module.label} dashboard first; Tala records it.`
+          : `${module?.label ?? 'The provider'} sends it back to the customer.`
   const refund = useAction(
     async (_: void, { api, tenant }) => {
       const id = crypto.randomUUID()
@@ -83,7 +95,7 @@ function RefundDialog({ order }: { order: Order }) {
         </Button>
       }
       title="Refund"
-      description="Cash refunds are recorded at once: hand the money back from the drawer. USDC refunds are sent from the refund wallet to the customer's wallet."
+      description={where ?? undefined}
       submitLabel="Refund"
       onOpen={() => {
         const first = payments[0]
@@ -117,7 +129,10 @@ function RefundDialog({ order }: { order: Order }) {
           <SelectContent>
             {payments.map((p) => (
               <SelectItem key={p.id} value={p.id}>
-                {p.method.toLowerCase()} · {money(p.refundable, p.currency)} refundable
+                {p.method.toLowerCase()}
+                {p.provider && p.provider !== 'external' ? ` (${p.provider})` : ''}
+                {p.reference ? ` · ${p.reference}` : ''} · {money(p.refundable, p.currency)}{' '}
+                refundable
               </SelectItem>
             ))}
           </SelectContent>

@@ -1,5 +1,27 @@
 # @talajs/admin
 
+## 0.5.0
+
+### Minor Changes
+
+- 18dc85a: A register for touch screens, and card payments taken on your own card terminal.
+  
+  - **Admin Register**, rebuilt for phones up to landscape tablets:
+    - the total and Charge are always in view (a bar at the bottom on phones and portrait tablets, a column on landscape tablets), and the item grid scrolls on its own;
+    - items are added only on a deliberate tap: a scroll or a long press that starts on a tile never adds, and each add can be undone;
+    - the item sheet is sized for fingers: 48px options with prices on their own side, big buttons for short pick-one groups, and required groups must be chosen before Add;
+    - category chips in one row, search as you type, and a row of the most sold items;
+    - tabs, split tender (cash with change, card, USDC) and an on-screen receipt;
+    - **counter mode**: full screen without the admin's menus, remembered per device, keeping the screen on where the browser allows it. The Register opens with the sidebar collapsed.
+  - **External card payments:** `POST /orders/{id}/payments` with `external: true` (and an optional `reference`, such as the approval code) records a card payment taken on a terminal that isn't connected to Tala. It's stored with provider `external`; refunds of it are recorded the same way. Run `tala-db migrate` for migration `0007`.
+- 133a8cd: Wompi (El Salvador), and payment modules whose payment page the provider hosts.
+  
+  - **`@talajs/wompi`** (new): card payments on a Wompi payment link. The register shows a QR code; the customer pays by card on Wompi's page; Tala settles it from Wompi's signed webhook or by asking Wompi while the register waits. Each business connects its own App ID and API Secret under Payments (stored encrypted). Unpaid links are deactivated at expiry or cancel; a payment that arrives after a cancel goes to the review queue. A mock mode tries it without a Wompi account.
+  - **Payment adapters** can now host the payment page themselves: `checkout.start` may return the provider's id, `checkout.check` asks the provider, `checkout.cancel` closes it there, `webhook` receives notifications at `POST /v1/webhooks/{provider}`, and `submit` and `refund` are optional (without `refund`, refunds are made at the provider and recorded in Tala). `ChargeRequest` gains `description`, `ChargeResult` gains `reference`.
+  - **Registers** poll `POST /orders/{id}/payments/{paymentId}/check`; managers can `confirm-by-hand` a payment whose confirmation never arrived, recorded as an external payment and logged (`payment.confirmed_by_hand`).
+  - **`sweepCheckouts(db, { payments, encryptionKey })`**: pass the adapters so providers are asked before a checkout expires, and their pages are closed.
+  - **Payment modules** report `checkoutHint` and `refundsAtProvider`; the register's QR dialog and the refund dialog use them.
+
 ## 0.4.0
 
 ### Minor Changes

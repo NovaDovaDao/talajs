@@ -10,6 +10,7 @@
       "@talajs/auth",
       "@talajs/mcp",
       "@talajs/usdc",
+      "@talajs/wompi",
       "@talajs/admin"
     ]
   ],

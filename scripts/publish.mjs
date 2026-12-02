@@ -40,7 +40,7 @@ if (ci) {
 // Dependency order: a package is published after the packages it depends on.
 // New packages go last: nothing depends on them, so a failed first publish (no trusted
 // publisher yet, see RELEASING.md) blocks nothing.
-const order = ['contracts', 'db', 'api', 'admin', 'auth', 'mcp', 'usdc']
+const order = ['contracts', 'db', 'api', 'admin', 'auth', 'mcp', 'usdc', 'wompi']
 const out = mkdtempSync(join(tmpdir(), 'talajs-pack-'))
 const run = (cmd, args, opts = {}) =>
   execFileSync(cmd, args, { stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8', ...opts })

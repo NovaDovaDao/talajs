@@ -324,6 +324,7 @@ Verified, in `examples/worker/test/spike-db.test.ts` (inside workerd, through a 
     - **Phase 1 (0.5.0):** the admin's Register made for touch screens, on shared screens in a private `@talajs/register` package (with the shadcn components moved to a private `@talajs/ui`). The screens talk to a `RegisterData` interface: the admin implements it over REST, the POS app will over a local database and the sync outbox.
     - **Card payments on an external terminal** are recorded with `external: true` (provider `external`, an optional `reference`); refunds of them are recorded the same way. Card processors that Tala drives stay payment adapters.
     - **Phase 2:** `@talajs/pos`, a Tauri 2 app for Android tablets first, offline-first over the sync protocol. Its platform choices are researched and written down before building.
+15. **Customer display and Wompi (2026-12-01).** In three steps: (A) `@talajs/wompi`, a payment module, usable from the admin's register now; (B) a customer-facing display in `@talajs/register` behind a small channel interface (a second window over `BroadcastChannel` in the admin); (C) the POS app's LAN display server. Kept generic: card terminals are `CARD` (external), QR payments are checkouts with a provider; Wompi credentials are per business, encrypted; confirming a QR payment by hand is for managers, recorded as external and logged; a bank's static QR without an API is an uploaded image with cashier confirmation; the display URL carries a pairing key.
 11. **MCP server for merchants (2026-11-29).** A new, optional `@talajs/mcp` lets people manage their business from Claude (custom connectors) and other MCP clients, as themselves. Design: [`docs/design/mcp.md`](design/mcp.md).
     - **Sign-in:** OAuth 2.1 through `@talajs/auth`, on `@better-auth/oauth-provider`. No API keys.
     - **Scope of a connection:** each one is bound to one business and to the person's current role. Tools call the REST API in-process as the person, so there's no second permission system.
@@ -564,6 +565,12 @@ Design: [`docs/design/mcp.md`](design/mcp.md). Guide: [`docs/mcp.md`](mcp.md).
 - **Verified:** register 9 component tests in Chromium at 390×844 and 1280×800 (the total stays on screen with the items scrolled; a scroll or long press that starts on a tile never adds; required modifiers block Add; every control is at least 44px; split cash and card; tabs); api 120 tests; screenshots before and after against `wrangler dev`.
 - **Fixed during verification:** the Undo notice covered the total and Charge (notices now go to the top); sonner's Undo button was under 44px; receipts named the size of single-size items.
 
+### Wompi results (2026-12-01)
+
+- **Researched** Wompi El Salvador's API (docs.wompi.sv): OAuth client credentials (App ID, API Secret) at `id.wompi.sv`; payment links (`POST /EnlacePago`, amounts in dollars, a per-link webhook URL); `GET /EnlacePago/{id}` lists its transactions; webhooks signed with HMAC-SHA256 of the raw body under the API Secret (`wompi_hash`); test mode per business; **no refund API**.
+- **Built:** the hosted-checkout hooks in the payment core (`check`, `cancel`, `webhook`, optional `submit` and `refund`), the webhook route, register polling, confirm by hand, late payments to review; `@talajs/wompi`; the admin's Wompi card, provider-neutral QR dialog and refund guidance; the example Worker wired with a mock switch.
+- **Verified:** wompi 10 tests through the API against an in-memory Wompi (link body, signed and forged webhooks, amounts not trusted from the webhook, declines, cancel and expiry close the link, late payment to review, confirm by hand, refunds recorded, mock mode); api 120 tests.
+
 ---
 
 ## 8. Open items for the maintainer
@@ -588,6 +595,13 @@ Things only the maintainer can do. Updated at each milestone; tick them off here
 - [x] Push the initial commit to `NovaDovaDao/talajs` (2026-11-23).
 - [x] First publish: 0.1.0 of all four packages, from the maintainer's machine (2026-11-24; no provenance on this version).
 - [x] npm trusted publishing for the four packages (2026-11-24; 0.1.1 was published by GitHub Actions with provenance). The trusted publisher's Environment field must be empty.
+
+**Wompi (0.6.0)**
+- [ ] `@talajs/wompi` is a new package: its first publish is manual, then add its trusted publisher (RELEASING.md, "Adding a package").
+- [ ] Create a business in the Wompi panel (it starts in development: test payments), copy its App ID and API Secret into Tala under Payments → Wompi, and pay a test latte with a phone. CVV `111` declines.
+- [ ] Check the first real webhook arrives (Wompi must reach `https://<host>/tala/v1/webhooks/wompi`), and that the `wompi_hash` header survives anything in front of the Worker.
+- [ ] Pass the payment adapters to `sweepCheckouts` in your own Worker (the example does).
+- [ ] When ready, switch the business to production in the Wompi panel.
 
 **Register (0.5.0)**
 - [ ] After deploying: `tala-db migrate` (migration `0007`).

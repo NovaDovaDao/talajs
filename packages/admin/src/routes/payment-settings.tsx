@@ -215,6 +215,129 @@ function UsdcModule({ module }: { module: PaymentModule }) {
   )
 }
 
+/** Wompi (El Salvador): the business's own App ID and API Secret, from the Wompi panel. */
+function WompiModule({ module }: { module: PaymentModule }) {
+  const tenant = useTenant()
+  const owner = tenant.role === 'OWNER'
+  const client = useQueryClient()
+  const d = module.details as Record<string, string | undefined>
+  const [appId, setAppId] = useState(d.appId ?? '')
+  const [apiSecret, setApiSecret] = useState('')
+  const set = module.status !== 'NOT_SET_UP'
+  const refresh = () =>
+    client.invalidateQueries({ queryKey: ['t', tenant.tenantId, 'payment-modules'] })
+  const save = useAction(
+    (_: void, { api, tenant }) =>
+      api.put(tenant.path(`/payment-modules/${module.provider}`), {
+        settings: {
+          appId: appId.trim(),
+          ...(apiSecret.trim() ? { apiSecret: apiSecret.trim() } : {}),
+        },
+      }),
+    {
+      success: 'Connected to Wompi',
+      onSuccess: () => {
+        setApiSecret('')
+        void refresh()
+      },
+    },
+  )
+  const disable = useAction(
+    (_: void, { api, tenant }) => api.del(tenant.path(`/payment-modules/${module.provider}`)),
+    { success: 'Turned off', onSuccess: refresh },
+  )
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          {module.label}
+          <Badge variant={STATUS[module.status].variant}>{STATUS[module.status].label}</Badge>
+          {d.mode && d.mode !== 'production' && <Badge variant="outline">{d.mode}</Badge>}
+        </CardTitle>
+        <CardDescription>
+          Card payments on a Wompi payment link: the register shows a QR code, and the customer pays
+          by card on Wompi's page. Tala sees the payment through Wompi's notifications. Refunds are
+          made in the Wompi panel; record them in Tala too.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-5">
+        {module.message && (
+          <p
+            className={`text-sm ${module.status === 'READY' ? 'text-muted-foreground' : 'text-destructive'}`}
+          >
+            {module.message}
+          </p>
+        )}
+        {d.business && (
+          <p className="text-sm">
+            Business at Wompi: <span className="font-medium">{d.business}</span>
+          </p>
+        )}
+        {owner ? (
+          <form
+            className="flex flex-col gap-3"
+            onSubmit={(e) => {
+              e.preventDefault()
+              save.mutate()
+            }}
+          >
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field>
+                <FieldLabel htmlFor="wompi-app">App ID</FieldLabel>
+                <Input
+                  id="wompi-app"
+                  value={appId}
+                  autoComplete="off"
+                  onChange={(e) => setAppId(e.target.value)}
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="wompi-secret">API Secret</FieldLabel>
+                <Input
+                  id="wompi-secret"
+                  type="password"
+                  autoComplete="off"
+                  value={apiSecret}
+                  placeholder={set ? 'Saved. Enter a new one to replace it' : ''}
+                  onChange={(e) => setApiSecret(e.target.value)}
+                />
+              </Field>
+            </div>
+            <FieldDescription>
+              In the Wompi panel, open your business: the App ID and API Secret are under its API
+              details. The secret is stored encrypted and never shown again.
+            </FieldDescription>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="submit"
+                disabled={save.isPending || !appId.trim() || (!set && !apiSecret.trim())}
+              >
+                {set ? 'Save' : 'Connect'}
+              </Button>
+              {set && module.status !== 'DISABLED' && (
+                <Confirm
+                  trigger={
+                    <Button type="button" variant="ghost">
+                      Turn off
+                    </Button>
+                  }
+                  title="Turn off Wompi?"
+                  description="The register stops offering Wompi. Payments already made aren't affected; connect it again any time."
+                  confirmLabel="Turn off"
+                  destructive
+                  onConfirm={() => disable.mutate()}
+                />
+              )}
+            </div>
+          </form>
+        ) : (
+          <p className="text-sm text-muted-foreground">Only owners can change payment settings.</p>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
 export function PaymentSettings() {
   const modules = usePaymentModules()
   return (
@@ -228,12 +351,14 @@ export function PaymentSettings() {
         ) : modules.data.length === 0 ? (
           <EmptyState
             title="Cash only"
-            description="This deployment has no payment modules configured (see @talajs/usdc)."
+            description="This deployment has no payment modules configured (see @talajs/usdc and @talajs/wompi)."
           />
         ) : (
           modules.data.map((m) =>
             m.provider === 'usdc-base' ? (
               <UsdcModule key={m.provider} module={m} />
+            ) : m.provider === 'wompi' ? (
+              <WompiModule key={m.provider} module={m} />
             ) : (
               <Card key={m.provider}>
                 <CardHeader>

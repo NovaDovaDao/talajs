@@ -10,8 +10,9 @@ import {
 } from '@talajs/contracts'
 import { z } from 'zod'
 import { checkoutContext, findCheckout, submitCheckout, viewCheckout } from '../domain/checkout.js'
-import { cancelPayment } from '../domain/orders.js'
+import { cancelPayment, checkPayment, reconcilePayment, recordByHand } from '../domain/orders.js'
 import {
+  accountFor,
   disableModule,
   listModules,
   runModuleAction,
@@ -47,6 +48,7 @@ async function limited<E>(c: TalaContext<E>) {
 
 /** The customer's checkout page, by token. Unauthenticated: registered before the auth middleware. */
 export function registerCheckoutRoutes<E>(app: TalaApp<E>, services: PaymentServices<E>) {
+  const services_ = services
   const context = async (c: TalaContext<E>, token: string) => {
     const db = c.get('db')
     const found = await findCheckout(db, token)
@@ -90,6 +92,50 @@ export function registerCheckoutRoutes<E>(app: TalaApp<E>, services: PaymentServ
       await limited(c)
       const { ctx, found } = await context(c, c.req.valid('param').token)
       return send(c, CheckoutView, await submitCheckout(ctx, found, c.req.valid('json').data))
+    },
+  )
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: '/v1/webhooks/{provider}',
+      tags: ['Payments'],
+      summary: 'Notifications from a payment provider',
+      description:
+        "Where a payment module's provider reports payments (e.g. Wompi). The signature is checked with the business's credentials, and the notification only prompts Tala to ask the provider: its body is never trusted for amounts or outcomes. Unknown payments are acknowledged and ignored.",
+      security: [],
+      request: { params: z.object({ provider: z.string().min(1).max(64) }) },
+      responses: {
+        200: json(z.object({ ok: z.boolean() }), 'Received'),
+        ...errorResponses,
+      },
+    }),
+    async (c) => {
+      await limited(c)
+      const { provider } = c.req.valid('param')
+      const services = paymentServices(services_, c.env)
+      const adapter = services.payments.find((a) => a.id === provider)
+      if (!adapter?.webhook) throw new HttpError(404, 'not_found', 'Unknown provider')
+      const body = await c.req.text()
+      const paymentId = adapter.webhook.paymentId(body, c.req.raw.headers)
+      const db = c.get('db')
+      const payment =
+        paymentId && z.uuid().safeParse(paymentId).success
+          ? await db.client.payment.findUnique({
+              where: { id: paymentId },
+              select: { tenantId: true, provider: true },
+            })
+          : null
+      if (!payment || payment.provider !== provider) return c.json({ ok: false }, 200)
+      const ctx = checkoutContext(db, payment.tenantId, services)
+      c.set('tenant', ctx) // so events from settling are queued
+      if (
+        !(await adapter.webhook.verify(body, c.req.raw.headers, await accountFor(ctx, adapter)))
+      ) {
+        throw new HttpError(401, 'unauthenticated', 'Invalid signature')
+      }
+      await reconcilePayment(ctx, paymentId as string)
+      return c.json({ ok: true }, 200)
     },
   )
 }
@@ -186,6 +232,48 @@ export function registerPaymentRoutes<E>(app: TalaApp<E>) {
     async (c) => {
       const { id, paymentId } = c.req.valid('param')
       return send(c, Order, await cancelPayment(tenantOf(c), id, paymentId))
+    },
+  )
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: tenantPath('/orders/{id}/payments/{paymentId}/check'),
+      tags,
+      summary: 'Ask the provider about a payment waiting for the customer',
+      description:
+        'For payments completed on a page the provider hosts: the register polls this while it shows the QR code. Returns the order, with the payment settled if the provider has an outcome.',
+      request: { params: z.object({ tenantId: z.uuid(), id: z.uuid(), paymentId: z.uuid() }) },
+      responses: { 200: json(Order, 'The order'), ...errorResponses },
+    }),
+    async (c) => {
+      const { id, paymentId } = c.req.valid('param')
+      return send(c, Order, await checkPayment(tenantOf(c), id, paymentId))
+    },
+  )
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: tenantPath('/orders/{id}/payments/{paymentId}/confirm-by-hand'),
+      tags,
+      summary: 'Confirm by hand that a payment waiting for the customer was made',
+      description:
+        "Managers. When the provider's confirmation doesn't arrive but the business can see the payment (e.g. in the provider's dashboard): the checkout is closed and the amount recorded as an external payment with the reference given. Logged.",
+      request: {
+        params: z.object({ tenantId: z.uuid(), id: z.uuid(), paymentId: z.uuid() }),
+        ...jsonBody(z.object({ reference: z.string().trim().min(1).max(64) })),
+      },
+      responses: { 200: json(Order, 'The order'), ...errorResponses },
+    }),
+    async (c) => {
+      requireRole(c, 'MANAGER')
+      const { id, paymentId } = c.req.valid('param')
+      return send(
+        c,
+        Order,
+        await recordByHand(tenantOf(c), id, paymentId, c.req.valid('json').reference),
+      )
     },
   )
 }

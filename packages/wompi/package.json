@@ -1,0 +1,65 @@
+{
+  "name": "@talajs/wompi",
+  "version": "0.5.0",
+  "description": "Wompi (El Salvador) for Tala: customers scan a QR code at the register and pay by card on a Wompi payment link; webhooks settle it.",
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/NovaDovaDao/talajs/tree/main/packages/wompi#readme",
+  "bugs": {
+    "url": "https://github.com/NovaDovaDao/talajs/issues"
+  },
+  "keywords": [
+    "wompi",
+    "el-salvador",
+    "payment-links",
+    "payments",
+    "pos",
+    "cloudflare-workers"
+  ],
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/NovaDovaDao/talajs.git",
+    "directory": "packages/wompi"
+  },
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "@talajs/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@talajs/api": "workspace:*"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.8.2",
+    "@cloudflare/workers-types": "^5.20261118.1",
+    "wrangler": "4.162.0",
+    "@talajs/contracts": "workspace:*",
+    "@talajs/db": "workspace:*",
+    "@types/pg": "^8.23.1",
+    "pg": "^8.23.1",
+    "hono": "^4.13.18"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    }
+  }
+}

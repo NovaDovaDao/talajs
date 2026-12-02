@@ -21,6 +21,7 @@ import { recordChange } from '../lib/change-log.js'
 import { toPage, withCursor } from '../lib/pagination.js'
 import {
   type ChargeResult,
+  type CheckoutPayment,
   type PaymentAccountContext,
   type PaymentAdapter,
   PaymentUnavailableError,
@@ -28,6 +29,7 @@ import {
 } from '../payments.js'
 import type { TenantContext, TenantTx } from '../types.js'
 import { assertStoreAccess, storeFilter } from './access.js'
+import { audit } from './audit.js'
 import { accountFor, moduleOf } from './payment-modules.js'
 
 // ── errors ──────────────────────────────────────────────────────────────────
@@ -820,13 +822,179 @@ export async function expireCheckouts(ctx: TenantContext, orderId?: string) {
     take: 200,
   })
   for (const p of expired) {
-    await settlePayment(ctx, p.orderId, p.id, {
-      status: 'FAILED',
-      failureReason: 'Not paid in time',
-      canceled: true,
-    })
+    // Ask the provider first: the customer may have just paid. Then close it there too.
+    const paid = await closeAtProvider(ctx, p.id)
+    await settlePayment(
+      ctx,
+      p.orderId,
+      p.id,
+      paid ?? { status: 'FAILED', failureReason: 'Not paid in time', canceled: true },
+    )
   }
   return expired.length
+}
+
+/** A checkout payment with what its adapter needs. */
+async function checkoutOf(ctx: TenantContext, paymentId: string) {
+  const p = await ctx.db.payment.findUnique({
+    where: { id: paymentId },
+    select: {
+      id: true,
+      orderId: true,
+      status: true,
+      method: true,
+      provider: true,
+      amountMinor: true,
+      tipMinor: true,
+      currency: true,
+      expiresAt: true,
+      externalId: true,
+      checkoutToken: true,
+    },
+  })
+  if (!p) return null
+  const adapter = p.provider ? ctx.payments.find((a) => a.id === p.provider) : undefined
+  const payment: CheckoutPayment = {
+    id: p.id,
+    tenantId: ctx.tenantId,
+    orderId: p.orderId,
+    amountMinor: p.amountMinor,
+    tipMinor: p.tipMinor,
+    currency: p.currency,
+    expiresAt: p.expiresAt,
+    externalId: p.externalId,
+  }
+  return { row: p, adapter, payment }
+}
+
+/**
+ * Before canceling a checkout: if the provider says it was paid, return that outcome; otherwise
+ * close it at the provider (best effort) and return null.
+ */
+async function closeAtProvider(ctx: TenantContext, paymentId: string) {
+  const found = await checkoutOf(ctx, paymentId)
+  const checkout = found?.adapter?.checkout
+  if (!found?.adapter || !checkout) return null
+  const account = await accountFor(ctx, found.adapter)
+  try {
+    const result = await checkout.check?.(found.payment, account)
+    if (result?.status === 'SUCCESS') return result
+    await checkout.cancel?.(found.payment, account)
+  } catch (error) {
+    console.error(`tala: payment adapter "${found.adapter.id}" could not close a checkout`, error)
+  }
+  return null
+}
+
+/**
+ * Bring a checkout payment in line with the provider: a pending one settles if the provider has
+ * an outcome. A payment the provider approved after Tala canceled it becomes a review item, so
+ * the money is refunded or recorded by a person, never lost.
+ */
+export async function reconcilePayment(ctx: TenantContext, paymentId: string) {
+  const found = await checkoutOf(ctx, paymentId)
+  if (!found) throw notFound('Payment')
+  const check = found.adapter?.checkout?.check
+  if (!found.adapter || !check || found.row.status === 'SUCCESS') return found.row.orderId
+  const result = await check(found.payment, await accountFor(ctx, found.adapter))
+  if (!result) return found.row.orderId
+  if (found.row.status === 'PENDING') {
+    await settlePayment(ctx, found.row.orderId, paymentId, result)
+  } else if (result.status === 'SUCCESS') {
+    await ctx.db.$transaction(async (tx) => {
+      const known = await tx.reviewItem.count({
+        where: { subjectType: 'payment', subjectId: paymentId, kind: 'PAYMENT_MISMATCH' },
+      })
+      if (known > 0) return
+      await tx.reviewItem.create({
+        data: {
+          id: uuidv7(),
+          tenantId: ctx.tenantId,
+          kind: 'PAYMENT_MISMATCH',
+          subjectType: 'payment',
+          subjectId: paymentId,
+          details: {
+            reason: 'paid_after_cancel',
+            orderId: found.row.orderId,
+            provider: found.adapter?.id ?? null,
+            amountMinor: found.row.amountMinor + found.row.tipMinor,
+            currency: found.row.currency,
+            reference: result.reference ?? null,
+            message: `The customer paid through ${found.adapter?.label ?? found.adapter?.id} after the payment was canceled in Tala. Refund it at the provider, or take it as payment for the order.`,
+          },
+        },
+      })
+    })
+  }
+  return found.row.orderId
+}
+
+/** The register's poll: ask the provider about a payment waiting for the customer. */
+export async function checkPayment(ctx: TenantContext, orderId: string, paymentId: string) {
+  const found = await checkoutOf(ctx, paymentId)
+  if (!found || found.row.orderId !== orderId) throw notFound('Payment')
+  if (found.row.status === 'PENDING') {
+    try {
+      await reconcilePayment(ctx, paymentId)
+    } catch (error) {
+      console.error(`tala: payment adapter "${found.adapter?.id}" check failed`, error)
+    }
+  }
+  await expireCheckouts(ctx, orderId)
+  return loadOrder(ctx, ctx.db, orderId)
+}
+
+/**
+ * A manager confirms by hand that a payment waiting for the customer was made (e.g. the
+ * provider's confirmation never arrived): the checkout is closed and the amount recorded as an
+ * external payment with the given reference. Logged.
+ */
+export async function recordByHand(
+  ctx: TenantContext,
+  orderId: string,
+  paymentId: string,
+  reference: string,
+) {
+  const found = await checkoutOf(ctx, paymentId)
+  if (!found || found.row.orderId !== orderId) throw notFound('Payment')
+  if (found.row.status !== 'PENDING' || !found.row.checkoutToken) {
+    throw new HttpError(
+      409,
+      'invalid_state',
+      'Only a payment waiting for the customer can be confirmed',
+    )
+  }
+  const paid = await closeAtProvider(ctx, paymentId)
+  if (paid) return settlePayment(ctx, orderId, paymentId, paid)
+  await settlePayment(ctx, orderId, paymentId, {
+    status: 'FAILED',
+    failureReason: 'Confirmed by hand',
+    canceled: true,
+  })
+  const { order } = await createPayment(ctx, orderId, {
+    id: uuidv7(),
+    method: found.row.method,
+    amountMinor: found.row.amountMinor,
+    tipMinor: found.row.tipMinor,
+    external: true,
+    reference,
+  })
+  await ctx.db.$transaction((tx) =>
+    audit(tx, ctx.tenantId, {
+      actor: ctx.actor,
+      action: 'payment.confirmed_by_hand',
+      subjectType: 'payment',
+      subjectId: paymentId,
+      details: {
+        orderId,
+        provider: found.adapter?.id ?? found.row.provider,
+        amountMinor: found.row.amountMinor,
+        tipMinor: found.row.tipMinor,
+        reference,
+      },
+    }),
+  )
+  return order
 }
 
 /**
@@ -850,6 +1018,7 @@ export async function settlePayment(
         failureReason: status === 'SUCCESS' ? null : (result.failureReason ?? 'Declined'),
         asset: result.asset ?? undefined,
         payer: result.payer ?? undefined,
+        reference: result.reference ?? undefined,
       },
     })
     if (changed.count === 1) {
@@ -894,11 +1063,14 @@ export async function cancelPayment(ctx: TenantContext, orderId: string, payment
       'Only a payment waiting for the customer can be canceled',
     )
   }
-  return settlePayment(ctx, orderId, paymentId, {
-    status: 'FAILED',
-    failureReason: 'Canceled',
-    canceled: true,
-  })
+  // If the customer paid at the last moment, that wins over the cancel.
+  const paid = await closeAtProvider(ctx, paymentId)
+  return settlePayment(
+    ctx,
+    orderId,
+    paymentId,
+    paid ?? { status: 'FAILED', failureReason: 'Canceled', canceled: true },
+  )
 }
 
 /**
@@ -972,6 +1144,10 @@ export async function createPayment(ctx: TenantContext, id: string, input: Creat
     return { order: await loadOrder(ctx, ctx.db, id), created: true }
   }
 
+  const described = await ctx.db.order.findUniqueOrThrow({
+    where: { id },
+    select: { number: true, store: { select: { name: true } } },
+  })
   const request = {
     tenantId: ctx.tenantId,
     storeId: pending.storeId,
@@ -981,11 +1157,18 @@ export async function createPayment(ctx: TenantContext, id: string, input: Creat
     amountMinor: input.amountMinor,
     tipMinor: input.tipMinor,
     currency: pending.currency,
+    description: `Order ${described.number} · ${described.store.name}`,
   }
   if (adapter.checkout) {
     // The customer completes it on the checkout page; it stays PENDING until then.
     try {
-      await adapter.checkout.start?.(request, account)
+      const started = await adapter.checkout.start?.(request, account)
+      if (started?.externalId) {
+        await ctx.db.payment.update({
+          where: { id: paymentId },
+          data: { externalId: started.externalId },
+        })
+      }
     } catch (error) {
       const order = await settlePayment(ctx, id, paymentId, {
         status: 'FAILED',
@@ -1075,10 +1258,12 @@ export async function createRefund(ctx: TenantContext, id: string, input: Create
     // Cash and external payments are refunded outside Tala (the drawer, the card terminal) and
     // recorded here; others go back through their adapter.
     const viaAdapter = payment.provider && payment.provider !== EXTERNAL_PROVIDER
-    const adapter = viaAdapter ? ctx.payments.find((a) => a.id === payment.provider) : undefined
-    if (viaAdapter && !adapter) {
+    const found = viaAdapter ? ctx.payments.find((a) => a.id === payment.provider) : undefined
+    if (viaAdapter && !found) {
       throw invalid(`The payment adapter "${payment.provider}" is not configured`)
     }
+    // Adapters without `refund` are refunded in the provider's dashboard; Tala records it.
+    const adapter = found?.refund ? found : undefined
     await tx.refund.create({
       data: {
         id: refundId,
@@ -1102,7 +1287,7 @@ export async function createRefund(ctx: TenantContext, id: string, input: Create
 
   let result: RefundResult
   try {
-    result = await prepared.adapter.refund(
+    result = await (prepared.adapter.refund as NonNullable<PaymentAdapter['refund']>)(
       {
         tenantId: ctx.tenantId,
         paymentId: input.paymentId,
