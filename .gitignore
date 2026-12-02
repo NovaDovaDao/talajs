@@ -17,3 +17,8 @@ coverage
 # Vitest browser-mode failure screenshots
 .vitest
 __screenshots__
+
+packages/**/.agents
+packages/**/.claude
+packages/**/.windsurf
+packages/**/skills-lock.json
