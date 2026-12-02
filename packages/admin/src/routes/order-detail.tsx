@@ -62,7 +62,9 @@ function RefundDialog({ order }: { order: Order }) {
     : payment.method === 'CASH'
       ? 'Hand the money back from the drawer; Tala records it.'
       : payment.provider === 'external'
-        ? 'Refund it on your card terminal first; Tala records it.'
+        ? payment.method === 'CARD'
+          ? `Refund it on your card terminal (${payment.label}) first; Tala records it.`
+          : `Give the money back outside Tala (${payment.label}) first; Tala records it.`
         : module?.refundsAtProvider
           ? `Refund it in the ${module.label} dashboard first; Tala records it.`
           : `${module?.label ?? 'The provider'} sends it back to the customer.`
@@ -129,8 +131,7 @@ function RefundDialog({ order }: { order: Order }) {
           <SelectContent>
             {payments.map((p) => (
               <SelectItem key={p.id} value={p.id}>
-                {p.method.toLowerCase()}
-                {p.provider && p.provider !== 'external' ? ` (${p.provider})` : ''}
+                {p.label}
                 {p.reference ? ` · ${p.reference}` : ''} · {money(p.refundable, p.currency)}{' '}
                 refundable
               </SelectItem>
@@ -532,7 +533,8 @@ export function OrderDetail() {
               {order.payments.map((p) => (
                 <div key={p.id} className="flex items-center justify-between gap-2">
                   <span>
-                    {p.method.toLowerCase()}{' '}
+                    {p.label}
+                    {p.reference && <span className="text-muted-foreground"> · {p.reference}</span>}{' '}
                     {p.status !== 'SUCCESS' && (
                       <Badge variant="outline">{p.status.toLowerCase()}</Badge>
                     )}

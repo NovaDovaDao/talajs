@@ -401,6 +401,7 @@ export const readTools = [
         })),
         payments: o.payments.map((p) => ({
           method: p.method,
+          paidWith: p.label,
           status: p.status,
           amount: m(p.amountMinor),
           tip: m(p.tipMinor),
