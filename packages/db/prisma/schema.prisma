@@ -69,6 +69,7 @@ model Tenant {
   tags            Tag[]
   orders          Order[]
   paymentAccounts PaymentAccount[]
+  paymentTypes    PaymentType[]
   syncMutations   SyncMutation[]
   reviewItems     ReviewItem[]
   domainEvents    DomainEvent[]
@@ -618,6 +619,8 @@ enum PaymentMethod {
   CASH
   CARD
   CRYPTO
+  /// Anything else taken outside Tala: a bank transfer, a voucher.
+  OTHER
 
   @@map("payment_method")
   @@schema("tala")
@@ -658,12 +661,15 @@ model Payment {
   payer         String?
   /// For external payments: the card terminal's reference (approval code, last digits).
   reference     String?
+  /// For external payments: the business's payment type ("Card", "Bank transfer").
+  paymentTypeId String?       @map("payment_type_id") @db.Uuid
   createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  order    Order     @relation(fields: [tenantId, orderId], references: [tenantId, id], onDelete: Restrict)
-  terminal Terminal? @relation(fields: [tenantId, terminalId], references: [tenantId, id], onDelete: Restrict)
-  refunds  Refund[]
+  order       Order        @relation(fields: [tenantId, orderId], references: [tenantId, id], onDelete: Restrict)
+  paymentType PaymentType? @relation(fields: [tenantId, paymentTypeId], references: [tenantId, id], onDelete: Restrict)
+  terminal    Terminal?    @relation(fields: [tenantId, terminalId], references: [tenantId, id], onDelete: Restrict)
+  refunds     Refund[]
 
   @@unique([tenantId, id])
   @@unique([provider, externalId])
@@ -714,6 +720,29 @@ enum PaymentAccountStatus {
   DISCONNECTED
 
   @@map("payment_account_status")
+  @@schema("tala")
+}
+
+/// A way the business takes money outside Tala, offered at the register: its own card
+/// terminal, a bank transfer, a voucher. Payments of it are recorded with provider "external".
+model PaymentType {
+  id               String        @id @db.Uuid
+  tenantId         String        @map("tenant_id") @db.Uuid
+  name             String
+  method           PaymentMethod
+  /// Ask the cashier for a reference (an approval code, a transfer number).
+  requireReference Boolean       @default(false) @map("require_reference")
+  /// Order at the register, lowest first.
+  position         Int           @default(0) @db.SmallInt
+  archivedAt       DateTime?     @map("archived_at") @db.Timestamptz(3)
+  createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  payments Payment[]
+
+  @@unique([tenantId, id])
+  @@map("payment_type")
   @@schema("tala")
 }
 

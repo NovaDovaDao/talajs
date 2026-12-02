@@ -14,6 +14,7 @@ import { toPage, withCursor } from '../lib/pagination.js'
 import { hasRole } from '../middleware/index.js'
 import type { Identity, TenantContext, TenantTx } from '../types.js'
 import { audit } from './audit.js'
+import { createDefaultPaymentTypes } from './payment-types.js'
 
 export const membershipSelect = {
   id: true,
@@ -125,6 +126,7 @@ export async function createTenant(
       data: { id: membershipId, tenantId: id, role: 'OWNER', ...owner },
     })
     await recordStaffChange(tx as unknown as TenantTx, id, membershipId)
+    await createDefaultPaymentTypes(tx as unknown as TenantTx, id)
     await audit(tx as unknown as TenantTx, id, {
       actor: identity.subject,
       action: 'tenant.created',

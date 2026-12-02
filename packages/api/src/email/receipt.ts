@@ -20,7 +20,8 @@ export interface ReceiptData {
       lineTotalMinor: number
       modifiers: { name: string }[]
     }[]
-    payments: { method: string; amountMinor: number; tipMinor: number }[]
+    /** `label`: how to name it, e.g. "Cash", "Card", "Wompi". */
+    payments: { method: string; label?: string; amountMinor: number; tipMinor: number }[]
   }
 }
 
@@ -67,7 +68,10 @@ export function renderReceipt({
   if (order.tipMinor > 0) totals.push(['Tip', money(order.tipMinor)])
   const paid = order.payments.map(
     (p) =>
-      [`Paid (${p.method.toLowerCase()})`, money(p.amountMinor + p.tipMinor)] as [string, string],
+      [`Paid (${p.label ?? p.method.toLowerCase()})`, money(p.amountMinor + p.tipMinor)] as [
+        string,
+        string,
+      ],
   )
 
   const subject = `Your receipt from ${storeName} (order ${order.number})`

@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import { Timestamp } from './common.js'
+import { Id } from '../ids.js'
+import { Name, Timestamp } from './common.js'
 import { PaymentMethod, PaymentStatus } from './orders.js'
 
 /**
@@ -59,3 +60,47 @@ export const SubmitCheckout = z
   .object({ data: z.record(z.string(), z.unknown()) })
   .meta({ id: 'SubmitCheckout' })
 export type SubmitCheckout = z.infer<typeof SubmitCheckout>
+
+/**
+ * A way the business takes money outside Tala, offered at the register: its own card terminal,
+ * a bank transfer, a voucher. Payments of it are recorded as external, and reports tell the
+ * types apart. Every business starts with "Card".
+ */
+export const PaymentTypeMethod = z.enum(['CARD', 'CRYPTO', 'OTHER'])
+
+export const PaymentType = z
+  .object({
+    id: Id,
+    name: z.string(),
+    method: PaymentTypeMethod,
+    /** The cashier must enter a reference (an approval code, a transfer number). */
+    requireReference: z.boolean(),
+    /** Order at the register, lowest first. */
+    position: z.number().int(),
+    archivedAt: Timestamp.nullable(),
+    createdAt: Timestamp,
+    updatedAt: Timestamp,
+  })
+  .meta({ id: 'PaymentType' })
+export type PaymentType = z.infer<typeof PaymentType>
+
+export const CreatePaymentType = z
+  .object({
+    id: Id.optional(),
+    name: Name.max(60),
+    method: PaymentTypeMethod.default('CARD'),
+    requireReference: z.boolean().default(false),
+    position: z.number().int().min(0).max(1000).optional(),
+  })
+  .meta({ id: 'CreatePaymentType' })
+export type CreatePaymentType = z.infer<typeof CreatePaymentType>
+
+export const UpdatePaymentType = z
+  .object({
+    name: Name.max(60).optional(),
+    method: PaymentTypeMethod.optional(),
+    requireReference: z.boolean().optional(),
+    position: z.number().int().min(0).max(1000).optional(),
+  })
+  .meta({ id: 'UpdatePaymentType' })
+export type UpdatePaymentType = z.infer<typeof UpdatePaymentType>

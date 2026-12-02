@@ -24,7 +24,7 @@ export type OrderStatus = z.infer<typeof OrderStatus>
 export const OrderSource = z.enum(['POS', 'ONLINE', 'ADMIN'])
 export type OrderSource = z.infer<typeof OrderSource>
 
-export const PaymentMethod = z.enum(['CASH', 'CARD', 'CRYPTO'])
+export const PaymentMethod = z.enum(['CASH', 'CARD', 'CRYPTO', 'OTHER'])
 
 /** `payment.provider` for payments taken outside Tala (e.g. a standalone card terminal). Reserved. */
 export const EXTERNAL_PROVIDER = 'external'
@@ -94,6 +94,10 @@ export const Payment = z
     payer: z.string().nullable(),
     /** For payments charged outside Tala (`provider: "external"`): the terminal's reference. */
     reference: z.string().nullable(),
+    /** The business's payment type it was taken as (its card terminal, a transfer). */
+    paymentTypeId: Id.nullable(),
+    /** How to show it: "Cash", the payment type's name, or the payment module's label. */
+    label: z.string(),
     createdAt: Timestamp,
     updatedAt: Timestamp,
   })
@@ -281,6 +285,15 @@ export const CreatePayment = z
     external: z.boolean().default(false),
     /** For external payments: the terminal's reference (approval code, last digits). */
     reference: z.string().trim().min(1).max(64).optional(),
+    /**
+     * One of the business's payment types (see `/payment-types`): recorded as an external payment
+     * of the type's method. Implies `external`.
+     */
+    paymentTypeId: Id.optional(),
+  })
+  .refine((p) => !p.paymentTypeId || !p.provider, {
+    path: ['paymentTypeId'],
+    message: 'A payment type has no payment module',
   })
   .refine((p) => !p.external || p.method !== 'CASH', {
     path: ['external'],
@@ -290,7 +303,7 @@ export const CreatePayment = z
     path: ['provider'],
     message: 'An external payment has no payment module',
   })
-  .refine((p) => p.external || !p.reference, {
+  .refine((p) => p.external || p.paymentTypeId || !p.reference, {
     path: ['reference'],
     message: 'Only external payments take a reference',
   })
