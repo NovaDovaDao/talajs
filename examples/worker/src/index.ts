@@ -15,6 +15,7 @@ import type { EventMessage } from '@talajs/contracts'
 import { createDb } from '@talajs/db'
 import { createTalaMcp, talaWellKnown } from '@talajs/mcp'
 import { usdcOnBase } from '@talajs/usdc'
+import { wompi } from '@talajs/wompi'
 import { Hono } from 'hono'
 
 // Reference deployment: Tala mounted at /tala next to the consumer's own routes.
@@ -30,6 +31,20 @@ import { Hono } from 'hono'
 type AppEnv = Env & { RESEND_API_KEY?: string }
 
 const db = (env: AppEnv) => createDb({ url: env.HYPERDRIVE.connectionString, driver: 'pg' })
+
+/** Payment modules; each business sets the ones it wants up under Payments. */
+const payments = (env: AppEnv) => [
+  // USDC on Base, gas-free for customers.
+  usdcOnBase({
+    network: (env.USDC_NETWORK as string) === 'base' ? 'base' : 'base-sepolia',
+    ...(env.BASE_RPC_URL ? { rpcUrl: env.BASE_RPC_URL } : {}),
+  }),
+  // Wompi (El Salvador): card payments on a Wompi payment link, from a QR code at the register.
+  wompi({
+    webhookUrl: `${env.PUBLIC_ORIGIN}/tala/v1/webhooks/wompi`,
+    mock: (env.WOMPI_MOCK as string) === 'true',
+  }),
+]
 
 /** Resend when configured; otherwise sign-in links go to the log (local development). */
 const mailer = (env: AppEnv, from: string): Mailer =>
@@ -77,14 +92,8 @@ const tala = createTalaApp<AppEnv>({
     mailer: (env) => mailer(env, env.AUTH_FROM),
   },
   allowSelfServeTenants: false,
-  // USDC on Base, gas-free for customers. Each business sets it up under Payments.
-  payments: (env) => [
-    usdcOnBase({
-      network: (env.USDC_NETWORK as string) === 'base' ? 'base' : 'base-sepolia',
-      ...(env.BASE_RPC_URL ? { rpcUrl: env.BASE_RPC_URL } : {}),
-    }),
-  ],
-  // Encrypts each business's payment secrets (the operator wallet key).
+  payments,
+  // Encrypts each business's payment secrets (wallet keys, API secrets).
   encryptionKey: (env) => env.TALA_ENCRYPTION_KEY,
   // Domain events go to a queue; the `queue` handler below processes them.
   events: { queue: (env) => env.TALA_EVENTS },
@@ -159,7 +168,8 @@ export default {
       Promise.all([
         redeliverEvents({ db: client, queue: env.TALA_EVENTS }),
         cleanupOAuthClients(client),
-        sweepCheckouts(client),
+        // Asks the providers first, and closes their payment pages.
+        sweepCheckouts(client, { payments: payments(env), encryptionKey: env.TALA_ENCRYPTION_KEY }),
       ]).finally(() => client.dispose()),
     )
   },

@@ -9,6 +9,7 @@ import {
   DialogTitle,
 } from '@talajs/ui/components/dialog'
 import { Field, FieldDescription, FieldLabel } from '@talajs/ui/components/field'
+import { Input } from '@talajs/ui/components/input'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, Copy, Loader2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -44,12 +45,16 @@ export function CheckoutDialog({
   const [paymentId, setPaymentId] = useState<string | null>(null)
   const [starting, setStarting] = useState(false)
   const done = useRef(false)
+  const confirmed = useRef(false)
+  const [confirming, setConfirming] = useState(false)
+  const [reference, setReference] = useState('')
 
   const live = useQuery({
     queryKey: ['t', tenant.tenantId, 'checkout', order.id],
-    queryFn: () => api.get<Order>(tenant.path(`/orders/${order.id}`)),
-    enabled: paymentId !== null,
-    refetchInterval: 1500,
+    // Asks the provider when the module needs it (a payment page it hosts); otherwise just reads.
+    queryFn: () => api.post<Order>(tenant.path(`/orders/${order.id}/payments/${paymentId}/check`)),
+    enabled: paymentId !== null && !confirmed.current,
+    refetchInterval: 3000,
     // Keep watching even if the cashier switches to another window or tab.
     refetchIntervalInBackground: true,
   })
@@ -66,12 +71,12 @@ export function CheckoutDialog({
     if (payment.status === 'SUCCESS') {
       done.current = true
       toast.success(
-        `Paid ${money(payment.amountMinor + payment.tipMinor, payment.currency)} in USDC`,
+        `Paid ${money(payment.amountMinor + payment.tipMinor, payment.currency)} with ${module.label}`,
       )
       void client.invalidateQueries({ queryKey: ['t', tenant.tenantId] })
       onPaid?.(live.data)
     }
-  }, [payment, live.data, client, tenant.tenantId, onPaid])
+  }, [payment, live.data, client, tenant.tenantId, onPaid, module.label])
 
   const start = async () => {
     setStarting(true)
@@ -92,6 +97,23 @@ export function CheckoutDialog({
       setStarting(false)
     }
   }
+  /** A manager saw the payment at the provider, but its confirmation didn't arrive. */
+  const confirmByHand = async () => {
+    if (!paymentId) return
+    try {
+      const paid = await api.post<Order>(
+        tenant.path(`/orders/${order.id}/payments/${paymentId}/confirm-by-hand`),
+        { reference: reference.trim() },
+      )
+      confirmed.current = true
+      done.current = true
+      toast.success('Recorded as paid')
+      void client.invalidateQueries({ queryKey: ['t', tenant.tenantId] })
+      onPaid?.(paid)
+    } catch (error) {
+      toast.error(errorMessage(error))
+    }
+  }
   const cancel = async () => {
     if (paymentId && payment?.status === 'PENDING') {
       await api
@@ -102,6 +124,7 @@ export function CheckoutDialog({
     onClose()
   }
 
+  const canConfirm = tenant.can('MANAGER')
   const url = payment?.checkoutToken ? checkoutUrl(payment.checkoutToken) : null
   const left = payment?.expiresAt ? Math.max(0, new Date(payment.expiresAt).getTime() - now) : 0
   const clock = `${Math.floor(left / 60_000)}:${String(Math.floor((left % 60_000) / 1000)).padStart(2, '0')}`
@@ -145,12 +168,11 @@ export function CheckoutDialog({
         ) : url ? (
           <div className="flex flex-col items-center gap-3">
             <p className="font-heading text-2xl font-semibold">
-              {money((amount ?? 0) + (tip ?? 0), order.currency)} in USDC
+              {money((amount ?? 0) + (tip ?? 0), order.currency)}
             </p>
             <QrCode value={url} />
             <p className="text-center text-sm text-muted-foreground">
-              Ask the customer to scan this with their wallet app (Coinbase Wallet, Base, MetaMask).
-              No network fee for them.
+              {module.checkoutHint ?? 'Ask the customer to scan this with their phone.'}
             </p>
             <p className="flex items-center gap-2 text-sm">
               <Loader2 className="size-4 animate-spin" /> Waiting for payment · {clock}
@@ -180,9 +202,35 @@ export function CheckoutDialog({
               </Button>
             </>
           ) : payment?.status === 'PENDING' || !payment ? (
-            <Button variant="outline" onClick={cancel}>
-              Cancel payment
-            </Button>
+            <div className="flex w-full flex-col gap-2">
+              {canConfirm && confirming && (
+                <div className="flex flex-col gap-2 rounded-md border p-3">
+                  <label htmlFor="co-ref" className="text-sm font-medium">
+                    Paid, but no confirmation? Enter the reference from {module.label}
+                  </label>
+                  <Input
+                    id="co-ref"
+                    value={reference}
+                    maxLength={64}
+                    onChange={(e) => setReference(e.target.value)}
+                    placeholder="Authorization code"
+                  />
+                  <Button disabled={!reference.trim()} onClick={confirmByHand}>
+                    Record as paid
+                  </Button>
+                </div>
+              )}
+              <div className="flex justify-end gap-2">
+                {canConfirm && !confirming && payment && (
+                  <Button variant="ghost" onClick={() => setConfirming(true)}>
+                    Confirm by hand
+                  </Button>
+                )}
+                <Button variant="outline" onClick={cancel}>
+                  Cancel payment
+                </Button>
+              </div>
+            </div>
           ) : (
             <Button onClick={onClose}>Close</Button>
           )}
