@@ -36,15 +36,22 @@ Writing your own: return `null` for requests that aren't yours (so the next adap
 interface PaymentAdapter {
   readonly id: string                          // stored as payment.provider
   readonly label?: string                      // shown in the admin
+  readonly checkoutHint?: string               // shown under the register's QR code
   readonly methods: readonly PaymentMethod[]   // 'CARD' | 'CRYPTO'
   charge?(request, account): Promise<ChargeResult>       // settles at once
   checkout?: {                                           // the customer completes it
     expiresInMinutes?: number
-    start?(request, account): Promise<void>               // may throw PaymentUnavailableError
+    start?(request, account): Promise<void | { externalId?: string }> // may throw PaymentUnavailableError
     view(payment, account): Promise<unknown>              // public data for the checkout page
-    submit(payment, account, data): Promise<ChargeResult> // the customer's submission
+    submit?(payment, account, data): Promise<ChargeResult> // the customer's submission to Tala
+    check?(payment, account): Promise<ChargeResult | null> // ask the provider (hosted pages)
+    cancel?(payment, account): Promise<void>              // close it at the provider
   }
-  refund(request, account): Promise<RefundResult>         // failureReason is shown to the merchant
+  webhook?: {                                            // POST /v1/webhooks/{id}
+    paymentId(body, headers): string | null
+    verify(body, headers, account): Promise<boolean>     // the provider's signature
+  }
+  refund?(request, account): Promise<RefundResult>        // without it: refunded at the provider, recorded in Tala
   setup?(settings, current): Promise<SetupResult>         // per business: config + secret
   status?(account): Promise<ModuleState>                  // READY | NEEDS_FUNDS | NOT_SET_UP
   actions?: Record<string, (account, input) => Promise<unknown>>
@@ -59,9 +66,10 @@ Cash is built in. Every call gets the business's `account`:
 
 **With `checkout`:**
 - The payment stays `PENDING` with a random checkout token and an expiry. The register shows `<admin>/pay/<token>`.
-- The public `GET /v1/checkout/{token}` returns `view`; `POST` calls `submit`.
-- Settling only changes a payment that's still `PENDING`, so it happens exactly once.
-- Unpaid checkouts are canceled at expiry. Cancel them from a cron with `sweepCheckouts`.
+- The public `GET /v1/checkout/{token}` returns `view`; `POST` calls `submit`. A `view` of `{ redirectUrl }` sends the customer to a page the provider hosts.
+- For hosted pages, `check` settles it: the register polls `POST …/payments/{id}/check`; a `webhook` (signature verified with the business's account) prompts a check too. Its body is never trusted for the outcome.
+- Settling only changes a payment that's still `PENDING`, so it happens exactly once. A provider reporting a payment Tala already canceled opens a review item.
+- Unpaid checkouts are canceled at expiry, and at the provider with `cancel`, after a last `check`. Cancel them from a cron with `sweepCheckouts(db, { payments, encryptionKey })`.
 
 **Rules for implementers:**
 - **Be idempotent on `paymentId` / `refundId`.** Pass them to the processor as idempotency keys: a retried request can call you again.

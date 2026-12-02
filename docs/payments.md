@@ -1,6 +1,6 @@
 # Payments
 
-Cash is built in. Other methods come from **payment modules**: adapters you add to `createTalaApp({ payments })`, which each business then connects in the admin under **Payments**. The first module is [`@talajs/usdc`](../packages/usdc): USDC on Base, gas-free for customers. Design and the provider research behind it: [`docs/design/payments.md`](design/payments.md).
+Cash is built in. Other methods come from **payment modules**: adapters you add to `createTalaApp({ payments })`, which each business then connects in the admin under **Payments**. The modules so far are [`@talajs/usdc`](../packages/usdc) (USDC on Base, gas-free for customers) and [`@talajs/wompi`](../packages/wompi) (card payments on a Wompi payment link, El Salvador). A card terminal that isn't connected to Tala needs no module: the register's **Card** records the payment with its approval code. Design and the provider research behind it: [`docs/design/payments.md`](design/payments.md).
 
 ## For the deployment
 
@@ -28,6 +28,8 @@ Cash is built in. Other methods come from **payment modules**: adapters you add 
 
 The page shows both balances, warns when ETH for fees runs low, and can withdraw the refund USDC back to your wallet.
 
+**Payments → Wompi:** enter the **App ID** and **API Secret** from the Wompi panel. The card shows the business's name at Wompi, and whether it's still in test mode.
+
 ## At the register
 
 **Charge**, then **USDC**, then **Show QR code**:
@@ -35,10 +37,15 @@ The page shows both balances, warns when ETH for fees runs low, and can withdraw
 2. The register shows **Paid** and completes the order.
 3. A payment not made within 15 minutes is canceled, and so is one you cancel. Either way the balance is free again.
 
+**Wompi** works the same way: the QR code opens Wompi's payment page, where the customer pays by card. Managers can **confirm by hand** a payment they can see in the Wompi panel when its confirmation doesn't arrive.
+
+**Card** (your own terminal): charge it on the terminal, then **Approved on the terminal**, optionally with the approval code.
+
 ## Refunds
 
-Refunds go from the operator wallet back to the wallet that paid. If it doesn't hold enough USDC, the refund fails with a message naming the shortfall and the address to fund. It's recorded as failed, so you can try again once funded.
+- **Cash, Card (your terminal), Wompi:** make the refund there (the drawer, the terminal, the Wompi panel), then record it in Tala. Wompi has no refund API.
+- **USDC:** refunds go from the operator wallet back to the wallet that paid. If it doesn't hold enough USDC, the refund fails with a message naming the shortfall and the address to fund. It's recorded as failed, so you can try again once funded.
 
 ## Writing a payment module
 
-See [adapters.md](adapters.md#payments-paymentadapter): synchronous `charge`, or a customer-completed `checkout` with `view` and `submit`, plus `setup`, `status`, `actions` and `refund`.
+See [adapters.md](adapters.md#payments-paymentadapter): synchronous `charge`, or a customer-completed `checkout`. A checkout settles through `submit` (the customer's page posts to Tala, as USDC does) or, for pages the provider hosts, through `check` (Tala asks the provider when the register polls, when a `webhook` arrives at `POST /v1/webhooks/{id}`, and before expiring it), with `cancel` closing it at the provider. Plus `setup`, `status`, `actions`, and an optional `refund` (without it, refunds are made in the provider's dashboard and recorded in Tala).
