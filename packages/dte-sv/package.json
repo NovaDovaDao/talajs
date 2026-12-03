@@ -1,0 +1,57 @@
+{
+  "name": "@talajs/dte-sv",
+  "version": "0.0.0",
+  "description": "El Salvador's electronic tax documents (DTE) for Tala: consumer and tax-credit invoices signed in the Worker and sent to the Ministerio de Hacienda, with contingency, invalidation and the receipt QR code.",
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/NovaDovaDao/talajs/tree/main/packages/dte-sv#readme",
+  "bugs": {
+    "url": "https://github.com/NovaDovaDao/talajs/issues"
+  },
+  "keywords": [
+    "dte",
+    "factura-electronica",
+    "el-salvador",
+    "ministerio-de-hacienda",
+    "e-invoicing",
+    "pos",
+    "cloudflare-workers"
+  ],
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/NovaDovaDao/talajs.git",
+    "directory": "packages/dte-sv"
+  },
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "@talajs/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    }
+  }
+}
