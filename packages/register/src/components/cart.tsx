@@ -99,14 +99,26 @@ function Target({ actions, currency }: { actions: CartActions; currency: string 
 function Totals({ cart, currency }: { cart: Cart; currency: string }) {
   return (
     <dl className="grid grid-cols-2 gap-1 text-sm">
-      <dt className="text-muted-foreground">Subtotal</dt>
-      <dd className="text-right tabular-nums">{money(cart.totals.subtotalMinor, currency)}</dd>
-      <dt className="text-muted-foreground">Tax</dt>
-      <dd className="text-right tabular-nums">{money(cart.totals.taxMinor, currency)}</dd>
+      {!cart.totals.pricesIncludeTax && (
+        <>
+          <dt className="text-muted-foreground">Subtotal</dt>
+          <dd className="text-right tabular-nums">{money(cart.totals.subtotalMinor, currency)}</dd>
+          <dt className="text-muted-foreground">Tax</dt>
+          <dd className="text-right tabular-nums">{money(cart.totals.taxMinor, currency)}</dd>
+        </>
+      )}
       <dt className="text-lg font-semibold">Total</dt>
       <dd className="text-right text-lg font-semibold tabular-nums" data-total>
         {money(cart.totals.totalMinor, currency)}
       </dd>
+      {cart.totals.pricesIncludeTax && cart.totals.taxMinor > 0 && (
+        <>
+          <dt className="text-muted-foreground">Includes tax</dt>
+          <dd className="text-right tabular-nums text-muted-foreground">
+            {money(cart.totals.taxMinor, currency)}
+          </dd>
+        </>
+      )}
     </dl>
   )
 }

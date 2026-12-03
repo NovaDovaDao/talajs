@@ -57,6 +57,7 @@ const headerSelect = {
   tabName: true,
   note: true,
   currency: true,
+  pricesIncludeTax: true,
   subtotalMinor: true,
   discountMinor: true,
   taxMinor: true,
@@ -283,7 +284,7 @@ export async function lockOrder(
       status: true,
       currency: true,
       version: true,
-      store: { select: { pricesIncludeTax: true } },
+      pricesIncludeTax: true,
     },
   })
   if (!order) throw notFound('Order')
@@ -294,7 +295,7 @@ export async function lockOrder(
     })
   }
   if (requireOpen && order.status !== 'OPEN') throw notOpen(order.status)
-  return { ...order, pricesIncludeTax: order.store.pricesIncludeTax }
+  return order
 }
 
 // ── stock ───────────────────────────────────────────────────────────────────
@@ -679,6 +680,7 @@ export async function createOrder(ctx: TenantContext, input: CreateOrder) {
         tabName: input.tabName,
         note: input.note,
         currency,
+        pricesIncludeTax,
         openedBy: ctx.actor,
       },
     })

@@ -102,8 +102,11 @@ export function fakeData(
   catalog = cafeCatalog(),
   opts: {
     paymentTypes?: { name: string; method: 'CARD' | 'OTHER'; requireReference?: boolean }[]
+    /** VAT-style: prices already include their tax. */
+    pricesIncludeTax?: boolean
   } = {},
 ) {
+  if (opts.pricesIncludeTax) catalog.store.pricesIncludeTax = true
   catalog.paymentTypes = (opts.paymentTypes ?? [{ name: 'Card', method: 'CARD' }]).map((t, i) => ({
     id: id(),
     name: t.name,
@@ -222,6 +225,7 @@ export function fakeData(
         tabName: input.tabName ?? null,
         note: null,
         currency: catalog.store.currency,
+        pricesIncludeTax: catalog.store.pricesIncludeTax,
         subtotalMinor: 0,
         discountMinor: 0,
         taxMinor: 0,

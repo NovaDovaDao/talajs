@@ -237,6 +237,26 @@ describe('payment', () => {
   })
 })
 
+describe('tax included in prices', () => {
+  it('shows the total as the sum of prices, and the tax inside it, on the cart and receipt', async () => {
+    await mount(TABLET, { pricesIncludeTax: true })
+    await userEvent.click(tile('Croissant'))
+    await userEvent.click(tile('Brownie'))
+    await vi.waitFor(() => expect(total().textContent).toBe('$6.00')) // 3.00 + 3.00, nothing added
+    expect(byText('dt', 'Subtotal')).toBeUndefined()
+    expect(byText('dd', '$0.55')).toBeTruthy() // 600 × 10/110 = 54.5 → 55
+    expect(byText('dt', 'Includes tax')).toBeTruthy()
+
+    await userEvent.click(button(/^Charge$/))
+    await vi.waitFor(() => expect(button('Cash')).toBeTruthy())
+    await userEvent.click(button('Cash'))
+    await userEvent.click(button(/^Take \$6\.00 cash/))
+    await vi.waitFor(() => expect(byText('span', 'Paid')).toBeTruthy())
+    expect(byText('dt', 'Includes tax')).toBeTruthy()
+    expect(byText('dt', 'Tax')).toBeUndefined()
+  })
+})
+
 describe('tabs', () => {
   it('opens a tab, adds to it later, and charges it', async () => {
     const fake = await mount(TABLET)

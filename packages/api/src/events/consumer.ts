@@ -118,6 +118,7 @@ async function sendReceipt<E>(
       id: true,
       number: true,
       currency: true,
+      pricesIncludeTax: true,
       subtotalMinor: true,
       taxMinor: true,
       totalMinor: true,

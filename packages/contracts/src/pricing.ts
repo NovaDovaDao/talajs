@@ -12,6 +12,9 @@ import { Currency, divRoundHalfUp, MinorUnits, NonNegativeMinorUnits, safeMul } 
  *   and each group is rounded once (half away from zero). This avoids per-line rounding drift.
  * - `pricesIncludeTax = false` (US-style): prices are net; tax is added on top.
  *   `pricesIncludeTax = true` (VAT-style): prices are gross; tax is extracted from them.
+ * - Each line's share of its group's tax (`PricedLine.taxMinor`, for documents that list tax per
+ *   line) is proportional to its amount, rounded by largest remainder so the shares add up to the
+ *   group's tax exactly.
  * - Invariant: `subtotalMinor + taxMinor === totalMinor`, always.
  */
 
@@ -39,6 +42,8 @@ export interface PricedLine {
   unitTotalMinor: number
   /** `unitTotalMinor × quantity`, or 0 if voided. Gross when prices include tax, net otherwise. */
   lineTotalMinor: number
+  /** The line's share of the order's tax. Included in `lineTotalMinor` when prices include tax. */
+  taxMinor: number
 }
 
 export interface TaxBreakdown {
@@ -50,6 +55,8 @@ export interface TaxBreakdown {
 
 export interface PricingResult {
   currency: string
+  /** As given: tax is inside the total (show "includes tax") rather than added to it. */
+  pricesIncludeTax: boolean
   lines: PricedLine[]
   /** Net of tax. */
   subtotalMinor: number
@@ -70,6 +77,7 @@ export function priceOrder(input: PricingInput): PricingResult {
     return {
       unitTotalMinor,
       lineTotalMinor: line.voided ? 0 : safeMul(unitTotalMinor, line.quantity),
+      taxMinor: 0,
     }
   })
 
@@ -89,15 +97,38 @@ export function priceOrder(input: PricingInput): PricingResult {
       return { rateBps, taxableMinor: pricesIncludeTax ? amount - taxMinor : amount, taxMinor }
     })
 
+  for (const { rateBps, taxableMinor, taxMinor } of taxes) {
+    const group = pricedLines.filter((_, i) => lines[i]?.taxRateBps === rateBps)
+    spread(group, taxMinor, pricesIncludeTax ? taxableMinor + taxMinor : taxableMinor)
+  }
+
   const subtotalMinor = taxes.reduce((s, t) => s + t.taxableMinor, 0)
   const taxMinor = taxes.reduce((s, t) => s + t.taxMinor, 0)
 
   return {
     currency,
+    pricesIncludeTax,
     lines: pricedLines,
     subtotalMinor,
     taxMinor,
     totalMinor: subtotalMinor + taxMinor,
     taxes,
+  }
+}
+
+/** Share `taxMinor` over `group` by line amount (of `base` in total), largest remainder first. */
+function spread(group: PricedLine[], taxMinor: number, base: number) {
+  if (base === 0 || taxMinor === 0) return
+  const shares = group.map((line, index) => {
+    const exact = safeMul(line.lineTotalMinor, taxMinor)
+    const floor = Math.floor(exact / base)
+    return { line, index, floor, remainder: exact - floor * base }
+  })
+  let left = taxMinor - shares.reduce((s, x) => s + x.floor, 0)
+  for (const x of shares) x.line.taxMinor = x.floor
+  for (const x of [...shares].sort((a, b) => b.remainder - a.remainder || a.index - b.index)) {
+    if (left <= 0) break
+    x.line.taxMinor += 1
+    left -= 1
   }
 }

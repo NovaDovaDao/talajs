@@ -472,14 +472,18 @@ export function OrderDetail() {
               </TableBody>
               <TableFooter>
                 <TableRow>
-                  <TableCell colSpan={3}>Subtotal</TableCell>
+                  <TableCell colSpan={3}>
+                    Subtotal{order.pricesIncludeTax && ' (before tax)'}
+                  </TableCell>
                   <TableCell className="text-right tabular-nums">
                     {money(order.subtotalMinor, cur)}
                   </TableCell>
                   <TableCell />
                 </TableRow>
                 <TableRow>
-                  <TableCell colSpan={3}>Tax</TableCell>
+                  <TableCell colSpan={3}>
+                    {order.pricesIncludeTax ? 'Tax (included)' : 'Tax'}
+                  </TableCell>
                   <TableCell className="text-right tabular-nums">
                     {money(order.taxMinor, cur)}
                   </TableCell>

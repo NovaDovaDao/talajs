@@ -8,6 +8,8 @@ export interface ReceiptData {
     id: string
     number: string
     currency: string
+    /** Tax is inside the prices: show "Includes tax" instead of adding it. */
+    pricesIncludeTax?: boolean
     subtotalMinor: number
     taxMinor: number
     totalMinor: number
@@ -60,11 +62,18 @@ export function renderReceipt({
       amount: money(l.lineTotalMinor),
     }
   })
-  const totals: [string, string][] = [
-    ['Subtotal', money(order.subtotalMinor)],
-    ['Tax', money(order.taxMinor)],
-    ['Total', money(order.totalMinor)],
-  ]
+  const totals: [string, string][] = order.pricesIncludeTax
+    ? [
+        ['Total', money(order.totalMinor)],
+        ...(order.taxMinor > 0
+          ? [['Includes tax', money(order.taxMinor)] as [string, string]]
+          : []),
+      ]
+    : [
+        ['Subtotal', money(order.subtotalMinor)],
+        ['Tax', money(order.taxMinor)],
+        ['Total', money(order.totalMinor)],
+      ]
   if (order.tipMinor > 0) totals.push(['Tip', money(order.tipMinor)])
   const paid = order.payments.map(
     (p) =>

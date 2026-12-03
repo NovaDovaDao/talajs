@@ -142,6 +142,8 @@ const orderFields = {
   tabName: z.string().nullable(),
   note: z.string().nullable(),
   currency: z.string(),
+  /** Prices are gross, with tax inside (VAT-style), as the store was set when the order opened. */
+  pricesIncludeTax: z.boolean(),
   /** Net of tax; `subtotalMinor + taxMinor === totalMinor`. */
   subtotalMinor: z.number().int(),
   discountMinor: z.number().int(),

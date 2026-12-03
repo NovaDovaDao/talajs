@@ -529,6 +529,8 @@ model Order {
   tabName        String?     @map("tab_name")
   note           String?
   currency       String      @db.Char(3)
+  /// The store's setting when the order opened: gross prices with tax inside (VAT-style), or net.
+  pricesIncludeTax Boolean   @default(false) @map("prices_include_tax")
   subtotalMinor  Int         @default(0) @map("subtotal_minor")
   discountMinor  Int         @default(0) @map("discount_minor")
   taxMinor       Int         @default(0) @map("tax_minor")

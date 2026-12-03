@@ -65,10 +65,20 @@ export function ReceiptSheet({
             ))}
         </ul>
         <dl className="grid grid-cols-2 gap-1 border-t pt-2 text-sm">
-          <dt className="text-muted-foreground">Tax</dt>
-          <dd className="text-right tabular-nums">{money(order.taxMinor, c)}</dd>
+          {!order.pricesIncludeTax && (
+            <>
+              <dt className="text-muted-foreground">Tax</dt>
+              <dd className="text-right tabular-nums">{money(order.taxMinor, c)}</dd>
+            </>
+          )}
           <dt className="font-semibold">Total</dt>
           <dd className="text-right font-semibold tabular-nums">{money(order.totalMinor, c)}</dd>
+          {order.pricesIncludeTax && order.taxMinor > 0 && (
+            <>
+              <dt className="text-muted-foreground">Includes tax</dt>
+              <dd className="text-right tabular-nums">{money(order.taxMinor, c)}</dd>
+            </>
+          )}
           {order.tipMinor > 0 && (
             <>
               <dt className="text-muted-foreground">Tip</dt>

@@ -131,7 +131,7 @@ const openOrder: Handler<'order.open'> = async (h, p) => {
   if (p.isTab && !p.tabName) throw new HttpError(422, 'validation_error', 'A tab needs a name')
   const store = await tx.store.findUniqueOrThrow({
     where: { id: terminal.storeId },
-    select: { currency: true },
+    select: { currency: true, pricesIncludeTax: true },
   })
   let number = p.number
   if (!number) {
@@ -156,6 +156,7 @@ const openOrder: Handler<'order.open'> = async (h, p) => {
       tabName: p.tabName,
       note: p.note,
       currency: store.currency,
+      pricesIncludeTax: store.pricesIncludeTax,
       openedAt: asDate(p.openedAt, h.mutation.clientTs),
       openedBy: ctx.actor,
     },

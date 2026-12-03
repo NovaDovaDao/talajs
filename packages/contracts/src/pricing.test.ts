@@ -10,7 +10,7 @@ describe('priceOrder (tax added on top)', () => {
       pricesIncludeTax: false,
       lines: [{ ...latte, quantity: 2, modifierDeltasMinor: [75, 50] }], // oat + extra shot
     })
-    expect(r.lines[0]).toEqual({ unitTotalMinor: 575, lineTotalMinor: 1150 })
+    expect(r.lines[0]).toEqual({ unitTotalMinor: 575, lineTotalMinor: 1150, taxMinor: 95 })
     expect(r.subtotalMinor).toBe(1150)
     expect(r.taxMinor).toBe(95) // 94.875 → 95
     expect(r.totalMinor).toBe(1245)
@@ -76,6 +76,21 @@ describe('priceOrder (tax-inclusive prices)', () => {
     expect(r.taxMinor).toBe(168) // 1050 × 19/119 = 167.65 → 168
     expect(r.subtotalMinor).toBe(882)
   })
+  it("shares the order's tax over its lines so they add up exactly", () => {
+    // Three $1.00 coffees at 13% IVA included: 300 × 13/113 = 34.51 → 35, shared 12 + 12 + 11.
+    const r = priceOrder({
+      currency: 'USD',
+      pricesIncludeTax: true,
+      lines: [
+        { unitPriceMinor: 100, quantity: 1, taxRateBps: 1300 },
+        { unitPriceMinor: 100, quantity: 1, taxRateBps: 1300 },
+        { unitPriceMinor: 100, quantity: 1, taxRateBps: 1300 },
+        { unitPriceMinor: 250, quantity: 1, taxRateBps: 0 },
+      ],
+    })
+    expect(r.taxMinor).toBe(35)
+    expect(r.lines.map((l) => l.taxMinor)).toEqual([12, 12, 11, 0])
+  })
 })
 
 describe('invariants', () => {
@@ -100,6 +115,11 @@ describe('invariants', () => {
       const r = priceOrder(input)
       expect(r.subtotalMinor + r.taxMinor).toBe(r.totalMinor)
       expect(r.taxes.reduce((s, t) => s + t.taxableMinor + t.taxMinor, 0)).toBe(r.totalMinor)
+      expect(r.lines.reduce((s, l) => s + l.taxMinor, 0)).toBe(r.taxMinor)
+      for (const [i, l] of r.lines.entries()) {
+        if (input.lines[i]?.voided) expect(l.taxMinor).toBe(0)
+        expect(l.taxMinor).toBeGreaterThanOrEqual(0)
+      }
       if (input.pricesIncludeTax) {
         expect(r.totalMinor).toBe(r.lines.reduce((s, l) => s + l.lineTotalMinor, 0))
       }
