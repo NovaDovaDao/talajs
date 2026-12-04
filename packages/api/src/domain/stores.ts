@@ -5,12 +5,14 @@ import {
   type UpdateStore,
   uuidv7,
 } from '@talajs/contracts'
+import type { Prisma } from '@talajs/db'
 import { notFound } from '../errors.js'
 import { recordChange } from '../lib/change-log.js'
 import { toPage, withCursor } from '../lib/pagination.js'
 import type { TenantContext } from '../types.js'
 import { assertStoreAccess, storeFilter } from './access.js'
 import { archivedFilter } from './archive.js'
+import { fiscalSettings } from './fiscal.js'
 
 const storeSelect = {
   id: true,
@@ -19,6 +21,7 @@ const storeSelect = {
   currency: true,
   timezone: true,
   pricesIncludeTax: true,
+  fiscal: true,
   dayCutoffMinutes: true,
   archivedAt: true,
   createdAt: true,
@@ -46,7 +49,12 @@ export async function createStore(ctx: TenantContext, input: CreateStore) {
   const id = input.id ?? uuidv7()
   return ctx.db.$transaction(async (tx) => {
     const store = await tx.store.create({
-      data: { ...input, id, tenantId: ctx.tenantId },
+      data: {
+        ...input,
+        fiscal: fiscalSettings(ctx, 'store', input.fiscal ?? {}) as Prisma.InputJsonValue,
+        id,
+        tenantId: ctx.tenantId,
+      },
       select: storeSelect,
     })
     await recordChange(tx, ctx.tenantId, 'store', id, 'upsert', id)
@@ -57,7 +65,13 @@ export async function createStore(ctx: TenantContext, input: CreateStore) {
 export async function updateStore(ctx: TenantContext, id: string, input: UpdateStore) {
   assertStoreAccess(ctx, id)
   return ctx.db.$transaction(async (tx) => {
-    const store = await tx.store.update({ where: { id }, data: input, select: storeSelect })
+    const data = {
+      ...{ ...input, fiscal: undefined },
+      ...(input.fiscal
+        ? { fiscal: fiscalSettings(ctx, 'store', input.fiscal) as Prisma.InputJsonValue }
+        : {}),
+    }
+    const store = await tx.store.update({ where: { id }, data, select: storeSelect })
     await recordChange(tx, ctx.tenantId, 'store', id, 'upsert', id)
     return store
   })

@@ -5,6 +5,7 @@ export {
   type TalaAppOptions,
 } from './app.js'
 export { sweepCheckouts } from './domain/checkout.js'
+export { type FiscalServices, sweepFiscal } from './domain/fiscal.js'
 export {
   hasPendingInvitation,
   type InvitationEmailData,
@@ -25,6 +26,21 @@ export {
   type TalaHooks,
 } from './events/consumer.js'
 export type { EventQueue } from './events/publish.js'
+export {
+  type ContingencyAdapter,
+  type FiscalAccountContext,
+  type FiscalAdapter,
+  FiscalError,
+  type FiscalExport,
+  type FiscalSale,
+  type FiscalSetup,
+  type FiscalTaxProfile,
+  type InvalidationRequest,
+  type IssueContext,
+  type IssuedDocument,
+  type StoredDocument,
+  type Transmission,
+} from './fiscal.js'
 export {
   clientIp,
   consumeRateLimit,

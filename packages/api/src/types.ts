@@ -1,5 +1,6 @@
 import type { MemberRole, TalaDb, TenantDb } from '@talajs/db'
 import type { Context } from 'hono'
+import type { FiscalAdapter } from './fiscal.js'
 import type { PaymentAdapter } from './payments.js'
 
 /** Who is calling, as established by an auth adapter. */
@@ -58,6 +59,8 @@ export interface TenantContext {
   payments: readonly PaymentAdapter[]
   /** For payment module secrets (see `encryptionKey` in createTalaApp). */
   encryptionKey: string | null
+  /** The deployment's tax-document adapter, if any (see `fiscal` in createTalaApp). */
+  fiscal: FiscalAdapter | null
   /** Ids of domain events written during this request, queued once it succeeds. */
   events: string[]
 }

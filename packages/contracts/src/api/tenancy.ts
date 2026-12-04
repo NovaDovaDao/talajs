@@ -285,6 +285,11 @@ export const AuditAction = z.enum([
   'clock.corrected',
   'timecard.approved',
   'timecard.reopened',
+  'fiscal_account.updated',
+  'fiscal_account.disabled',
+  'fiscal_document.resent',
+  'fiscal_document.invalidated',
+  'fiscal_document.reissued',
 ])
 export type AuditAction = z.infer<typeof AuditAction>
 

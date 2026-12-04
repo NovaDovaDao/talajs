@@ -77,6 +77,8 @@ export const PaymentType = z
     requireReference: z.boolean(),
     /** Order at the register, lowest first. */
     position: z.number().int(),
+    /** Settings for the tax-document adapter (e.g. the authority's payment code). */
+    fiscal: z.record(z.string(), z.unknown()),
     archivedAt: Timestamp.nullable(),
     createdAt: Timestamp,
     updatedAt: Timestamp,
@@ -91,6 +93,7 @@ export const CreatePaymentType = z
     method: PaymentTypeMethod.default('CARD'),
     requireReference: z.boolean().default(false),
     position: z.number().int().min(0).max(1000).optional(),
+    fiscal: z.record(z.string(), z.unknown()).optional(),
   })
   .meta({ id: 'CreatePaymentType' })
 export type CreatePaymentType = z.infer<typeof CreatePaymentType>
@@ -101,6 +104,7 @@ export const UpdatePaymentType = z
     method: PaymentTypeMethod.optional(),
     requireReference: z.boolean().optional(),
     position: z.number().int().min(0).max(1000).optional(),
+    fiscal: z.record(z.string(), z.unknown()).optional(),
   })
   .meta({ id: 'UpdatePaymentType' })
 export type UpdatePaymentType = z.infer<typeof UpdatePaymentType>

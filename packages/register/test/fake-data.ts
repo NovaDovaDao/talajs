@@ -113,6 +113,7 @@ export function fakeData(
     method: t.method,
     requireReference: t.requireReference ?? false,
     position: i,
+    fiscal: {},
     archivedAt: null,
     createdAt: now(),
     updatedAt: now(),
@@ -226,6 +227,7 @@ export function fakeData(
         note: null,
         currency: catalog.store.currency,
         pricesIncludeTax: catalog.store.pricesIncludeTax,
+        taxProfileId: null,
         subtotalMinor: 0,
         discountMinor: 0,
         taxMinor: 0,
@@ -248,6 +250,7 @@ export function fakeData(
         lines: toLines(input.lines),
         payments: [],
         refunds: [],
+        fiscal: null,
       } as unknown as Order
       return save(reprice(o))
     },

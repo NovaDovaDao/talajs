@@ -3,6 +3,7 @@ import type { TalaDb } from '@talajs/db'
 import { createMiddleware } from 'hono/factory'
 import { bearerToken } from '../auth/jwt.js'
 import { forbidden, HttpError, notFound } from '../errors.js'
+import type { FiscalAdapter } from '../fiscal.js'
 import { sha256Hex, TERMINAL_TOKEN_PREFIX } from '../lib/secrets.js'
 import type { PaymentAdapter } from '../payments.js'
 import {
@@ -111,6 +112,7 @@ export function authenticate<E>(adapters: AuthAdapter<E>[]) {
 export interface PaymentServices<E> {
   payments?: Configurable<readonly PaymentAdapter[], E>
   encryptionKey?: Configurable<string, E>
+  fiscal?: Configurable<FiscalAdapter, E>
 }
 
 /** The per-request payment services, for the tenant middleware and the public checkout. */
@@ -118,6 +120,7 @@ export function paymentServices<E>(options: PaymentServices<E>, env: E) {
   return {
     payments: options.payments ? resolveConfig(options.payments, env) : [],
     encryptionKey: options.encryptionKey ? resolveConfig(options.encryptionKey, env) : null,
+    fiscal: options.fiscal ? resolveConfig(options.fiscal, env) : null,
     events: [] as string[],
   }
 }

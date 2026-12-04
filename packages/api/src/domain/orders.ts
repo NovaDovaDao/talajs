@@ -30,6 +30,7 @@ import {
 import type { TenantContext, TenantTx } from '../types.js'
 import { assertStoreAccess, storeFilter } from './access.js'
 import { audit } from './audit.js'
+import { issueForOrder, orderDocument } from './fiscal.js'
 import { accountFor, moduleOf } from './payment-modules.js'
 import { paymentTypeFor } from './payment-types.js'
 
@@ -58,6 +59,7 @@ const headerSelect = {
   note: true,
   currency: true,
   pricesIncludeTax: true,
+  taxProfileId: true,
   subtotalMinor: true,
   discountMinor: true,
   taxMinor: true,
@@ -192,12 +194,17 @@ function withBalance<
   return { ...order, paidMinor, refundedMinor, balanceDueMinor }
 }
 
-export async function loadOrder(ctx: TenantContext, tx: Pick<TenantTx, 'order'>, id: string) {
+export async function loadOrder(
+  ctx: TenantContext,
+  tx: Pick<TenantTx, 'order' | 'fiscalDocument'>,
+  id: string,
+) {
   const row = await tx.order.findUnique({ where: { id }, select: orderSelect })
   if (!row) throw notFound('Order')
   assertStoreAccess(ctx, row.storeId)
   const order = withBalance(row)
   return {
+    fiscal: row.status === 'COMPLETED' ? await orderDocument(ctx, tx, id) : null,
     ...order,
     payments: order.payments.map(({ refunds, paymentType, ...p }) => ({
       ...p,
@@ -796,10 +803,24 @@ export async function completeOrder(ctx: TenantContext, id: string, input: Compl
         balanceDueMinor: current.balanceDueMinor,
       })
     }
+    if (input.taxProfileId) {
+      const profile = await tx.customerTaxProfile.findUnique({
+        where: { id: input.taxProfileId },
+        select: { archivedAt: true },
+      })
+      if (!profile || profile.archivedAt) throw notFound('Tax details')
+    }
     await tx.order.update({
       where: { id },
-      data: { status: 'COMPLETED', completedAt: new Date(), completedBy: ctx.actor },
+      data: {
+        status: 'COMPLETED',
+        completedAt: new Date(),
+        completedBy: ctx.actor,
+        ...(input.taxProfileId === undefined ? {} : { taxProfileId: input.taxProfileId }),
+      },
     })
+    // The sale's tax document, if the business issues them: built here, sent after.
+    await issueForOrder(ctx, tx, id)
     await emit(ctx, tx, 'order.completed', id)
     return loadOrder(ctx, tx, id)
   })

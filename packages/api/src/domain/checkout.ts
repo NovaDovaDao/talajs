@@ -10,16 +10,19 @@ import { accountFor, adapterById } from './payment-modules.js'
 export function checkoutContext(
   db: TalaDb,
   tenantId: string,
-  services: Pick<TenantContext, 'payments' | 'encryptionKey' | 'events'>,
+  services: Pick<TenantContext, 'payments' | 'encryptionKey' | 'events'> &
+    Partial<Pick<TenantContext, 'fiscal'>>,
+  actor = 'checkout',
 ): TenantContext {
   return {
     tenantId,
     db: db.forTenant(tenantId),
     role: 'OWNER',
     storeIds: [],
-    actor: 'checkout',
+    actor,
     membershipId: null,
     terminal: null,
+    fiscal: null,
     ...services,
   }
 }

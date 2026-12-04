@@ -26,6 +26,7 @@ const KIND: Record<ReviewItem['kind'], string> = {
   SYNC_CONFLICT: 'Register conflict',
   NEGATIVE_STOCK: 'Stock below zero',
   PAYMENT_MISMATCH: 'Payment mismatch',
+  FISCAL: 'Tax document',
 }
 
 function summary(item: ReviewItem) {

@@ -1,5 +1,5 @@
 import { type CreateTerminal, type ListQuery, type UpdateTerminal, uuidv7 } from '@talajs/contracts'
-import type { TalaDb } from '@talajs/db'
+import type { Prisma, TalaDb } from '@talajs/db'
 import { HttpError, notFound } from '../errors.js'
 import { toPage, withCursor } from '../lib/pagination.js'
 import {
@@ -10,6 +10,7 @@ import {
 } from '../lib/secrets.js'
 import type { TenantContext, TenantTx } from '../types.js'
 import { assertStoreAccess, storeFilter } from './access.js'
+import { fiscalSettings } from './fiscal.js'
 
 /** How long a pairing code stays valid. */
 export const PAIRING_TTL_MS = 15 * 60 * 1000
@@ -19,6 +20,7 @@ const terminalSelect = {
   storeId: true,
   name: true,
   code: true,
+  fiscal: true,
   tokenHash: true,
   pairingExpiresAt: true,
   lastSeenAt: true,
@@ -99,7 +101,16 @@ export async function createTerminal(ctx: TenantContext, input: CreateTerminal) 
 export async function updateTerminal(ctx: TenantContext, id: string, input: UpdateTerminal) {
   await loadTerminal(ctx, ctx.db, id)
   return toTerminal(
-    await ctx.db.terminal.update({ where: { id }, data: input, select: terminalSelect }),
+    await ctx.db.terminal.update({
+      where: { id },
+      data: {
+        ...{ ...input, fiscal: undefined },
+        ...(input.fiscal
+          ? { fiscal: fiscalSettings(ctx, 'terminal', input.fiscal) as Prisma.InputJsonValue }
+          : {}),
+      },
+      select: terminalSelect,
+    }),
   )
 }
 

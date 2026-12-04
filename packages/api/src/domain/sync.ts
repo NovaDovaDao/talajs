@@ -16,6 +16,7 @@ import { emit } from '../events/publish.js'
 import type { TenantContext, TenantTx, TerminalIdentity } from '../types.js'
 import { canAccessStore } from './access.js'
 import { getCategory } from './categories.js'
+import { issueForOrder } from './fiscal.js'
 import { getItem } from './items.js'
 import { getModifierGroup } from './modifiers.js'
 import {
@@ -49,7 +50,7 @@ import { recordPunch } from './timeclock.js'
  * applied exactly once even when the same batch is pushed twice at the same time.
  */
 
-type ReviewKind = 'SYNC_CONFLICT' | 'NEGATIVE_STOCK' | 'PAYMENT_MISMATCH'
+type ReviewKind = 'SYNC_CONFLICT' | 'NEGATIVE_STOCK' | 'PAYMENT_MISMATCH' | 'FISCAL'
 
 interface Review {
   kind: ReviewKind
@@ -438,6 +439,24 @@ const complete: Handler<'order.complete'> = async (h, p) => {
       completedBy: ctx.actor,
     },
   })
+  // A sale made offline is never refused for its tax document: a problem goes to review.
+  try {
+    await tx.$executeRaw`SAVEPOINT tala_fiscal`
+    await issueForOrder(ctx, tx, p.orderId)
+    await tx.$executeRaw`RELEASE SAVEPOINT tala_fiscal`
+  } catch (error) {
+    await tx.$executeRaw`ROLLBACK TO SAVEPOINT tala_fiscal`
+    h.reviews.push({
+      kind: 'FISCAL',
+      subjectType: 'order',
+      subjectId: p.orderId,
+      details: {
+        message: `No tax document was issued for this sale: ${(error as Error).message}`,
+        reason: 'not_issued',
+        orderId: p.orderId,
+      },
+    })
+  }
   await emit(ctx, tx, 'order.completed', p.orderId)
 }
 

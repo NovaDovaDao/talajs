@@ -4,10 +4,12 @@ import {
   type UpdatePaymentType,
   uuidv7,
 } from '@talajs/contracts'
+import type { Prisma } from '@talajs/db'
 import { HttpError, notFound } from '../errors.js'
 import { toPage, withCursor } from '../lib/pagination.js'
 import type { TenantContext, TenantTx } from '../types.js'
 import { archivedFilter } from './archive.js'
+import { fiscalSettings } from './fiscal.js'
 
 const select = {
   id: true,
@@ -15,6 +17,7 @@ const select = {
   method: true,
   requireReference: true,
   position: true,
+  fiscal: true,
   archivedAt: true,
   createdAt: true,
   updatedAt: true,
@@ -53,14 +56,26 @@ export async function getPaymentType(ctx: TenantContext, id: string) {
 export async function createPaymentType(ctx: TenantContext, input: CreatePaymentType) {
   const position = input.position ?? (await ctx.db.paymentType.count())
   const row = await ctx.db.paymentType.create({
-    data: { ...input, id: input.id ?? uuidv7(), tenantId: ctx.tenantId, position },
+    data: {
+      ...input,
+      fiscal: fiscalSettings(ctx, 'paymentType', input.fiscal ?? {}) as Prisma.InputJsonValue,
+      id: input.id ?? uuidv7(),
+      tenantId: ctx.tenantId,
+      position,
+    },
     select,
   })
   return typed(row)
 }
 
 export async function updatePaymentType(ctx: TenantContext, id: string, input: UpdatePaymentType) {
-  return typed(await ctx.db.paymentType.update({ where: { id }, data: input, select }))
+  const data = {
+    ...{ ...input, fiscal: undefined },
+    ...(input.fiscal
+      ? { fiscal: fiscalSettings(ctx, 'paymentType', input.fiscal) as Prisma.InputJsonValue }
+      : {}),
+  }
+  return typed(await ctx.db.paymentType.update({ where: { id }, data, select }))
 }
 
 export async function setPaymentTypeArchived(ctx: TenantContext, id: string, archived: boolean) {

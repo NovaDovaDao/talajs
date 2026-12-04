@@ -66,6 +66,10 @@ export const ErrorCode = z.enum([
   'payment_unavailable',
   /** A wallet doesn't hold enough to pay or refund; the message says how much is missing. */
   'insufficient_funds',
+  /** The tax authority's rules refuse the document (the message says why), e.g. missing tax details. */
+  'fiscal_error',
+  /** The tax authority didn't answer; try again shortly. */
+  'fiscal_unavailable',
   'internal_error',
 ])
 export type ErrorCode = z.infer<typeof ErrorCode>

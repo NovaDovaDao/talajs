@@ -1,0 +1,216 @@
+/**
+ * A tax authority's official documents for sales (electronic invoices), through a fiscal adapter
+ * such as `@talajs/dte-sv` (El Salvador). One adapter per deployment; each business connects its
+ * own account under Settings.
+ *
+ * How Tala uses it:
+ * 1. **A sale completes**: in the same transaction, `issue` builds its document (no network),
+ *    with an official number from `ctx.sequence`. A completed sale always has its document.
+ * 2. **In the background** (the events queue, then the sweep): `transmit` signs and sends it.
+ *    Accepted documents get the authority's stamp; rejected ones go to the review queue; when
+ *    the authority can't be reached, the document is `defer`red and later reported and sent
+ *    through `contingency`.
+ * 3. **Fixes**: a rejected document is rebuilt with the same identity and sent again; an
+ *    accepted one is replaced (`issue` again) and then `invalidate`d.
+ *
+ * Adapters own the authority's formats, numbering, signing and API; Tala owns when things
+ * happen, storage, retries, review items and the admin.
+ */
+export interface FiscalAdapter {
+  /** Stored as `fiscal_account.adapter`, and prefixes document kinds, e.g. `"dte-sv"`. */
+  readonly id: string
+  /** Shown in the admin, e.g. "El Salvador DTE (Ministerio de Hacienda)". */
+  readonly label: string
+  /** Document kinds this adapter issues, by kind, with their names, e.g. `{ "sv:01": "Factura" }`. */
+  readonly kinds: Readonly<Record<string, string>>
+
+  /**
+   * Connect or update a business's account: check the settings (and the authority's sign-in,
+   * when it can), return the public settings and the secrets to keep encrypted.
+   */
+  setup(
+    settings: Record<string, unknown>,
+    current: FiscalAccountContext | null,
+  ): Promise<FiscalSetup>
+  /** Check the account against the authority now (signs in, reads the certificate). */
+  check?(account: FiscalAccountContext): Promise<void>
+
+  /** Validate and normalize a store's settings (e.g. establishment codes); throw to refuse. */
+  storeSettings?(input: Record<string, unknown>): Record<string, unknown>
+  /** Validate a register's settings (e.g. its point-of-sale code). */
+  terminalSettings?(input: Record<string, unknown>): Record<string, unknown>
+  /** Validate a payment type's settings (e.g. the authority's payment code). */
+  paymentTypeSettings?(input: Record<string, unknown>): Record<string, unknown>
+  /** Validate a customer's tax details for business invoices; throw to refuse. */
+  validateTaxProfile?(profile: FiscalTaxProfile): void
+
+  /** Build a sale's document. No network: it runs inside the sale's transaction. */
+  issue(sale: FiscalSale, account: FiscalAccountContext, ctx: IssueContext): Promise<IssuedDocument>
+  /** Sign and send a document. */
+  transmit(document: StoredDocument, account: FiscalAccountContext): Promise<Transmission>
+  /** Invalidate an accepted document at the authority, optionally naming its replacement. */
+  invalidate(
+    document: StoredDocument,
+    request: InvalidationRequest,
+    account: FiscalAccountContext,
+  ): Promise<{ event: IssuedDocument; transmission: Transmission }>
+  /** The authority can't be reached: work offline, report later. */
+  contingency?: ContingencyAdapter
+  /** What a receipt shows for the document: labelled lines, and the QR code's link. */
+  receipt(document: StoredDocument): {
+    lines: { label: string; value: string }[]
+    qrUrl: string | null
+  }
+  /** Exports for the business's tax returns, e.g. monthly sales books. */
+  exports?: Record<string, FiscalExport>
+}
+
+export interface ContingencyAdapter {
+  /** Rebuild a document that couldn't be sent, marked as issued in contingency (same identity). */
+  defer(document: StoredDocument, account: FiscalAccountContext): Promise<{ document: unknown }>
+  /** Report the documents issued while offline; an accepted report allows sending them. */
+  report(
+    documents: StoredDocument[],
+    period: { from: Date; to: Date },
+    account: FiscalAccountContext,
+  ): Promise<{ event: IssuedDocument; transmission: Transmission }>
+  /** Send reported documents (signs them); returns a batch reference and what was signed. */
+  send(
+    documents: StoredDocument[],
+    account: FiscalAccountContext,
+  ): Promise<{ batch: string; signed: Record<string, string> }>
+  /** A batch's outcome per document (by `externalId`), or null while still processing. */
+  results(
+    batch: string,
+    account: FiscalAccountContext,
+  ): Promise<Record<string, Transmission> | null>
+  /** Hours the business has to report after the authority is back. */
+  reportWithinHours?: number
+}
+
+export interface FiscalExport {
+  label: string
+  /** CSV (or other text) for a month: `month` is `YYYY-MM`. */
+  run(
+    documents: StoredDocument[],
+    month: string,
+  ): { filename: string; contentType: string; body: string }
+}
+
+export interface FiscalSetup {
+  config: Record<string, unknown>
+  /** Stored encrypted (as JSON). Omit to keep the current ones. */
+  secrets?: Record<string, string>
+  production: boolean
+}
+
+export interface FiscalAccountContext {
+  tenantId: string
+  production: boolean
+  /** Public settings from `setup`. */
+  config: Record<string, unknown>
+  /** The decrypted secrets from `setup`. */
+  secrets(): Promise<Record<string, string>>
+  /** A sign-in to the authority, kept (encrypted) between requests. */
+  session: {
+    get(): Promise<{ value: string; expiresAt: number } | null>
+    set(value: { value: string; expiresAt: number }): Promise<void>
+  }
+}
+
+export interface IssueContext {
+  /** The next number in a sequence the adapter names (e.g. per type and point of sale). */
+  sequence(key: string): Promise<number>
+  /** Rebuilding a rejected document: keep its identity instead of taking a new number. */
+  identity?: { number: string | null; externalId: string } | null
+  /** When it's issued. */
+  at: Date
+}
+
+export interface FiscalTaxProfile {
+  taxId: string
+  registration: string | null
+  legalName: string
+  tradeName: string | null
+  activityCode: string | null
+  activity: string | null
+  address: Record<string, unknown>
+  email: string | null
+  phone: string | null
+}
+
+export interface FiscalSale {
+  orderId: string
+  /** The store's display number. */
+  orderNumber: string
+  currency: string
+  pricesIncludeTax: boolean
+  completedAt: Date
+  totalMinor: number
+  taxMinor: number
+  store: { id: string; name: string; fiscal: Record<string, unknown> }
+  terminal: { id: string; code: string; fiscal: Record<string, unknown> } | null
+  lines: {
+    description: string
+    quantity: number
+    /** What the customer pays for the line, tax included. */
+    grossMinor: number
+    /** The line's share of the order's tax. */
+    taxMinor: number
+    taxRateBps: number
+    sku: string | null
+  }[]
+  /** Successful payments towards the total (tips excluded), net of refunds. */
+  payments: {
+    method: string
+    amountMinor: number
+    reference: string | null
+    /** The payment type's fiscal settings, when one was used. */
+    fiscal: Record<string, unknown> | null
+  }[]
+  /** Set for a business invoice. */
+  taxProfile: FiscalTaxProfile | null
+  /** Details a consumer chose to give (never asked for). */
+  customer: { name: string | null; email: string | null; phone: string | null } | null
+}
+
+export interface IssuedDocument {
+  kind: string
+  number: string | null
+  externalId: string
+  document: unknown
+  qrUrl: string | null
+}
+
+/** A document as Tala stores it, for the adapter. */
+export interface StoredDocument {
+  id: string
+  kind: string
+  number: string | null
+  externalId: string
+  status: string
+  stamp: string | null
+  document: unknown
+  signed: string | null
+  issuedAt: Date
+  acceptedAt: Date | null
+}
+
+export type Transmission =
+  | { status: 'ACCEPTED'; stamp: string; signed: string; response: unknown }
+  | { status: 'REJECTED'; message: string; signed: string | null; response: unknown }
+  /** The authority didn't answer (after its own retry policy). */
+  | { status: 'UNREACHABLE'; message: string; signed: string | null }
+
+export interface InvalidationRequest {
+  /** `rescinded`: the sale was undone (full refund). `error`: replaced by `replacement`. */
+  reason: 'rescinded' | 'error' | 'other'
+  replacement: StoredDocument | null
+  note: string | null
+  at: Date
+}
+
+/** Thrown by an adapter for settings or sales it can't handle, with a message for people. */
+export class FiscalError extends Error {
+  override name = 'FiscalError'
+}
