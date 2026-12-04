@@ -52,6 +52,7 @@ const DOCUMENT_SELECT = {
   signed: true,
   response: true,
   qrUrl: true,
+  meta: true,
   relatedId: true,
   contingencyId: true,
   batch: true,
@@ -74,6 +75,7 @@ const stored = (row: DocumentRow): StoredDocument => ({
   stamp: row.stamp,
   document: row.document,
   signed: row.signed,
+  meta: (row.meta ?? {}) as Record<string, unknown>,
   issuedAt: row.issuedAt,
   acceptedAt: row.acceptedAt,
 })
@@ -249,7 +251,8 @@ export function fiscalSettings(
   input: Record<string, unknown>,
 ): Record<string, unknown> {
   const adapter = ctx.fiscal
-  if (!adapter) return input
+  // Empty settings clear them; the adapter only checks settings that are given.
+  if (!adapter || Object.keys(input).length === 0) return {}
   const check =
     on === 'store'
       ? adapter.storeSettings
@@ -447,6 +450,7 @@ export async function issueForOrder(
       externalId: issued.externalId,
       document: issued.document as Prisma.InputJsonValue,
       qrUrl: issued.qrUrl,
+      meta: (issued.meta ?? {}) as Prisma.InputJsonValue,
       taxProfileId: (
         await tx.order.findUnique({ where: { id: orderId }, select: { taxProfileId: true } })
       )?.taxProfileId,
@@ -558,7 +562,24 @@ export async function transmitDocument(db: TenantDb, services: FiscalServices, i
   try {
     t = await adapter.transmit(stored(row), account)
   } catch (error) {
-    t = { status: 'UNREACHABLE', message: message(error), signed: null }
+    // Not an outage (e.g. refused credentials): keep it pending and try again later.
+    await db.fiscalDocument.update({
+      where: { id },
+      data: {
+        attempts: row.attempts + 1,
+        nextAttemptAt: new Date(Date.now() + retryIn(row.attempts)),
+        lastError: message(error).slice(0, 1000),
+      },
+    })
+    if (row.attempts + 1 >= 3) {
+      await reviewOnce(db, row.tenantId, row.id, {
+        message: `Tax document ${row.number ?? row.externalId} couldn't be sent: ${message(error)}`,
+        reason: 'send_failed',
+        orderId: row.orderId,
+        documentId: row.id,
+      })
+    }
+    return 'PENDING'
   }
   const done = await record(db, row.tenantId, row, t)
   if (done) return done
@@ -721,7 +742,7 @@ async function resolveContingency(db: TenantDb, services: FiscalServices, tenant
     })
     for (const d of docs) {
       const t = results[d.externalId]
-      if (t) await record(db, tenantId, d, { ...t, signed: t.signed ?? d.signed } as Transmission)
+      if (t) await record(db, tenantId, d, { ...t, signed: t.signed || d.signed } as Transmission)
     }
   }
 }
@@ -927,6 +948,7 @@ export async function resendDocument(
       data: {
         document: issued.document as Prisma.InputJsonValue,
         qrUrl: issued.qrUrl,
+        meta: (issued.meta ?? {}) as Prisma.InputJsonValue,
         status: 'PENDING',
         signed: null,
         nextAttemptAt: null,
@@ -1069,6 +1091,7 @@ export async function reissueDocument(
         externalId: issued.externalId,
         document: issued.document as Prisma.InputJsonValue,
         qrUrl: issued.qrUrl,
+        meta: (issued.meta ?? {}) as Prisma.InputJsonValue,
         relatedId: row.id,
         taxProfileId: order.taxProfileId,
         issuedAt: at,

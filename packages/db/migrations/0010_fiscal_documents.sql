@@ -53,6 +53,7 @@ CREATE TABLE "tala"."fiscal_document" (
     "signed" TEXT,
     "response" JSONB,
     "qr_url" TEXT,
+    "meta" JSONB NOT NULL DEFAULT '{}',
     "related_id" UUID,
     "contingency_id" UUID,
     "batch" TEXT,

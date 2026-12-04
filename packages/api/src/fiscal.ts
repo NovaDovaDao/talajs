@@ -46,7 +46,11 @@ export interface FiscalAdapter {
 
   /** Build a sale's document. No network: it runs inside the sale's transaction. */
   issue(sale: FiscalSale, account: FiscalAccountContext, ctx: IssueContext): Promise<IssuedDocument>
-  /** Sign and send a document. */
+  /**
+   * Sign and send a document. Return `UNREACHABLE` when the authority didn't answer (the
+   * document goes into contingency); throw for anything else that should be retried later
+   * (e.g. the business's credentials were refused).
+   */
   transmit(document: StoredDocument, account: FiscalAccountContext): Promise<Transmission>
   /** Invalidate an accepted document at the authority, optionally naming its replacement. */
   invalidate(
@@ -180,6 +184,8 @@ export interface IssuedDocument {
   externalId: string
   document: unknown
   qrUrl: string | null
+  /** The adapter's own notes, kept with the document and never sent. */
+  meta?: Record<string, unknown>
 }
 
 /** A document as Tala stores it, for the adapter. */
@@ -192,6 +198,7 @@ export interface StoredDocument {
   stamp: string | null
   document: unknown
   signed: string | null
+  meta: Record<string, unknown>
   issuedAt: Date
   acceptedAt: Date | null
 }

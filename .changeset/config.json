@@ -11,6 +11,7 @@
       "@talajs/mcp",
       "@talajs/usdc",
       "@talajs/wompi",
+      "@talajs/dte-sv",
       "@talajs/admin"
     ]
   ],

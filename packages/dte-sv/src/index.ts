@@ -1,3 +1,4 @@
+export { DTE_KINDS, DTE_SV, type DteSvOptions, dteSv } from './adapter.js'
 export {
   type Certificate,
   CertificateError,
