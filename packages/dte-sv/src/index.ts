@@ -7,6 +7,18 @@ export {
   verifyDocument,
 } from './certificate.js'
 export {
+  HACIENDA_TIMEOUT_MS,
+  HACIENDA_URLS,
+  type HaciendaClient,
+  type HaciendaClientOptions,
+  type HaciendaCredentials,
+  HaciendaError,
+  HaciendaUnreachable,
+  haciendaClient,
+  type Reception,
+  type TokenCache,
+} from './client.js'
+export {
   type Address,
   type Ambiente,
   type Consumer,
@@ -35,3 +47,4 @@ export {
   taxCreditInvoice,
 } from './documents.js'
 export { amountInWords, numberInWords } from './letras.js'
+export { type MockHaciendaOptions, mockHacienda } from './mock.js'
