@@ -123,7 +123,7 @@ The secrets go into the admin settings, encrypted; I never need to see them. Unt
 ## 7. Plan
 
 1. **Tax-inclusive pass** (§2). Done.
-2. **Fiscal core and `dte-sv`:** `01` and `03`, signing, sending, retry and contingency, invalidation, reissue, receipt QR, the admin screens; against the mock, then Hacienda's test environment once the café has access.
+2. **Fiscal core and `dte-sv`:** `01` and `03`, signing, sending, retry and contingency, invalidation, reissue, receipt QR, the admin screens. Built and tested against the mock (2026-12-03); next, Hacienda's test environment once the café has access.
 3. **The café's test batch,** then **production**.
 4. **Sales books and PDFs** (alongside 3).
 5. **Later:** credit notes (`05`) for partial refunds on `03`, debit notes (`06`), export (`11`), *sujeto excluido* (`14`).

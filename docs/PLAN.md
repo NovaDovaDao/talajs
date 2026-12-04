@@ -602,6 +602,16 @@ Things only the maintainer can do. Updated at each milestone; tick them off here
 - [x] First publish: 0.1.0 of all four packages, from the maintainer's machine (2026-11-24; no provenance on this version).
 - [x] npm trusted publishing for the four packages (2026-11-24; 0.1.1 was published by GitHub Actions with provenance). The trusted publisher's Environment field must be empty.
 
+**Tax documents and El Salvador's DTE (next release)**
+- [ ] Request access to Hacienda's **test environment** (factura.gob.sv, *Manual de usuario para la Solicitud de Ingreso al ambiente para pruebas*); get the API password and the signing certificate (`.crt`) with its private-key password (*Manual de acreditamiento*).
+- [ ] Collect the café's issuer details as registered (NIT, NRC, legal and trade names, activity code, address with department, municipality and district codes), its establishment and point-of-sale codes, and the responsible person for events.
+- [ ] After deploying: `tala-db migrate` (migrations `0009` and `0010`); set the store to "prices include tax" and the IVA rate to 13%.
+- [ ] Settings → Tax documents: connect in the test environment, enter the codes, **Check connection**, sell a test latte, and check its stamp in Hacienda's public lookup (the receipt's QR code).
+- [ ] Hacienda's minimum test transmissions before production: 90 *facturas*, 75 *comprobantes de crédito fiscal*, 5 invalidations, 5 contingency events. Then switch the account to production.
+- [ ] Hacienda asks for infrastructure in jurisdictions with extradition and legal-assistance treaties with El Salvador: check the database's region.
+- [ ] `@talajs/dte-sv` is a new package: first publish by hand, then its trusted publisher (RELEASING.md, "Adding a package").
+- [ ] Rotate the npm token in `~/.npmrc`: it was printed into a Claude session on 2026-12-03.
+
 **Payment types (0.6.0)**
 - [ ] After deploying: `tala-db migrate` (migration `0008`). Every business gets "Card"; past card-terminal payments are filed under it.
 - [ ] Check Payments → At the register: rename "Card" if the café calls it something else, or turn on "Reference required" when you want approval codes.
