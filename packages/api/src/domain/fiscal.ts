@@ -150,6 +150,13 @@ export async function getFiscalAccount(ctx: TenantContext) {
     adapter: adapter.id,
     label: adapter.label,
     kinds: Object.entries(adapter.kinds).map(([kind, name]) => ({ kind, name })),
+    forms: {
+      account: adapter.forms.account,
+      store: adapter.forms.store ?? [],
+      terminal: adapter.forms.terminal ?? [],
+      paymentType: adapter.forms.paymentType ?? [],
+      taxProfile: adapter.forms.taxProfile ?? [],
+    },
     exports: Object.entries(adapter.exports ?? {}).map(([id, e]) => ({ id, label: e.label })),
     status: !connected ? 'NOT_SET_UP' : row.status === 'ACTIVE' ? 'ACTIVE' : 'DISABLED',
     production: connected ? row.production : false,

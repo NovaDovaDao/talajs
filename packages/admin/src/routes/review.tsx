@@ -97,7 +97,7 @@ export function Review() {
     <>
       <PageHeader
         title="Review queue"
-        description="Things registers recorded offline that need a person to look at them. Nothing here was lost."
+        description="Things that need a person to look at them: what registers recorded offline, payments and tax documents. Nothing here was lost."
       />
       <PageBody>
         <Tabs value={status} onValueChange={(v) => setStatus(v as typeof status)}>
@@ -129,6 +129,19 @@ export function Review() {
                   </CardTitle>
                   <CardDescription>
                     {when(item.createdAt)}
+                    {item.subjectType === 'fiscal_document' &&
+                      typeof (item.details as { orderId?: unknown }).orderId === 'string' && (
+                        <>
+                          {' · '}
+                          <Link
+                            className="underline"
+                            to={`../orders/${(item.details as { orderId: string }).orderId}`}
+                            relative="path"
+                          >
+                            Open order
+                          </Link>
+                        </>
+                      )}
                     {item.subjectType === 'order' && (
                       <>
                         {' · '}

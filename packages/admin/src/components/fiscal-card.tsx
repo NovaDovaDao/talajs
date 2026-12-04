@@ -1,0 +1,187 @@
+import type { FiscalDocument, Order, TaxProfile } from '@talajs/contracts'
+import { Badge } from '@talajs/ui/components/badge'
+import { Button } from '@talajs/ui/components/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@talajs/ui/components/card'
+import { Field, FieldLabel } from '@talajs/ui/components/field'
+import { Input } from '@talajs/ui/components/input'
+import { QrCode } from '@talajs/ui/components/qr-code'
+import { FileCheck2, RefreshCw, Replace } from 'lucide-react'
+import { useState } from 'react'
+import { Confirm } from '@/components/confirm'
+import { FormDialog } from '@/components/form-dialog'
+import { when } from '@/lib/format'
+import { useAction, useList, useResource } from '@/lib/queries'
+import { useTenant } from '@/lib/session'
+import { FISCAL_STATUS } from '@/routes/tax-documents'
+
+/** Reissue: a business (by tax id or name) or a consumer invoice. */
+function ReissueDialog({ doc, order }: { doc: FiscalDocument; order: Order }) {
+  const [q, setQ] = useState('')
+  const [buyer, setBuyer] = useState<string | null>(order.taxProfileId)
+  const [note, setNote] = useState('')
+  const found = useList<TaxProfile>(
+    '/tax-profiles',
+    q.trim().length >= 2 ? { q: q.trim() } : { limit: 10 },
+  )
+  const reissue = useAction(
+    (_: void, { api, tenant }) =>
+      api.post(tenant.path(`/fiscal-documents/${doc.id}/reissue`), {
+        taxProfileId: buyer,
+        ...(note.trim() ? { note: note.trim() } : {}),
+      }),
+    { success: 'Reissued' },
+  )
+  return (
+    <FormDialog
+      trigger={
+        <Button size="sm" variant="outline">
+          <Replace /> Reissue
+        </Button>
+      }
+      title="Reissue this document"
+      description="A replacement is issued from the order as it is now and sent; then this one is invalidated, naming it."
+      onOpen={() => {
+        setQ('')
+        setBuyer(order.taxProfileId)
+        setNote('')
+      }}
+      pending={reissue.isPending}
+      onSubmit={() =>
+        reissue
+          .mutateAsync()
+          .then(() => true)
+          .catch(() => false)
+      }
+    >
+      <Field>
+        <FieldLabel>Invoice to</FieldLabel>
+        <div className="flex flex-col gap-1">
+          <label className="flex items-center gap-2 text-sm">
+            <input type="radio" checked={buyer === null} onChange={() => setBuyer(null)} /> A
+            consumer
+          </label>
+          {found.items.map((p) => (
+            <label key={p.id} className="flex items-center gap-2 text-sm">
+              <input type="radio" checked={buyer === p.id} onChange={() => setBuyer(p.id)} />
+              {p.tradeName ?? p.legalName} · {p.taxId}
+            </label>
+          ))}
+        </div>
+        <Input
+          placeholder="Search businesses by tax id or name"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
+      </Field>
+      <Field>
+        <FieldLabel htmlFor="fd-note">Why (optional)</FieldLabel>
+        <Input
+          id="fd-note"
+          maxLength={200}
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+        />
+      </Field>
+    </FormDialog>
+  )
+}
+
+/** The order's tax document: status, the authority's stamp, the QR code, and fixes. */
+export function FiscalCard({ order }: { order: Order }) {
+  const tenant = useTenant()
+  const manager = tenant.can('MANAGER')
+  const doc = order.fiscal
+  const [showing, setShowing] = useState(false)
+  const detail = useResource<{ document: unknown; response: unknown }>(
+    showing && doc ? `/fiscal-documents/${doc.id}` : null,
+  )
+  const resend = useAction(
+    (_: void, { api, tenant }) => api.post(tenant.path(`/fiscal-documents/${doc?.id}/resend`), {}),
+    { success: 'Sent' },
+  )
+  const invalidate = useAction(
+    (note: string, { api, tenant }) =>
+      api.post(tenant.path(`/fiscal-documents/${doc?.id}/invalidate`), note ? { note } : {}),
+    { success: 'Invalidated' },
+  )
+  if (!doc) return null
+  const s = FISCAL_STATUS[doc.status]
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <FileCheck2 className="size-4" /> {doc.label}
+          <Badge variant={s.variant}>{s.label}</Badge>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3 text-sm">
+        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+          {(doc.receipt.length
+            ? doc.receipt
+            : [{ label: 'Number', value: doc.number ?? doc.externalId }]
+          ).map((l) => (
+            <div key={l.label} className="contents">
+              <dt className="text-muted-foreground">{l.label}</dt>
+              <dd className="break-all">{l.value}</dd>
+            </div>
+          ))}
+          <dt className="text-muted-foreground">Issued</dt>
+          <dd>{when(doc.issuedAt)}</dd>
+        </dl>
+        {doc.lastError && doc.status !== 'ACCEPTED' && (
+          <p className="rounded-md bg-muted p-2 text-destructive">{doc.lastError}</p>
+        )}
+        {doc.status === 'CONTINGENCY' && (
+          <p className="text-muted-foreground">
+            The authority didn't answer. This document is valid to hand over; it's reported and sent
+            automatically once the authority is back.
+          </p>
+        )}
+        {doc.qrUrl && (
+          <a href={doc.qrUrl} target="_blank" rel="noreferrer" className="self-center">
+            <QrCode value={doc.qrUrl} size={120} />
+          </a>
+        )}
+        {manager && (
+          <div className="flex flex-wrap gap-2">
+            {doc.status === 'REJECTED' && (
+              <Button size="sm" disabled={resend.isPending} onClick={() => resend.mutate()}>
+                <RefreshCw /> Send again
+              </Button>
+            )}
+            {doc.status === 'ACCEPTED' && (
+              <>
+                <ReissueDialog doc={doc} order={order} />
+                <Confirm
+                  trigger={
+                    <Button size="sm" variant="ghost">
+                      Invalidate
+                    </Button>
+                  }
+                  title="Invalidate this document?"
+                  description="For a sale that was undone (refunded in full). The authority marks it invalidated; this can't be reversed."
+                  confirmLabel="Invalidate"
+                  destructive
+                  reason="Why"
+                  onConfirm={(note) => invalidate.mutate(note)}
+                />
+              </>
+            )}
+            <Button size="sm" variant="ghost" onClick={() => setShowing((v) => !v)}>
+              {showing ? 'Hide document' : 'Show document'}
+            </Button>
+          </div>
+        )}
+        {showing && detail.data && (
+          <pre className="max-h-80 overflow-auto rounded-md bg-muted p-3 text-xs">
+            {JSON.stringify(
+              { document: detail.data.document, response: detail.data.response },
+              null,
+              2,
+            )}
+          </pre>
+        )}
+      </CardContent>
+    </Card>
+  )
+}

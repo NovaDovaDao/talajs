@@ -32,6 +32,8 @@ export {
   type FiscalAdapter,
   FiscalError,
   type FiscalExport,
+  type FiscalField,
+  type FiscalForms,
   type FiscalSale,
   type FiscalSetup,
   type FiscalTaxProfile,

@@ -1,5 +1,6 @@
 import type {
   Category,
+  FiscalAccount,
   Item,
   ModifierGroup,
   Order,
@@ -8,10 +9,11 @@ import type {
   SalesReport,
   Store,
   StoreItem,
+  TaxProfile,
   TaxRate,
 } from '@talajs/contracts'
 import type { RegisterData } from '@talajs/register'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import type { Api, Query } from './api'
 import type { Page } from './queries'
@@ -45,6 +47,7 @@ export function useOnlineRegisterData(
   const { api } = useApp()
   const tenant = useTenant()
   const client = useQueryClient()
+  const fiscal = useFiscalAccount()
   return useMemo(() => {
     if (!store) return null
     const path = tenant.path
@@ -135,12 +138,40 @@ export function useOnlineRegisterData(
               : {}),
           }),
         ),
-      complete: (order) =>
+      complete: (order, options) =>
         changed(
           api.post<Order>(path(`/orders/${order.id}/complete`), {
             expectedVersion: order.version,
+            ...(options?.taxProfileId ? { taxProfileId: options.taxProfileId } : {}),
           }),
         ),
+      // Business invoices, when the business issues tax documents.
+      ...(fiscal?.status === 'ACTIVE' && fiscal.forms.taxProfile.length > 0
+        ? {
+            invoices: {
+              form: fiscal.forms.taxProfile,
+              search: async (q: string) =>
+                (await api.get<Page<TaxProfile>>(path('/tax-profiles'), { q, limit: 20 })).data,
+              create: (input: Record<string, unknown>) =>
+                api.post<TaxProfile>(path('/tax-profiles'), input),
+            },
+          }
+        : {}),
     } satisfies RegisterData
-  }, [api, tenant, client, store, staffProfileId])
+  }, [api, tenant, client, store, staffProfileId, fiscal])
+}
+
+/**
+ * The business's tax-document account, or null when the deployment doesn't issue them (404).
+ */
+export function useFiscalAccount() {
+  const { api } = useApp()
+  const tenant = useTenant()
+  return (
+    useQuery({
+      queryKey: ['t', tenant.tenantId, 'fiscal'],
+      queryFn: () => api.get<FiscalAccount>(tenant.path('/fiscal')).catch(() => null),
+      staleTime: 60_000,
+    }).data ?? null
+  )
 }

@@ -16,6 +16,22 @@ export const FiscalDocumentStatus = z.enum([
 ])
 export type FiscalDocumentStatus = z.infer<typeof FiscalDocumentStatus>
 
+/** A setting the adapter asks for; the admin and register render these. */
+export const FiscalField = z
+  .object({
+    /** Where the value goes: a dot path, e.g. `issuer.nit`. */
+    key: z.string(),
+    label: z.string(),
+    type: z.enum(['text', 'secret', 'file', 'select', 'boolean', 'number', 'email']),
+    required: z.boolean().optional(),
+    options: z.array(z.object({ value: z.string(), label: z.string() })).optional(),
+    help: z.string().optional(),
+    placeholder: z.string().optional(),
+    section: z.string().optional(),
+  })
+  .meta({ id: 'FiscalField' })
+export type FiscalField = z.infer<typeof FiscalField>
+
 export const FiscalAccount = z
   .object({
     adapter: z.string(),
@@ -23,6 +39,14 @@ export const FiscalAccount = z
     /** The document types this adapter issues. */
     kinds: z.array(z.object({ kind: z.string(), name: z.string() })),
     exports: z.array(z.object({ id: z.string(), label: z.string() })),
+    /** The fields for the account, stores, registers, payment types and buyers' tax details. */
+    forms: z.object({
+      account: z.array(FiscalField),
+      store: z.array(FiscalField),
+      terminal: z.array(FiscalField),
+      paymentType: z.array(FiscalField),
+      taxProfile: z.array(FiscalField),
+    }),
     status: z.enum(['NOT_SET_UP', 'ACTIVE', 'DISABLED']),
     /** Documents go to the authority's production system (otherwise its test one). */
     production: z.boolean(),

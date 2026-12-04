@@ -47,6 +47,7 @@ import {
   type Taxpayer,
   taxCreditInvoice,
 } from './documents.js'
+import { FORMS } from './forms.js'
 import { mockHacienda } from './mock.js'
 
 export const DTE_SV = 'dte-sv'
@@ -313,6 +314,7 @@ export function dteSv(options: DteSvOptions = {}): FiscalAdapter {
     id: DTE_SV,
     label: 'El Salvador DTE (Ministerio de Hacienda)',
     kinds: DTE_KINDS,
+    forms: FORMS,
 
     async setup(settings, current) {
       const issuer = issuerOf(settings.issuer)

@@ -38,6 +38,7 @@ import {
   ClipboardList,
   Clock,
   Coffee,
+  FileCheck2,
   Gauge,
   History,
   IdCard,
@@ -62,6 +63,7 @@ import {
 import { useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { useCounterMode } from '@/lib/counter-mode'
+import { useFiscalAccount } from '@/lib/register-data'
 import { useApp, useTenant } from '@/lib/session'
 
 interface NavItem {
@@ -73,6 +75,8 @@ interface NavItem {
   allStores?: boolean
   /** Only for people with a staff profile linked to their sign-in. */
   linked?: boolean
+  /** Only where the deployment issues tax documents. */
+  fiscal?: boolean
 }
 
 const NAV: { label: string; items: NavItem[] }[] = [
@@ -114,6 +118,13 @@ const NAV: { label: string; items: NavItem[] }[] = [
       { to: 'proposals', label: 'Assistant changes', icon: Sparkles, role: 'STAFF' },
       { to: 'activity', label: 'Activity', icon: History, role: 'MANAGER' },
       { to: 'payments', label: 'Payments', icon: Wallet, role: 'MANAGER' },
+      {
+        to: 'tax-documents',
+        label: 'Tax documents',
+        icon: FileCheck2,
+        role: 'MANAGER',
+        fiscal: true,
+      },
     ],
   },
 ]
@@ -201,6 +212,7 @@ function UserMenu() {
 
 export function AppShell() {
   const tenant = useTenant()
+  const fiscal = useFiscalAccount()
   const location = useLocation()
   const onRegister = /\/register\/?$/.test(location.pathname)
   const [counter] = useCounterMode()
@@ -237,7 +249,9 @@ export function AppShell() {
               (i) =>
                 tenant.can(i.role) &&
                 (!i.allStores || tenant.storeIds.length === 0) &&
-                (!i.linked || tenant.staffProfileId !== null),
+                (!i.linked || tenant.staffProfileId !== null) &&
+                // Only where the deployment has a tax-document adapter (GET /fiscal isn't 404).
+                (!i.fiscal || fiscal !== null),
             )
             if (items.length === 0) return null
             return (

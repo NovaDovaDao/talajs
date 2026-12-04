@@ -64,12 +64,13 @@ export function registerFiscalRoutes<E>(app: TalaApp<E>) {
       tags,
       summary: "The business's tax-document account",
       description:
-        'Whether this deployment issues tax documents (404 if not), whether the business has connected its account, test or production, and the public settings.',
+        "Whether this deployment issues tax documents (404 if not), whether the business has connected its account, test or production, the public settings, and the adapter's forms.",
       request: { params: TenantParams },
       responses: { 200: json(FiscalAccount, 'The account'), ...errorResponses },
     }),
     async (c) => {
-      requireRole(c, 'MANAGER')
+      // Staff too: the register shows the business-invoice form.
+      requireRole(c, 'STAFF')
       return send(c, FiscalAccount, await fiscal.getFiscalAccount(tenantOf(c)))
     },
   )

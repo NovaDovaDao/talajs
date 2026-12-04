@@ -47,6 +47,10 @@ const adapter: FiscalAdapter = {
   id: 'test-tax',
   label: 'Test tax authority',
   kinds: { 'test:invoice': 'Invoice', 'test:business': 'Business invoice' },
+  forms: {
+    account: [{ key: 'issuerId', label: 'Issuer id', type: 'text', required: true }],
+    taxProfile: [{ key: 'taxId', label: 'Tax id', type: 'text', required: true }],
+  },
   async setup(settings, current) {
     if (typeof settings.issuerId !== 'string') throw new Error('The issuer id is required')
     return {
@@ -243,7 +247,8 @@ describe('the fiscal account', () => {
     expect((await api.post('/fiscal/check')).body.ok).toBe(true)
 
     const staff = t.as((await t.member('STAFF')).caller)
-    expect((await staff.get('/fiscal')).status).toBe(403)
+    expect((await staff.get('/fiscal')).status).toBe(200) // the register needs its forms
+    expect((await staff.put('/fiscal', { issuerId: 'Z' })).status).toBe(403)
     expect(
       (await t.as((await t.member('MANAGER')).caller).put('/fiscal', { issuerId: 'Z' })).status,
     ).toBe(403)

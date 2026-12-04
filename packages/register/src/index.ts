@@ -2,7 +2,14 @@ export { type Cart, type CartLine, useCart, useCatalogIndex } from './cart'
 export { selectionRule } from './components/item-sheet'
 export { Panel } from './components/panel'
 export type { Paid } from './components/tender'
-export type { Catalog, ExtraTender, LineInput, RegisterData, Tender } from './data'
+export type {
+  BusinessInvoices,
+  Catalog,
+  ExtraTender,
+  LineInput,
+  RegisterData,
+  Tender,
+} from './data'
 export { useMedia, WIDE } from './hooks/use-media'
 export { TAP_MAX_MS, TAP_SLOP, useTap } from './hooks/use-tap'
 export { useWakeLock } from './hooks/use-wake-lock'

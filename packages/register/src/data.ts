@@ -1,5 +1,6 @@
 import type {
   Category,
+  FiscalField,
   Item,
   ModifierGroup,
   Order,
@@ -7,6 +8,7 @@ import type {
   PaymentType,
   Store,
   StoreItem,
+  TaxProfile,
   TaxRate,
 } from '@talajs/contracts'
 import type { ReactNode } from 'react'
@@ -67,8 +69,19 @@ export interface RegisterData {
   openOrder(input: { id: string; lines: LineInput[]; tabName?: string }): Promise<Order>
   addLines(order: Order, lines: LineInput[]): Promise<Order>
   pay(order: Order, tender: Tender): Promise<Order>
-  /** Close a fully paid order. */
-  complete(order: Order): Promise<Order>
+  /** Close a fully paid order; `taxProfileId` makes it a business invoice. */
+  complete(order: Order, options?: { taxProfileId?: string }): Promise<Order>
+  /** Present when the business issues tax documents: business invoices at checkout. */
+  invoices?: BusinessInvoices
+}
+
+/** Buyers' tax details for business invoices (the business's tax-document adapter's fields). */
+export interface BusinessInvoices {
+  /** The fields to ask for, from the adapter (keys: `taxId`, `legalName`, `address.line`, …). */
+  form: FiscalField[]
+  /** By tax id or name. */
+  search(q: string): Promise<TaxProfile[]>
+  create(input: Record<string, unknown>): Promise<TaxProfile>
 }
 
 /** Another way to pay that the host app provides (e.g. a QR code checkout). Online only. */

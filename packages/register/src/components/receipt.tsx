@@ -1,7 +1,8 @@
 import type { Order } from '@talajs/contracts'
 import { Button } from '@talajs/ui/components/button'
+import { QrCode } from '@talajs/ui/components/qr-code'
 import { CheckCircle2 } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import { money } from '../money'
 import { Panel } from './panel'
 
@@ -94,6 +95,23 @@ export function ReceiptSheet({
               </div>
             ))}
         </dl>
+        {order.fiscal && (
+          <div className="flex flex-col items-center gap-2 border-t pt-3 text-xs" data-fiscal>
+            <span className="font-medium">{order.fiscal.label}</span>
+            <dl className="grid w-full grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+              {(order.fiscal.receipt.length
+                ? order.fiscal.receipt
+                : [{ label: 'Number', value: order.fiscal.number ?? order.fiscal.externalId }]
+              ).map((l) => (
+                <Fragment key={l.label}>
+                  <dt className="text-muted-foreground">{l.label}</dt>
+                  <dd className="text-right break-all">{l.value}</dd>
+                </Fragment>
+              ))}
+            </dl>
+            {order.fiscal.qrUrl && <QrCode value={order.fiscal.qrUrl} size={128} />}
+          </div>
+        )}
       </div>
     </Panel>
   )

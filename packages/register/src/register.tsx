@@ -1,4 +1,4 @@
-import type { Item, Order, OrderHeader } from '@talajs/contracts'
+import type { Item, Order, OrderHeader, TaxProfile } from '@talajs/contracts'
 import { Button } from '@talajs/ui/components/button'
 import { Input } from '@talajs/ui/components/input'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -103,6 +103,7 @@ export function Register({
   const [tabName, setTabName] = useState('')
   const [target, setTarget] = useState<Order | null>(null)
   const [charging, setCharging] = useState<Order | null>(null)
+  const [buyer, setBuyer] = useState<TaxProfile | null>(null)
   const [receipt, setReceipt] = useState<Paid | null>(null)
   const [busy, setBusy] = useState(false)
   const flashTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -204,7 +205,8 @@ export function Register({
   const finish = async (paid: Paid) => {
     setCharging(null)
     try {
-      const done = await data.complete(paid.order)
+      const done = await data.complete(paid.order, buyer ? { taxProfileId: buyer.id } : undefined)
+      setBuyer(null)
       setReceipt({ ...paid, order: done })
     } catch (error) {
       fail(error)
@@ -394,10 +396,13 @@ export function Register({
           data={data}
           paymentTypes={paymentTypes}
           extras={extraTenders}
+          buyer={buyer}
+          onBuyer={setBuyer}
           onError={fail}
           onPaid={(paid) => void finish(paid)}
           onClose={(order) => {
             setCharging(null)
+            setBuyer(null)
             void refreshTabs()
             onOrderLeftOpen?.(order)
           }}

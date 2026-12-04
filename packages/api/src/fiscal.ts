@@ -23,6 +23,8 @@ export interface FiscalAdapter {
   readonly label: string
   /** Document kinds this adapter issues, by kind, with their names, e.g. `{ "sv:01": "Factura" }`. */
   readonly kinds: Readonly<Record<string, string>>
+  /** How the admin and register ask for each setting: they render these fields. */
+  readonly forms: FiscalForms
 
   /**
    * Connect or update a business's account: check the settings (and the authority's sign-in,
@@ -90,6 +92,33 @@ export interface ContingencyAdapter {
   ): Promise<Record<string, Transmission> | null>
   /** Hours the business has to report after the authority is back. */
   reportWithinHours?: number
+}
+
+export interface FiscalForms {
+  /** The account's settings (`setup`); `secret` and `file` fields are never shown again. */
+  account: FiscalField[]
+  store?: FiscalField[]
+  terminal?: FiscalField[]
+  paymentType?: FiscalField[]
+  /**
+   * A buyer's tax details, for business invoices. Keys are the tax profile's fields (`taxId`,
+   * `registration`, `legalName`, `tradeName`, `activityCode`, `activity`, `email`, `phone`) or
+   * `address.<key>` (`address.line` for the street address).
+   */
+  taxProfile?: FiscalField[]
+}
+
+export interface FiscalField {
+  /** Where the value goes: a dot path, e.g. `issuer.nit`. */
+  key: string
+  label: string
+  type: 'text' | 'secret' | 'file' | 'select' | 'boolean' | 'number' | 'email'
+  required?: boolean
+  options?: { value: string; label: string }[]
+  help?: string
+  placeholder?: string
+  /** Fields with the same section are shown together under this heading. */
+  section?: string
 }
 
 export interface FiscalExport {

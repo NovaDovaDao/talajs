@@ -28,6 +28,7 @@ import { Link, useParams } from 'react-router'
 import { CashDialog } from '@/components/cash-dialog'
 import { CheckoutDialog } from '@/components/checkout-dialog'
 import { Confirm } from '@/components/confirm'
+import { FiscalCard } from '@/components/fiscal-card'
 import { FormDialog } from '@/components/form-dialog'
 import { MoneyInput } from '@/components/money-input'
 import { OrderStatusBadge } from '@/components/order-status'
@@ -568,6 +569,7 @@ export function OrderDetail() {
               ))}
             </CardContent>
           </Card>
+          <FiscalCard order={order} />
           {(order.completedAt || order.voidedAt || order.note) && (
             <Card>
               <CardContent className="flex flex-col gap-1 text-sm">
