@@ -125,8 +125,12 @@ export function FiscalCard({ order }: { order: Order }) {
               <dd className="break-all">{l.value}</dd>
             </div>
           ))}
-          <dt className="text-muted-foreground">Issued</dt>
-          <dd>{when(doc.issuedAt)}</dd>
+          {doc.receipt.length === 0 && (
+            <>
+              <dt className="text-muted-foreground">Issued</dt>
+              <dd>{when(doc.issuedAt)}</dd>
+            </>
+          )}
         </dl>
         {doc.lastError && doc.status !== 'ACCEPTED' && (
           <p className="rounded-md bg-muted p-2 text-destructive">{doc.lastError}</p>

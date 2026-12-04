@@ -643,10 +643,6 @@ export function dteSv(options: DteSvOptions = {}): FiscalAdapter {
               : 'Pendiente'
       return {
         lines: [
-          {
-            label: 'Documento',
-            value: DTE_KINDS[`sv:${id.tipoDte}` as keyof typeof DTE_KINDS] ?? id.tipoDte,
-          },
           { label: 'Número de control', value: id.numeroControl },
           { label: 'Código de generación', value: id.codigoGeneracion },
           { label: 'Sello de recepción', value: status },
