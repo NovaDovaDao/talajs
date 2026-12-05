@@ -237,6 +237,60 @@ describe('payment', () => {
   })
 })
 
+describe('tax included in prices', () => {
+  it('shows the total as the sum of prices, and the tax inside it, on the cart and receipt', async () => {
+    await mount(TABLET, { pricesIncludeTax: true })
+    await userEvent.click(tile('Croissant'))
+    await userEvent.click(tile('Brownie'))
+    await vi.waitFor(() => expect(total().textContent).toBe('$6.00')) // 3.00 + 3.00, nothing added
+    expect(byText('dt', 'Subtotal')).toBeUndefined()
+    expect(byText('dd', '$0.55')).toBeTruthy() // 600 × 10/110 = 54.5 → 55
+    expect(byText('dt', 'Includes tax')).toBeTruthy()
+
+    await userEvent.click(button(/^Charge$/))
+    await vi.waitFor(() => expect(button('Cash')).toBeTruthy())
+    await userEvent.click(button('Cash'))
+    await userEvent.click(button(/^Take \$6\.00 cash/))
+    await vi.waitFor(() => expect(byText('span', 'Paid')).toBeTruthy())
+    expect(byText('dt', 'Includes tax')).toBeTruthy()
+    expect(byText('dt', 'Tax')).toBeUndefined()
+  })
+})
+
+describe('tax documents', () => {
+  it('invoices a business at checkout, adding its tax details, and shows the document', async () => {
+    const fake = await mount(TABLET, { invoices: true })
+    await userEvent.click(tile('Croissant'))
+    await userEvent.click(button(/^Charge$/))
+    await vi.waitFor(() => expect(button('Cash')).toBeTruthy())
+    expect(document.querySelector('[data-buyer]')?.textContent).toBe('Consumer')
+
+    await userEvent.click(button(/Business invoice/))
+    await userEvent.click(button(/New business/))
+    const save = () => button(/^(Save and use|Fill in)/)
+    await vi.waitFor(() => expect(save()).toBeTruthy())
+    expect(save().disabled).toBe(true)
+    await userEvent.fill(page.getByLabelText('NIT'), '06140101001010')
+    await userEvent.fill(page.getByLabelText('Legal name'), 'Empresa S.A.')
+    await userEvent.fill(page.getByLabelText('Address'), 'Col. Escalón')
+    await userEvent.click(button('Save and use'))
+    await vi.waitFor(() =>
+      expect(document.querySelector('[data-buyer]')?.textContent).toBe(
+        'Empresa S.A. · 06140101001010',
+      ),
+    )
+
+    await userEvent.click(button('Cash'))
+    await userEvent.click(button(/^Take \$3\.30 cash/))
+    await vi.waitFor(() => expect(byText('span', 'Paid')).toBeTruthy())
+    expect(fake.calls).toContain('tax-profile:06140101001010')
+    expect(fake.calls.at(-1)).toMatch(/^complete:.+/)
+    const fiscal = document.querySelector('[data-fiscal]') as HTMLElement
+    expect(fiscal.textContent).toContain('Comprobante de crédito fiscal')
+    expect(fiscal.querySelector('svg')).toBeTruthy() // the QR code
+  })
+})
+
 describe('tabs', () => {
   it('opens a tab, adds to it later, and charges it', async () => {
     const fake = await mount(TABLET)

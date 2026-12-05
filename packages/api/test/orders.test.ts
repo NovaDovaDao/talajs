@@ -69,7 +69,29 @@ describe('orders', () => {
       })
     ).body
     // 1050 gross at 8.25%: tax = 1050 × 825 / 10825 = 80.03 → 80.
-    expect(order).toMatchObject({ subtotalMinor: 970, taxMinor: 80, totalMinor: 1050 })
+    expect(order).toMatchObject({
+      pricesIncludeTax: true,
+      subtotalMinor: 970,
+      taxMinor: 80,
+      totalMinor: 1050,
+    })
+  })
+
+  it("keeps an open order's tax mode when the store's setting changes", async () => {
+    const { api, store, ids } = await cafe({ pricesIncludeTax: true })
+    const order = (
+      await api.post('/orders', { storeId: store.id, lines: [{ variantId: ids.croissant }] })
+    ).body
+    expect((await api.patch(`/stores/${store.id}`, { pricesIncludeTax: false })).status).toBe(200)
+    const grown = await api.post(`/orders/${order.id}/lines`, {
+      expectedVersion: order.version,
+      lines: [{ variantId: ids.croissant }],
+    })
+    expect(grown.status).toBe(200)
+    // Still gross: 700 with 8.25% inside (53.35 → 53), not 700 + tax.
+    expect(grown.body).toMatchObject({ pricesIncludeTax: true, totalMinor: 700, taxMinor: 53 })
+    const next = (await api.post('/orders', { storeId: store.id })).body
+    expect(next.pricesIncludeTax).toBe(false)
   })
 
   it('keeps line snapshots when the catalog changes later', async () => {

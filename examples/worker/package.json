@@ -15,6 +15,7 @@
     "@talajs/auth": "workspace:*",
     "@talajs/contracts": "workspace:*",
     "@talajs/db": "workspace:*",
+    "@talajs/dte-sv": "workspace:*",
     "@talajs/mcp": "workspace:*",
     "@talajs/usdc": "workspace:*",
     "@talajs/wompi": "workspace:*",

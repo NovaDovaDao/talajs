@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { Id } from '../ids.js'
 import { MinorUnits, NonNegativeMinorUnits } from '../money.js'
 import { Name, Timestamp } from './common.js'
+import { FiscalDocument } from './fiscal.js'
 
 /**
  * Orders and tabs (docs/PLAN.md §5).
@@ -142,6 +143,10 @@ const orderFields = {
   tabName: z.string().nullable(),
   note: z.string().nullable(),
   currency: z.string(),
+  /** Prices are gross, with tax inside (VAT-style), as the store was set when the order opened. */
+  pricesIncludeTax: z.boolean(),
+  /** A business invoice's buyer (tax details); null for a consumer sale. */
+  taxProfileId: Id.nullable(),
   /** Net of tax; `subtotalMinor + taxMinor === totalMinor`. */
   subtotalMinor: z.number().int(),
   discountMinor: z.number().int(),
@@ -177,6 +182,8 @@ export const Order = z
     lines: z.array(OrderLine),
     payments: z.array(Payment),
     refunds: z.array(Refund),
+    /** The sale's current tax document, when the business issues them. */
+    fiscal: FiscalDocument.nullable(),
   })
   .meta({ id: 'Order' })
 export type Order = z.infer<typeof Order>
@@ -261,7 +268,14 @@ export const VoidRequest = z
 export type VoidRequest = z.infer<typeof VoidRequest>
 
 export const CompleteOrder = z
-  .object({ expectedVersion: ExpectedVersion })
+  .object({
+    expectedVersion: ExpectedVersion,
+    /**
+     * A business invoice: the buyer's tax details (`/tax-profiles`). Without it, a business that
+     * issues tax documents issues a consumer invoice.
+     */
+    taxProfileId: Id.nullable().optional(),
+  })
   .meta({ id: 'CompleteOrder' })
 export type CompleteOrder = z.infer<typeof CompleteOrder>
 

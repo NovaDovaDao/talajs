@@ -29,6 +29,8 @@ export const Terminal = z
     name: z.string(),
     /** Prefix for offline order numbers, e.g. "T2" → "T2-0042". */
     code: z.string(),
+    /** Settings for the tax-document adapter (e.g. the point-of-sale code). */
+    fiscal: z.record(z.string(), z.unknown()),
     paired: z.boolean(),
     pairingExpiresAt: Timestamp.nullable(),
     lastSeenAt: Timestamp.nullable(),
@@ -44,7 +46,9 @@ export const CreateTerminal = z
   .meta({ id: 'CreateTerminal' })
 export type CreateTerminal = z.infer<typeof CreateTerminal>
 
-export const UpdateTerminal = z.object({ name: Name.optional() }).meta({ id: 'UpdateTerminal' })
+export const UpdateTerminal = z
+  .object({ name: Name.optional(), fiscal: z.record(z.string(), z.unknown()).optional() })
+  .meta({ id: 'UpdateTerminal' })
 export type UpdateTerminal = z.infer<typeof UpdateTerminal>
 
 /** Returned once; only a hash of the code is stored. */
@@ -235,7 +239,7 @@ export type SyncPullResponse = z.infer<typeof SyncPullResponse>
 
 // ── review queue ────────────────────────────────────────────────────────────
 
-export const ReviewKind = z.enum(['SYNC_CONFLICT', 'NEGATIVE_STOCK', 'PAYMENT_MISMATCH'])
+export const ReviewKind = z.enum(['SYNC_CONFLICT', 'NEGATIVE_STOCK', 'PAYMENT_MISMATCH', 'FISCAL'])
 export const ReviewStatus = z.enum(['OPEN', 'RESOLVED', 'DISMISSED'])
 
 export const ReviewItem = z

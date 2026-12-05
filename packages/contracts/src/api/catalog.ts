@@ -18,6 +18,8 @@ export const Store = z
     currency: z.string(),
     timezone: z.string(),
     pricesIncludeTax: z.boolean(),
+    /** Settings for the deployment's tax-document adapter (e.g. establishment codes), checked by it. */
+    fiscal: z.record(z.string(), z.unknown()),
     /** Minutes after local midnight when the business day ends (240 = 04:00). */
     dayCutoffMinutes: z.number().int(),
     ...archived,
@@ -43,6 +45,7 @@ export const CreateStore = z
     currency: Currency,
     timezone: Timezone.default('UTC'),
     pricesIncludeTax: z.boolean().default(false),
+    fiscal: z.record(z.string(), z.unknown()).optional(),
     dayCutoffMinutes: z.number().int().min(0).max(1439).default(240),
   })
   .meta({ id: 'CreateStore' })
@@ -55,6 +58,7 @@ export const UpdateStore = z
     slug: Slug.optional(),
     timezone: Timezone.optional(),
     pricesIncludeTax: z.boolean().optional(),
+    fiscal: z.record(z.string(), z.unknown()).optional(),
     dayCutoffMinutes: z.number().int().min(0).max(1439).optional(),
   })
   .meta({ id: 'UpdateStore' })

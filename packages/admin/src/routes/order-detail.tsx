@@ -28,6 +28,7 @@ import { Link, useParams } from 'react-router'
 import { CashDialog } from '@/components/cash-dialog'
 import { CheckoutDialog } from '@/components/checkout-dialog'
 import { Confirm } from '@/components/confirm'
+import { FiscalCard } from '@/components/fiscal-card'
 import { FormDialog } from '@/components/form-dialog'
 import { MoneyInput } from '@/components/money-input'
 import { OrderStatusBadge } from '@/components/order-status'
@@ -472,14 +473,18 @@ export function OrderDetail() {
               </TableBody>
               <TableFooter>
                 <TableRow>
-                  <TableCell colSpan={3}>Subtotal</TableCell>
+                  <TableCell colSpan={3}>
+                    Subtotal{order.pricesIncludeTax && ' (before tax)'}
+                  </TableCell>
                   <TableCell className="text-right tabular-nums">
                     {money(order.subtotalMinor, cur)}
                   </TableCell>
                   <TableCell />
                 </TableRow>
                 <TableRow>
-                  <TableCell colSpan={3}>Tax</TableCell>
+                  <TableCell colSpan={3}>
+                    {order.pricesIncludeTax ? 'Tax (included)' : 'Tax'}
+                  </TableCell>
                   <TableCell className="text-right tabular-nums">
                     {money(order.taxMinor, cur)}
                   </TableCell>
@@ -564,6 +569,7 @@ export function OrderDetail() {
               ))}
             </CardContent>
           </Card>
+          <FiscalCard order={order} />
           {(order.completedAt || order.voidedAt || order.note) && (
             <Card>
               <CardContent className="flex flex-col gap-1 text-sm">

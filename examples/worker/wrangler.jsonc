@@ -30,7 +30,9 @@
     "BASE_RPC_URL": "",
     // Wompi without a Wompi account, for trying it out: "true" makes the customer's page offer
     // Approve and Decline instead of sending anything to Wompi. Leave "false" in production.
-    "WOMPI_MOCK": "false"
+    "WOMPI_MOCK": "false",
+    // `true` to try tax documents without Hacienda (never in production).
+    "DTE_MOCK": "false"
   },
   // The admin's static build, served by serveAdmin() under /admin. run_worker_first keeps the
   // asset layer from answering any other path (the API, your own routes).

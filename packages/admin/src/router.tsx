@@ -95,6 +95,10 @@ export function createAppRouter() {
                 path: 'payments',
                 lazy: page(() => import('./routes/payment-settings'), 'PaymentSettings'),
               },
+              {
+                path: 'tax-documents',
+                lazy: page(() => import('./routes/tax-documents'), 'TaxDocuments'),
+              },
               { path: '*', element: <NotFound /> },
             ],
           },

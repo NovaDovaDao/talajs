@@ -1,0 +1,255 @@
+import { env } from 'cloudflare:workers'
+import { createTalaApp, createTalaConsumer, type QueueMessage, sweepFiscal } from '@talajs/api'
+import { serviceToken } from '@talajs/api/auth/service-token'
+import { uuidv7 } from '@talajs/contracts'
+import { createDb } from '@talajs/db'
+import { describe, expect, it } from 'vitest'
+import { dteSv, makeTestCertificate, mockHacienda, verifyDocument } from '../../src/index.js'
+
+const SERVICE = 'test-service-token-0123456789abcdef0123456789'
+const KEY = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
+const NIT = '06142803901121'
+
+let down = false
+const hacienda = mockHacienda({ password: 'api-pw', down: () => down })
+const adapter = dteSv({ fetch: hacienda.fetch })
+const db = (e: Cloudflare.Env) => createDb({ url: e.HYPERDRIVE.connectionString, driver: 'pg' })
+const app = createTalaApp<Cloudflare.Env>({
+  db,
+  auth: serviceToken({ token: SERVICE }),
+  fiscal: adapter,
+  encryptionKey: KEY,
+})
+const consumer = createTalaConsumer<Cloudflare.Env>({ db, fiscal: adapter, encryptionKey: KEY })
+const testDb = db(env)
+
+async function call(method: string, path: string, body?: unknown) {
+  const res = await app.request(
+    path,
+    {
+      method,
+      headers: {
+        authorization: `Bearer ${SERVICE}`,
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    },
+    env,
+  )
+  const text = await res.text()
+  return { status: res.status, body: text ? JSON.parse(text) : null }
+}
+
+async function processEvents(orderId: string) {
+  const rows = await testDb.client.domainEvent.findMany({
+    where: { orderId, processedAt: null },
+    orderBy: { id: 'asc' },
+  })
+  const messages: QueueMessage[] = rows.map((r) => ({
+    body: { eventId: r.id },
+    attempts: 1,
+    ack: () => {},
+    retry: () => {},
+  }))
+  await consumer({ messages }, env)
+}
+
+const issuer = {
+  nit: '0614-280390-112-1',
+  nrc: '123456-7',
+  nombre: 'CAFÉ DE PRUEBA, S.A. DE C.V.',
+  nombreComercial: 'Café de Prueba',
+  codActividad: '56101',
+  descActividad: 'Restaurantes',
+  direccion: {
+    departamento: '06',
+    municipio: '23',
+    distrito: '14',
+    complemento: 'Calle La Mascota 123',
+  },
+  telefono: '22223333',
+  correo: 'hola@cafe.test',
+}
+const responsible = { nombre: 'Ana Pérez', tipoDocumento: '13', numDocumento: '01234567-8' }
+
+/** A café in San Salvador: prices include IVA, a $3.50 latte, connected to Hacienda (test). */
+async function cafe() {
+  down = false
+  const t = await call('POST', '/v1/tenants', {
+    name: 'Café de Prueba',
+    slug: `c-${uuidv7()}`,
+    defaultCurrency: 'USD',
+    ownerSubject: 'owner',
+  })
+  const base = `/v1/tenants/${t.body.id}`
+  const storeRes = await call('POST', `${base}/stores`, {
+    name: 'Centro',
+    slug: 'centro',
+    currency: 'USD',
+    timezone: 'America/El_Salvador',
+    pricesIncludeTax: true,
+  })
+  expect(storeRes.status, JSON.stringify(storeRes.body)).toBe(201)
+  const store = storeRes.body
+  const iva = (await call('POST', `${base}/tax-rates`, { name: 'IVA', rateBps: 1300 })).body
+  const latte = (
+    await call('POST', `${base}/items`, {
+      name: 'Latte',
+      taxRateId: iva.id,
+      variants: [{ name: 'Regular', priceMinor: 350 }],
+    })
+  ).body
+  const cert = await makeTestCertificate(NIT, 'cert-pw')
+  const setup = await call('PUT', `${base}/fiscal`, {
+    issuer,
+    responsible,
+    apiPassword: 'api-pw',
+    certificate: cert.xml,
+    certificatePassword: 'cert-pw',
+  })
+  expect(setup.status, JSON.stringify(setup.body)).toBe(200)
+  const codes = await call('PATCH', `${base}/stores/${store.id}`, {
+    fiscal: { codEstable: 'M001', codEstableMH: 'M001', codPuntoVenta: 'P001' },
+  })
+  expect(codes.status, JSON.stringify(codes.body)).toBe(200)
+  return { base, store, latte, cert }
+}
+
+async function sale(c: Awaited<ReturnType<typeof cafe>>, complete: Record<string, unknown> = {}) {
+  const order = (
+    await call('POST', `${c.base}/orders`, {
+      storeId: c.store.id,
+      lines: [{ variantId: c.latte.variants[0].id, quantity: 2 }],
+    })
+  ).body
+  await call('POST', `${c.base}/orders/${order.id}/payments`, {
+    method: 'CASH',
+    amountMinor: order.totalMinor,
+  })
+  const done = await call('POST', `${c.base}/orders/${order.id}/complete`, complete)
+  expect(done.status, JSON.stringify(done.body)).toBe(200)
+  return done.body
+}
+
+describe('connecting', () => {
+  it('checks the issuer details and that the certificate is theirs, and signs in', async () => {
+    const { base } = await cafe()
+    const other = await makeTestCertificate('06140000000000', 'x')
+    const wrong = await call('PUT', `${base}/fiscal`, {
+      issuer,
+      responsible,
+      certificate: other.xml,
+      certificatePassword: 'x',
+    })
+    expect(wrong.status).toBe(400)
+    expect(wrong.body.error.message).toMatch(/certificate is for NIT 06140000000000/)
+    const badCode = await call('PUT', `${base}/fiscal`, {
+      issuer: { ...issuer, nrc: 'abc' },
+      responsible,
+    })
+    expect(badCode.body.error.message).toMatch(/NRC/)
+    const account = (await call('GET', `${base}/fiscal`)).body
+    expect(account).toMatchObject({
+      status: 'ACTIVE',
+      production: false,
+      config: { issuer: { nit: NIT, nrc: '1234567' } },
+    })
+    expect(JSON.stringify(account)).not.toMatch(/cert-pw|api-pw|PRIVATE/)
+    expect((await call('POST', `${base}/fiscal/check`)).body).toEqual({ ok: true, message: null })
+  })
+})
+
+describe('selling', () => {
+  it('issues a consumer invoice per sale, signed with the business certificate and stamped', async () => {
+    const c = await cafe()
+    const order = await sale(c)
+    expect(order.fiscal).toMatchObject({
+      kind: 'sv:01',
+      label: 'Factura',
+      number: 'DTE-01-M001P001-000000000000001',
+      status: 'PENDING',
+    })
+    await processEvents(order.id)
+    const doc = (await call('GET', `${c.base}/fiscal-documents/${order.fiscal.id}`)).body
+    expect(doc.status).toBe('ACCEPTED')
+    expect(doc.stamp).toHaveLength(40)
+    expect(await verifyDocument(doc.signed, c.cert.publicKey)).toEqual(doc.document)
+    expect(doc.document.resumen).toMatchObject({ totalGravada: 7, totalIva: 0.81, totalPagar: 7 })
+    expect(doc.receipt).toContainEqual({ label: 'Sello de recepción', value: doc.stamp })
+    expect(doc.qrUrl).toBe(
+      `https://admin.factura.gob.sv/consultaPublica?ambiente=00&codGen=${doc.externalId}&fechaEmi=${doc.document.identificacion.fecEmi}`,
+    )
+    expect((await sale(c)).fiscal.number).toBe('DTE-01-M001P001-000000000000002')
+  })
+
+  it('issues a tax-credit invoice for a business, on its own sequence', async () => {
+    const c = await cafe()
+    const bad = await call('POST', `${c.base}/tax-profiles`, {
+      taxId: '06140101001010',
+      legalName: 'Empresa',
+    })
+    expect(bad.status).toBe(400) // NRC, activity and address are required for a CCF
+    const profile = (
+      await call('POST', `${c.base}/tax-profiles`, {
+        taxId: '0614-010100-101-0',
+        registration: '765432-1',
+        legalName: 'EMPRESA COMPRADORA, S.A.',
+        activityCode: '62010',
+        activity: 'Programación informática',
+        address: { departamento: '06', municipio: '23', distrito: '14', line: 'Col. Escalón' },
+        email: 'compras@empresa.test',
+      })
+    ).body
+    const order = await sale(c, { taxProfileId: profile.id })
+    expect(order.fiscal).toMatchObject({ kind: 'sv:03', number: 'DTE-03-M001P001-000000000000001' })
+    await processEvents(order.id)
+    const doc = (await call('GET', `${c.base}/fiscal-documents/${order.fiscal.id}`)).body
+    expect(doc.status).toBe('ACCEPTED')
+    expect(doc.document.receptor).toMatchObject({ nit: '06140101001010', nrc: '7654321' })
+    expect(doc.document.resumen).toMatchObject({ totalGravada: 6.19, montoTotalOperacion: 7 })
+  })
+
+  it('invalidates the invoice when the sale is refunded in full', async () => {
+    const c = await cafe()
+    const order = await sale(c)
+    await processEvents(order.id)
+    const doc = (await call('GET', `${c.base}/fiscal-documents/${order.fiscal.id}`)).body
+    await call('POST', `${c.base}/orders/${order.id}/refunds`, {
+      paymentId: order.payments[0].id,
+      amountMinor: order.payments[0].amountMinor,
+      reason: 'Wrong order',
+    })
+    await processEvents(order.id)
+    expect((await call('GET', `${c.base}/fiscal-documents/${doc.id}`)).body.status).toBe('VOIDED')
+    expect(hacienda.documents.get(doc.externalId)?.invalidated).toBe(true)
+    const events = (await call('GET', `${c.base}/fiscal-documents?kind=sv:invalidation`)).body.data
+    expect(events[0]).toMatchObject({ status: 'ACCEPTED', relatedId: doc.id })
+  })
+})
+
+describe('contingency', () => {
+  it('works offline while Hacienda is down, then reports and sends the documents', async () => {
+    const c = await cafe()
+    down = true
+    const order = await sale(c)
+    await processEvents(order.id)
+    const doc = (await call('GET', `${c.base}/fiscal-documents/${order.fiscal.id}`)).body
+    expect(doc.status).toBe('CONTINGENCY')
+    expect(doc.document.identificacion).toMatchObject({
+      tipoModelo: 2,
+      tipoOperacion: 2,
+      tipoContingencia: 1,
+    })
+
+    down = false
+    const services = { fiscal: adapter, encryptionKey: KEY }
+    await sweepFiscal(testDb, services)
+    await sweepFiscal(testDb, services)
+    const after = (await call('GET', `${c.base}/fiscal-documents/${doc.id}`)).body
+    expect(after.status).toBe('ACCEPTED')
+    expect(after.stamp).toHaveLength(40)
+    const paths = hacienda.requests.map((r) => r.path)
+    expect(paths).toContain('/fesv/contingencia')
+    expect(paths).toContain('/fesv/recepcionlote')
+  })
+})

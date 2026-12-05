@@ -1,4 +1,4 @@
-import { type Order, priceOrder } from '@talajs/contracts'
+import { type Order, priceOrder, type TaxProfile } from '@talajs/contracts'
 import type { Catalog, LineInput, RegisterData, Tender } from '../src/data'
 
 const now = () => new Date().toISOString()
@@ -102,14 +102,20 @@ export function fakeData(
   catalog = cafeCatalog(),
   opts: {
     paymentTypes?: { name: string; method: 'CARD' | 'OTHER'; requireReference?: boolean }[]
+    /** VAT-style: prices already include their tax. */
+    pricesIncludeTax?: boolean
+    /** The business issues tax documents: business invoices at checkout. */
+    invoices?: boolean
   } = {},
 ) {
+  if (opts.pricesIncludeTax) catalog.store.pricesIncludeTax = true
   catalog.paymentTypes = (opts.paymentTypes ?? [{ name: 'Card', method: 'CARD' }]).map((t, i) => ({
     id: id(),
     name: t.name,
     method: t.method,
     requireReference: t.requireReference ?? false,
     position: i,
+    fiscal: {},
     archivedAt: null,
     createdAt: now(),
     updatedAt: now(),
@@ -222,6 +228,8 @@ export function fakeData(
         tabName: input.tabName ?? null,
         note: null,
         currency: catalog.store.currency,
+        pricesIncludeTax: catalog.store.pricesIncludeTax,
+        taxProfileId: null,
         subtotalMinor: 0,
         discountMinor: 0,
         taxMinor: 0,
@@ -244,6 +252,7 @@ export function fakeData(
         lines: toLines(input.lines),
         payments: [],
         refunds: [],
+        fiscal: null,
       } as unknown as Order
       return save(reprice(o))
     },
@@ -282,12 +291,72 @@ export function fakeData(
       }
       return save(reprice({ ...o, payments: [...o.payments, payment] } as Order))
     },
-    async complete(order) {
-      calls.push(`complete:${order.id}`)
+    async complete(order, options) {
+      calls.push(`complete:${options?.taxProfileId ?? ''}`)
       const o = get(order.id)
       if (o.balanceDueMinor > 0) throw new Error('Balance due')
-      return save({ ...o, status: 'COMPLETED', completedAt: now() } as Order)
+      const business = options?.taxProfileId
+      const fiscal = opts.invoices
+        ? {
+            id: id(),
+            orderId: o.id,
+            storeId: o.storeId,
+            kind: business ? 'sv:03' : 'sv:01',
+            label: business ? 'Comprobante de crédito fiscal' : 'Factura',
+            number: `DTE-${business ? '03' : '01'}-M001P001-000000000000001`,
+            externalId: 'ABCD-1234',
+            status: 'PENDING' as const,
+            stamp: null,
+            qrUrl: 'https://admin.factura.gob.sv/consultaPublica?ambiente=00&codGen=ABCD-1234',
+            relatedId: null,
+            issuedAt: now(),
+            acceptedAt: null,
+            lastError: null,
+            receipt: [{ label: 'Número de control', value: 'DTE-01-M001P001-000000000000001' }],
+          }
+        : null
+      return save({
+        ...o,
+        status: 'COMPLETED',
+        completedAt: now(),
+        taxProfileId: business ?? null,
+        fiscal,
+      } as Order)
     },
+  }
+  if (opts.invoices) {
+    const profiles: TaxProfile[] = []
+    data.invoices = {
+      form: [
+        { key: 'taxId', label: 'NIT', type: 'text', required: true },
+        { key: 'legalName', label: 'Legal name', type: 'text', required: true },
+        { key: 'address.line', label: 'Address', type: 'text', required: true },
+      ],
+      async search(q) {
+        return profiles.filter((p) => p.taxId.startsWith(q) || p.legalName.includes(q))
+      },
+      async create(input) {
+        const p = {
+          id: id(),
+          customerId: null,
+          taxId: String(input.taxId),
+          registration: null,
+          legalName: String(input.legalName),
+          tradeName: null,
+          activityCode: null,
+          activity: null,
+          address: (input.address ?? {}) as Record<string, unknown>,
+          email: null,
+          phone: null,
+          archivedAt: null,
+          createdAt: now(),
+          updatedAt: now(),
+        }
+        calls.push(`tax-profile:${p.taxId}`)
+        profiles.push(p)
+        return p
+      },
+    }
   }
   return { data, orders, calls }
 }

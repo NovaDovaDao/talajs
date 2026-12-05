@@ -1,10 +1,11 @@
-import type { Order, PaymentType } from '@talajs/contracts'
+import type { Order, PaymentType, TaxProfile } from '@talajs/contracts'
 import { Button } from '@talajs/ui/components/button'
 import { Input } from '@talajs/ui/components/input'
-import { ArrowLeft, Banknote, CreditCard, HandCoins } from 'lucide-react'
+import { ArrowLeft, Banknote, Building2, CreditCard, HandCoins } from 'lucide-react'
 import { useId, useState } from 'react'
 import type { ExtraTender, RegisterData, Tender } from '../data'
 import { cashSuggestions, money } from '../money'
+import { BuyerSheet, buyerLabel } from './buyer'
 import { MoneyField } from './money-field'
 import { Panel } from './panel'
 
@@ -26,6 +27,8 @@ export function TenderSheet({
   data,
   paymentTypes,
   extras = [],
+  buyer = null,
+  onBuyer,
   onPaid,
   onClose,
   onError,
@@ -35,6 +38,9 @@ export function TenderSheet({
   /** The business's payment types, offered after Cash. */
   paymentTypes: PaymentType[]
   extras?: ExtraTender[]
+  /** The business invoiced, when the sale gets a business invoice (`data.invoices`). */
+  buyer?: TaxProfile | null
+  onBuyer?: (buyer: TaxProfile | null) => void
   onPaid: (paid: Paid) => void
   /** Closed with the order still open (some or nothing paid). */
   onClose: (order: Order) => void
@@ -43,6 +49,7 @@ export function TenderSheet({
   const [order, setOrder] = useState(initial)
   const [step, setStep] = useState<Step>('choose')
   const [extra, setExtra] = useState<ExtraTender | null>(null)
+  const [picking, setPicking] = useState(false)
   const due = order.balanceDueMinor
   const currency = order.currency
   const [amount, setAmount] = useState<number | null>(due)
@@ -97,6 +104,21 @@ export function TenderSheet({
     } finally {
       setBusy(false)
     }
+  }
+
+  if (picking && data.invoices) {
+    return (
+      <BuyerSheet
+        invoices={data.invoices}
+        dataKey={data.key}
+        onPick={(p) => {
+          onBuyer?.(p)
+          setPicking(false)
+        }}
+        onClose={() => setPicking(false)}
+        onError={onError}
+      />
+    )
   }
 
   if (extra) {
@@ -206,6 +228,26 @@ export function TenderSheet({
           <p className="rounded-lg bg-muted p-3 text-center text-sm" role="status">
             {lastPaid}
           </p>
+        )}
+
+        {step === 'choose' && data.invoices && onBuyer && (
+          <div className="flex items-center justify-between gap-2 rounded-lg border p-3">
+            <span className="flex min-w-0 flex-col">
+              <span className="text-xs text-muted-foreground">Invoice</span>
+              <span className="truncate text-sm font-medium" data-buyer>
+                {buyer ? buyerLabel(buyer) : 'Consumer'}
+              </span>
+            </span>
+            {buyer ? (
+              <Button variant="ghost" className="h-11" onClick={() => onBuyer(null)}>
+                Remove
+              </Button>
+            ) : (
+              <Button variant="outline" className="h-11" onClick={() => setPicking(true)}>
+                <Building2 /> Business invoice
+              </Button>
+            )}
+          </div>
         )}
 
         {step === 'choose' && (

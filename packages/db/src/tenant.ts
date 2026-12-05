@@ -59,6 +59,10 @@ const MODEL_SCOPE: Record<Prisma.ModelName, Scope> = {
   ClockEvent: 'tenant-owned',
   Shift: 'tenant-owned',
   Timecard: 'tenant-owned',
+  FiscalAccount: 'tenant-owned',
+  FiscalDocument: 'tenant-owned',
+  FiscalSequence: 'tenant-owned',
+  CustomerTaxProfile: 'tenant-owned',
   // People and their sessions belong to no single tenant (see @talajs/auth).
   AuthUser: 'system',
   AuthSession: 'system',

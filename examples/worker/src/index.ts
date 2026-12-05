@@ -5,6 +5,7 @@ import {
   type Mailer,
   redeliverEvents,
   sweepCheckouts,
+  sweepFiscal,
 } from '@talajs/api'
 import { cloudflareAccess } from '@talajs/api/auth/cloudflare-access'
 import { oidc } from '@talajs/api/auth/oidc'
@@ -13,6 +14,7 @@ import { resend } from '@talajs/api/email/resend'
 import { cleanupOAuthClients, createTalaAuth } from '@talajs/auth'
 import type { EventMessage } from '@talajs/contracts'
 import { createDb } from '@talajs/db'
+import { dteSv } from '@talajs/dte-sv'
 import { createTalaMcp, talaWellKnown } from '@talajs/mcp'
 import { usdcOnBase } from '@talajs/usdc'
 import { wompi } from '@talajs/wompi'
@@ -45,6 +47,12 @@ const payments = (env: AppEnv) => [
     mock: (env.WOMPI_MOCK as string) === 'true',
   }),
 ]
+
+/**
+ * Electronic invoices for El Salvador's Ministerio de Hacienda (DTE): each business connects its
+ * own account under Settings → Tax documents. `DTE_MOCK=true` stamps documents locally.
+ */
+const fiscal = (env: AppEnv) => dteSv({ mock: (env.DTE_MOCK as string) === 'true' })
 
 /** Resend when configured; otherwise sign-in links go to the log (local development). */
 const mailer = (env: AppEnv, from: string): Mailer =>
@@ -93,7 +101,8 @@ const tala = createTalaApp<AppEnv>({
   },
   allowSelfServeTenants: false,
   payments,
-  // Encrypts each business's payment secrets (wallet keys, API secrets).
+  fiscal,
+  // Encrypts each business's payment and tax secrets (wallet keys, API secrets, certificates).
   encryptionKey: (env) => env.TALA_ENCRYPTION_KEY,
   // Domain events go to a queue; the `queue` handler below processes them.
   events: { queue: (env) => env.TALA_EVENTS },
@@ -148,6 +157,9 @@ export default {
 
   queue: createTalaConsumer<AppEnv>({
     db,
+    // Sends each sale's tax document before its emailed receipt.
+    fiscal,
+    encryptionKey: (env) => env.TALA_ENCRYPTION_KEY,
     receipts: {
       mailer: (env) =>
         env.RESEND_API_KEY ? resend({ apiKey: env.RESEND_API_KEY, from: env.RECEIPTS_FROM }) : null,
@@ -170,6 +182,8 @@ export default {
         cleanupOAuthClients(client),
         // Asks the providers first, and closes their payment pages.
         sweepCheckouts(client, { payments: payments(env), encryptionKey: env.TALA_ENCRYPTION_KEY }),
+        // Retries tax documents, and works through contingencies once Hacienda answers.
+        sweepFiscal(client, { fiscal: fiscal(env), encryptionKey: env.TALA_ENCRYPTION_KEY }),
       ]).finally(() => client.dispose()),
     )
   },

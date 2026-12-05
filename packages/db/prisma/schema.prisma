@@ -81,6 +81,10 @@ model Tenant {
   clockEvents     ClockEvent[]
   shifts          Shift[]
   timecards       Timecard[]
+  fiscalAccounts  FiscalAccount[]
+  fiscalDocuments FiscalDocument[]
+  fiscalSequences FiscalSequence[]
+  taxProfiles     CustomerTaxProfile[]
 
   @@map("tenant")
   @@schema("tala")
@@ -94,6 +98,8 @@ model Store {
   currency         String    @db.Char(3)
   timezone         String    @default("UTC")
   pricesIncludeTax Boolean   @default(false) @map("prices_include_tax")
+  /// The fiscal adapter's settings for this store (e.g. establishment codes), validated by it.
+  fiscal           Json      @default("{}")
   /// When a business day ends, in minutes after local midnight (240 = 04:00): a shift started
   /// before then belongs to the previous day.
   dayCutoffMinutes Int       @default(240) @map("day_cutoff_minutes") @db.SmallInt
@@ -103,13 +109,14 @@ model Store {
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  terminals   Terminal[]
-  storeItems  StoreItem[]
-  stockLevels StockLevel[]
-  orders      Order[]
-  clockEvents ClockEvent[]
-  shifts      Shift[]
+  tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  terminals       Terminal[]
+  storeItems      StoreItem[]
+  stockLevels     StockLevel[]
+  orders          Order[]
+  fiscalDocuments FiscalDocument[]
+  clockEvents     ClockEvent[]
+  shifts          Shift[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, slug])
@@ -168,6 +175,8 @@ model Terminal {
   pinFailures      Int       @default(0) @map("pin_failures")
   pinLockedUntil   DateTime? @map("pin_locked_until") @db.Timestamptz(3)
   revokedAt        DateTime? @map("revoked_at") @db.Timestamptz(3)
+  /// The fiscal adapter's settings for this register (e.g. its point-of-sale code).
+  fiscal           Json      @default("{}")
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -435,10 +444,11 @@ model Customer {
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  notes  CustomerNote[]
-  tags   CustomerTag[]
-  orders Order[]
+  tenant      Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  notes       CustomerNote[]
+  tags        CustomerTag[]
+  orders      Order[]
+  taxProfiles CustomerTaxProfile[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, email])
@@ -514,47 +524,53 @@ enum OrderSource {
 
 model Order {
   /// Client-generated UUID; doubles as the idempotency key.
-  id             String      @id @db.Uuid
-  tenantId       String      @map("tenant_id") @db.Uuid
-  storeId        String      @map("store_id") @db.Uuid
-  terminalId     String?     @map("terminal_id") @db.Uuid
-  customerId     String?     @map("customer_id") @db.Uuid
+  id               String      @id @db.Uuid
+  tenantId         String      @map("tenant_id") @db.Uuid
+  storeId          String      @map("store_id") @db.Uuid
+  terminalId       String?     @map("terminal_id") @db.Uuid
+  customerId       String?     @map("customer_id") @db.Uuid
   /// Who sold it, when someone was clocked in at the register (for sales per shift).
-  staffProfileId String?     @map("staff_profile_id") @db.Uuid
+  staffProfileId   String?     @map("staff_profile_id") @db.Uuid
   /// Display number: per-store counter ("42") or terminal-prefixed offline ("T2-0042").
-  number         String
-  status         OrderStatus @default(OPEN)
-  source         OrderSource
-  isTab          Boolean     @default(false) @map("is_tab")
-  tabName        String?     @map("tab_name")
-  note           String?
-  currency       String      @db.Char(3)
-  subtotalMinor  Int         @default(0) @map("subtotal_minor")
-  discountMinor  Int         @default(0) @map("discount_minor")
-  taxMinor       Int         @default(0) @map("tax_minor")
-  totalMinor     Int         @default(0) @map("total_minor")
-  tipMinor       Int         @default(0) @map("tip_minor")
+  number           String
+  status           OrderStatus @default(OPEN)
+  source           OrderSource
+  isTab            Boolean     @default(false) @map("is_tab")
+  tabName          String?     @map("tab_name")
+  note             String?
+  currency         String      @db.Char(3)
+  /// The store's setting when the order opened: gross prices with tax inside (VAT-style), or net.
+  pricesIncludeTax Boolean     @default(false) @map("prices_include_tax")
+  subtotalMinor    Int         @default(0) @map("subtotal_minor")
+  discountMinor    Int         @default(0) @map("discount_minor")
+  taxMinor         Int         @default(0) @map("tax_minor")
+  totalMinor       Int         @default(0) @map("total_minor")
+  tipMinor         Int         @default(0) @map("tip_minor")
   /// Optimistic-concurrency version; bumped on every change (tabs edited from several terminals).
-  version        Int         @default(1)
-  openedAt       DateTime    @default(now()) @map("opened_at") @db.Timestamptz(3)
+  version          Int         @default(1)
+  openedAt         DateTime    @default(now()) @map("opened_at") @db.Timestamptz(3)
   /// Actor (member subject, service or terminal) who opened, completed or voided the order.
-  openedBy       String      @map("opened_by")
-  completedAt    DateTime?   @map("completed_at") @db.Timestamptz(3)
-  completedBy    String?     @map("completed_by")
-  voidedAt       DateTime?   @map("voided_at") @db.Timestamptz(3)
-  voidedBy       String?     @map("voided_by")
-  voidReason     String?     @map("void_reason")
-  receiptSentAt  DateTime?   @map("receipt_sent_at") @db.Timestamptz(3)
-  createdAt      DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt      DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+  openedBy         String      @map("opened_by")
+  completedAt      DateTime?   @map("completed_at") @db.Timestamptz(3)
+  completedBy      String?     @map("completed_by")
+  voidedAt         DateTime?   @map("voided_at") @db.Timestamptz(3)
+  voidedBy         String?     @map("voided_by")
+  voidReason       String?     @map("void_reason")
+  receiptSentAt    DateTime?   @map("receipt_sent_at") @db.Timestamptz(3)
+  /// The buyer's tax details when the sale needs a business invoice (a tax-credit document).
+  taxProfileId     String?     @map("tax_profile_id") @db.Uuid
+  createdAt        DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  store        Store         @relation(fields: [tenantId, storeId], references: [tenantId, id], onDelete: Restrict)
-  terminal     Terminal?     @relation(fields: [tenantId, terminalId], references: [tenantId, id], onDelete: Restrict)
-  customer     Customer?     @relation(fields: [tenantId, customerId], references: [tenantId, id], onDelete: Restrict)
-  staffProfile StaffProfile? @relation(fields: [tenantId, staffProfileId], references: [tenantId, id], onDelete: Restrict)
-  lines        OrderLine[]
-  payments     Payment[]
+  tenant          Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  store           Store               @relation(fields: [tenantId, storeId], references: [tenantId, id], onDelete: Restrict)
+  terminal        Terminal?           @relation(fields: [tenantId, terminalId], references: [tenantId, id], onDelete: Restrict)
+  customer        Customer?           @relation(fields: [tenantId, customerId], references: [tenantId, id], onDelete: Restrict)
+  staffProfile    StaffProfile?       @relation(fields: [tenantId, staffProfileId], references: [tenantId, id], onDelete: Restrict)
+  taxProfile      CustomerTaxProfile? @relation(fields: [tenantId, taxProfileId], references: [tenantId, id], onDelete: Restrict)
+  lines           OrderLine[]
+  payments        Payment[]
+  fiscalDocuments FiscalDocument[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, storeId, number])
@@ -734,6 +750,8 @@ model PaymentType {
   requireReference Boolean       @default(false) @map("require_reference")
   /// Order at the register, lowest first.
   position         Int           @default(0) @db.SmallInt
+  /// The fiscal adapter's settings for this type (e.g. the tax authority's payment code).
+  fiscal           Json          @default("{}")
   archivedAt       DateTime?     @map("archived_at") @db.Timestamptz(3)
   createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -827,6 +845,7 @@ enum ReviewKind {
   SYNC_CONFLICT
   NEGATIVE_STOCK
   PAYMENT_MISMATCH
+  FISCAL
 
   @@map("review_kind")
   @@schema("tala")
@@ -1462,5 +1481,145 @@ model Timecard {
   @@unique([tenantId, id])
   @@unique([tenantId, staffProfileId, periodStart])
   @@map("timecard")
+  @@schema("tala")
+}
+
+// ── Fiscal documents ────────────────────────────────────────────────────────
+
+/// A business's connection to its tax authority (one per tenant), through a fiscal adapter.
+model FiscalAccount {
+  id               String               @id @db.Uuid
+  tenantId         String               @map("tenant_id") @db.Uuid
+  adapter          String
+  status           PaymentAccountStatus @default(ACTIVE)
+  /// Documents go to the authority's production system, not its test one.
+  production       Boolean              @default(false)
+  /// The adapter's public settings (issuer details, defaults).
+  config           Json                 @default("{}")
+  /// The adapter's secrets (passwords, certificate), AES-GCM encrypted. Never returned.
+  credentials      String?
+  /// The adapter's cached sign-in with the authority, encrypted, and when it expires.
+  session          String?
+  sessionExpiresAt DateTime?            @map("session_expires_at") @db.Timestamptz(3)
+  createdAt        DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId])
+  @@map("fiscal_account")
+  @@schema("tala")
+}
+
+enum FiscalStatus {
+  /// Issued, not yet accepted by the authority.
+  PENDING
+  ACCEPTED
+  REJECTED
+  /// Issued while the authority couldn't be reached; sent later with a contingency event.
+  CONTINGENCY
+  /// Invalidated at the authority, or replaced before it was accepted.
+  VOIDED
+
+  @@map("fiscal_status")
+  @@schema("tala")
+}
+
+/// An official document (an invoice) or event (an invalidation) as sent to the tax authority.
+model FiscalDocument {
+  id            String       @id @db.Uuid
+  tenantId      String       @map("tenant_id") @db.Uuid
+  storeId       String       @map("store_id") @db.Uuid
+  orderId       String?      @map("order_id") @db.Uuid
+  /// The adapter's type, e.g. "sv:01" (consumer invoice), "sv:invalidation".
+  kind          String
+  /// The document's official number (e.g. the control number); null for events without one.
+  number        String?
+  /// The authority's identifier for it (e.g. the generation code).
+  externalId    String       @map("external_id")
+  status        FiscalStatus @default(PENDING)
+  /// The authority's acceptance stamp.
+  stamp         String?
+  /// The document as built, and as signed and sent: the legal record.
+  document      Json
+  signed        String?
+  /// The authority's last answer.
+  response      Json?
+  /// The public lookup link (the receipt's QR code).
+  qrUrl         String?      @map("qr_url")
+  /// The adapter's own notes on the document, never sent (e.g. the authority's codes for the
+  /// establishment it was issued at, for later events).
+  meta          Json         @default("{}")
+  /// For a reissue: the document it replaces. For an event: the document it's about.
+  relatedId     String?      @map("related_id") @db.Uuid
+  /// Contingency: the event that reported it, and the batch it was sent in.
+  contingencyId String?      @map("contingency_id") @db.Uuid
+  batch         String?
+  taxProfileId  String?      @map("tax_profile_id") @db.Uuid
+  issuedAt      DateTime     @map("issued_at") @db.Timestamptz(3)
+  acceptedAt    DateTime?    @map("accepted_at") @db.Timestamptz(3)
+  attempts      Int          @default(0)
+  nextAttemptAt DateTime?    @map("next_attempt_at") @db.Timestamptz(3)
+  lastError     String?      @map("last_error")
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant     Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  store      Store               @relation(fields: [tenantId, storeId], references: [tenantId, id], onDelete: Restrict)
+  order      Order?              @relation(fields: [tenantId, orderId], references: [tenantId, id], onDelete: Restrict)
+  taxProfile CustomerTaxProfile? @relation(fields: [tenantId, taxProfileId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, externalId])
+  @@index([tenantId, orderId])
+  @@index([tenantId, status, nextAttemptAt])
+  @@index([tenantId, issuedAt])
+  @@map("fiscal_document")
+  @@schema("tala")
+}
+
+/// Counters behind official numbers, keyed by the adapter (type, establishment, point of sale).
+model FiscalSequence {
+  tenantId String @map("tenant_id") @db.Uuid
+  key      String
+  last     BigInt @default(0)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@id([tenantId, key])
+  @@map("fiscal_sequence")
+  @@schema("tala")
+}
+
+/// A customer's tax details, for business invoices. A customer can have several.
+model CustomerTaxProfile {
+  id           String    @id @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  customerId   String?   @map("customer_id") @db.Uuid
+  /// The tax identification number (e.g. NIT).
+  taxId        String    @map("tax_id")
+  /// A VAT registration number, where separate (e.g. NRC).
+  registration String?
+  legalName    String    @map("legal_name")
+  tradeName    String?   @map("trade_name")
+  activityCode String?   @map("activity_code")
+  activity     String?
+  /// Address lines, plus the adapter's codes (e.g. department, municipality, district).
+  address      Json      @default("{}")
+  email        String?
+  phone        String?
+  archivedAt   DateTime? @map("archived_at") @db.Timestamptz(3)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  customer  Customer?        @relation(fields: [tenantId, customerId], references: [tenantId, id], onDelete: Restrict)
+  orders    Order[]
+  documents FiscalDocument[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, taxId])
+  @@map("customer_tax_profile")
   @@schema("tala")
 }

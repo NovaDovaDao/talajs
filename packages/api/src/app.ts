@@ -9,10 +9,12 @@ import { type SelfServeTenants, selfServeLimit } from './domain/tenancy.js'
 import type { Mailer } from './email/types.js'
 import { errorResponse, HttpError, toHttpError } from './errors.js'
 import { type EventQueue, publishEvents } from './events/publish.js'
+import type { FiscalAdapter } from './fiscal.js'
 import { authenticate, dbMiddleware, tenantMiddleware } from './middleware/index.js'
 import type { PaymentAdapter } from './payments.js'
 import { registerCatalogRoutes } from './routes/catalog.js'
 import { registerCustomerRoutes } from './routes/customers.js'
+import { registerFiscalRoutes } from './routes/fiscal.js'
 import { registerInventoryRoutes } from './routes/inventory.js'
 import { registerOrderRoutes } from './routes/orders.js'
 import { registerCheckoutRoutes, registerPaymentRoutes } from './routes/payments.js'
@@ -48,6 +50,12 @@ export interface TalaAppOptions<E> {
   auth: AuthAdapter<E> | AuthAdapter<E>[]
   /** Card, crypto or other processors. Cash is built in. */
   payments?: Configurable<readonly PaymentAdapter[], E>
+  /**
+   * Official tax documents for sales (electronic invoices), e.g. `dteSv()` from
+   * `@talajs/dte-sv`. Each business connects its own account under Settings. Needs
+   * `encryptionKey`. Also pass it to `createTalaConsumer` and `sweepFiscal`.
+   */
+  fiscal?: Configurable<FiscalAdapter, E>
   /**
    * Encrypts payment module secrets (e.g. a wallet key) at rest: 32 random bytes, base64
    * (`openssl rand -base64 32`), e.g. `(env) => env.TALA_ENCRYPTION_KEY`. Required by modules
@@ -106,6 +114,7 @@ export function createTalaApp<E = unknown>(options: TalaAppOptions<E>) {
   const paymentOptions = {
     ...(options.payments ? { payments: options.payments } : {}),
     ...(options.encryptionKey ? { encryptionKey: options.encryptionKey } : {}),
+    ...(options.fiscal ? { fiscal: options.fiscal } : {}),
   }
   app.use('/v1/checkout/*', dbMiddleware(options.db), publishEvents(options.events?.queue))
   app.use('/v1/webhooks/*', dbMiddleware(options.db), publishEvents(options.events?.queue))
@@ -147,6 +156,7 @@ export function createTalaApp<E = unknown>(options: TalaAppOptions<E>) {
   registerProposalRoutes(app)
   registerPaymentRoutes(app)
   registerStaffRoutes(app)
+  registerFiscalRoutes(app)
 
   if (options.openapi ?? true) {
     app.openAPIRegistry.registerComponent('securitySchemes', 'bearer', {

@@ -1,7 +1,10 @@
 import { EventMessage, type TalaEvent } from '@talajs/contracts'
 import type { TalaDb } from '@talajs/db'
+import { checkoutContext } from '../domain/checkout.js'
+import { invalidateIfRefunded, orderDocument, transmitOrder } from '../domain/fiscal.js'
 import { type ReceiptData, type RenderedEmail, renderReceipt } from '../email/receipt.js'
 import type { Mailer } from '../email/types.js'
+import type { FiscalAdapter } from '../fiscal.js'
 import { type Configurable, resolveConfig } from '../types.js'
 import type { EventQueue } from './publish.js'
 
@@ -36,6 +39,12 @@ export interface TalaConsumerOptions<E> {
   hooks?: TalaHooks<E>
   /** Email a receipt when an order with a customer email completes. */
   receipts?: ReceiptOptions<E>
+  /**
+   * The app's fiscal adapter and encryption key (as in createTalaApp): a completed sale's tax
+   * document is sent before its receipt, and a fully refunded sale's is invalidated.
+   */
+  fiscal?: Configurable<FiscalAdapter, E>
+  encryptionKey?: Configurable<string, E>
 }
 
 /** Seconds to wait before retry n (1-based): 10s, 20s, 40s, … capped at 15 minutes. */
@@ -76,8 +85,36 @@ export function createTalaConsumer<E>(options: TalaConsumerOptions<E>) {
             payload: (row.payload ?? {}) as Record<string, unknown>,
             createdAt: row.createdAt.toISOString(),
           }
+          const services = {
+            fiscal: options.fiscal ? resolveConfig(options.fiscal, env) : null,
+            encryptionKey: options.encryptionKey ? resolveConfig(options.encryptionKey, env) : null,
+          }
+          if (services.fiscal && event.orderId) {
+            const tdb = db.forTenant(event.tenantId)
+            if (event.type === 'order.completed') {
+              // Hacienda-style authorities stamp it in seconds; the receipt then carries it.
+              await transmitOrder(tdb, services, event.orderId)
+            } else if (event.type === 'refund.succeeded') {
+              const ctx = checkoutContext(
+                db,
+                event.tenantId,
+                { payments: [], events: [], ...services },
+                'system',
+              )
+              await invalidateIfRefunded(ctx, event.orderId).catch((error) =>
+                console.error(`tala: invalidating order ${event.orderId}'s document failed`, error),
+              )
+            }
+          }
           if (options.receipts && event.type === 'order.completed' && event.orderId) {
-            await sendReceipt(db, env, options.receipts, event.tenantId, event.orderId)
+            await sendReceipt(
+              db,
+              env,
+              options.receipts,
+              event.tenantId,
+              event.orderId,
+              services.fiscal,
+            )
           }
           await options.hooks?.onEvent?.(event, env)
           await db.client.domainEvent.update({
@@ -110,6 +147,7 @@ async function sendReceipt<E>(
   receipts: ReceiptOptions<E>,
   tenantId: string,
   orderId: string,
+  fiscal: FiscalAdapter | null,
 ) {
   const order = await db.client.order.findUnique({
     where: { id: orderId },
@@ -118,6 +156,7 @@ async function sendReceipt<E>(
       id: true,
       number: true,
       currency: true,
+      pricesIncludeTax: true,
       subtotalMinor: true,
       taxMinor: true,
       totalMinor: true,
@@ -157,7 +196,11 @@ async function sendReceipt<E>(
   if (!to || !mailer) return
 
   const { tenant, store, customer, receiptSentAt, tenantId: _, ...rest } = order
+  const document = fiscal ? await orderDocument({ fiscal }, db.forTenant(tenantId), orderId) : null
   const email = (receipts.render ?? renderReceipt)({
+    fiscal: document
+      ? { label: document.label, lines: document.receipt, qrUrl: document.qrUrl }
+      : null,
     tenantName: tenant.name,
     storeName: store.name,
     timezone: store.timezone,
