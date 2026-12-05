@@ -1,5 +1,39 @@
 # @talajs/api
 
+## 0.6.0
+
+### Minor Changes
+
+- 00d556d: Tax documents (electronic invoices), and El Salvador's DTE.
+  
+  - **Fiscal adapters** (`fiscal` in `createTalaApp`, `createTalaConsumer` and the new `sweepFiscal`): every completed sale gets an official document from the business's tax authority. It's built in the sale's transaction with a number that never repeats, and sent in the background. Rejections go to the review queue and can be sent again (`/fiscal-documents/{id}/resend`); when the authority can't be reached, documents are issued in contingency and reported and sent once it answers; accepted ones can be reissued and invalidated, and a full refund invalidates its document.
+  - **The business's account** at `/fiscal` (owners; secrets encrypted with `encryptionKey`, never returned) with a connection check and exports (`/fiscal/exports/{id}?month=`).
+  - **Business invoices:** customers' tax details at `/tax-profiles`; `POST /orders/{id}/complete` takes `taxProfileId`.
+  - **Settings for the adapter** on stores, registers and payment types (`fiscal`), checked by it.
+  - **Orders** carry their current document (`fiscal`) and `taxProfileId`; emailed receipts show it with a link to the authority's lookup. New review kind `FISCAL`, error codes `fiscal_error` and `fiscal_unavailable`.
+  - **`@talajs/dte-sv`** (new): El Salvador's Ministerio de Hacienda. Consumer invoices (01) and tax-credit invoices (03), invalidation and contingency events, signed in the Worker with the business's certificate (RS512), Hacienda's retry policy, and a `mock` mode.
+  - Run `tala-db migrate` for migration `0010`.
+- 4c2c43a: Payment types: the cashier picks how the customer pays, and reports tell them apart.
+  
+  - **Payment types** (`/payment-types`): each business lists the ways it takes money outside Tala, such as its own card terminal or a bank transfer. Every business starts with **Card**. A type can require a reference (an approval code, a transfer number). Owners manage them under Payments.
+  - **At the register**, after Cash, each type is a button; the payment is recorded as an external payment of that type (`paymentTypeId` on `POST /orders/{id}/payments`).
+  - **Every payment has a `label`**: "Cash", the type's name, or the payment module's label (Wompi, USDC). The order page, receipts, the MCP `get_order` tool and the **sales by payment method** report use it; the report has one line per type, module and cash (keys `CASH`, `type:<id>`, `provider:<id>`).
+  - A new payment method, `OTHER`, for types that aren't cards.
+  - Run `tala-db migrate` for migration `0008`: it creates "Card" for every business and files past card-terminal payments under it. Card payments recorded without a type (`external: true`) are filed under the business's matching type.
+- 618f2d7: Prices that include tax, shown that way everywhere.
+  
+  - **Orders remember their store's tax setting** (`pricesIncludeTax` on orders): changing a store's "prices include tax" setting no longer reprices orders that are already open. Run `tala-db migrate` for migration `0009`; existing orders take their store's current setting.
+  - **The register, receipts and receipt emails** show the total and "Includes tax" when prices include tax, instead of a subtotal plus tax. The admin's order page labels the figures "before tax" and "included".
+  - **`priceOrder` shares the tax over the lines** (`PricedLine.taxMinor`), proportionally and rounded so the lines add up exactly to the order's tax, for documents that list tax per line. It also returns `pricesIncludeTax`.
+
+### Patch Changes
+
+- Updated dependencies [00d556d]
+- Updated dependencies [4c2c43a]
+- Updated dependencies [618f2d7]
+  - @talajs/contracts@0.6.0
+  - @talajs/db@0.6.0
+
 ## 0.5.0
 
 ### Minor Changes
