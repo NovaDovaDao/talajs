@@ -33,6 +33,7 @@ Try it locally without publishing: `pnpm release:dry-run`.
 
 npm can only set up a trusted publisher for a package that already exists, so a new package's first version is published from a maintainer's machine:
 
+0. Give it the group's current version, depend on other `@talajs` packages with `workspace:*` (or, for adapters that extend `@talajs/api`, a `workspace:^` **peer** dependency plus a `workspace:*` dev dependency, so apps share one copy of the API), and don't publish it from a feature branch: its first version must come out of a version PR, built against the packages released with it. `node scripts/check-versions.mjs` (part of `pnpm lint`) fails when a published package's `@talajs` ranges miss the versions released alongside.
 1. Add it to `order` in `scripts/publish.mjs` (after its dependencies; last if nothing depends on it), to `packages` in `scripts/publish-exports.mjs`, and to the `fixed` group in `.changeset/config.json`.
 2. Merge the version PR as usual. CI publishes the existing packages and fails on the new one.
 3. Pull `main`, `npm login`, and run `pnpm release`. It skips versions already on npm and publishes the new package.

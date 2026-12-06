@@ -1,4 +1,5 @@
 import type { Order } from '@talajs/contracts'
+import { uuidv7 } from '@talajs/contracts'
 import { Button } from '@talajs/ui/components/button'
 import { Field, FieldDescription, FieldLabel } from '@talajs/ui/components/field'
 import { useState } from 'react'
@@ -30,7 +31,7 @@ export function CashDialog({
   const pay = useAction(
     (_: void, { api, tenant }) =>
       api.post<Order>(tenant.path(`/orders/${order.id}/payments`), {
-        id: crypto.randomUUID(),
+        id: uuidv7(),
         method: 'CASH',
         amountMinor: amount,
         tipMinor: tip ?? 0,

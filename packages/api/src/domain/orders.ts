@@ -6,8 +6,6 @@ import {
   type CreatePayment,
   type CreateRefund,
   EXTERNAL_PROVIDER,
-  type ListQuery,
-  type OrderListQuery,
   priceOrder,
   safeMul,
   type UpdateOrder,
@@ -18,7 +16,6 @@ import type { Prisma } from '@talajs/db'
 import { HttpError, notFound } from '../errors.js'
 import { emit } from '../events/publish.js'
 import { recordChange } from '../lib/change-log.js'
-import { toPage, withCursor } from '../lib/pagination.js'
 import {
   type ChargeResult,
   type CheckoutPayment,
@@ -28,7 +25,7 @@ import {
   type RefundResult,
 } from '../payments.js'
 import type { TenantContext, TenantTx } from '../types.js'
-import { assertStoreAccess, storeFilter } from './access.js'
+import { assertStoreAccess } from './access.js'
 import { audit } from './audit.js'
 import { issueForOrder, orderDocument } from './fiscal.js'
 import { accountFor, moduleOf } from './payment-modules.js'
@@ -167,10 +164,14 @@ const refundSelect = {
 
 const orderSelect = {
   ...headerSelect,
-  lines: { select: lineSelect, orderBy: { id: 'asc' } },
+  // In the order things happened: client ids aren't necessarily time-ordered.
+  lines: { select: lineSelect, orderBy: [{ addedAt: 'asc' }, { id: 'asc' }] },
   payments: {
-    select: { ...paymentSelect, refunds: { select: refundSelect, orderBy: { id: 'asc' } } },
-    orderBy: { id: 'asc' },
+    select: {
+      ...paymentSelect,
+      refunds: { select: refundSelect, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
+    },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
   },
 } satisfies Prisma.OrderSelect
 
@@ -230,31 +231,6 @@ export async function committedMinor(tx: TenantTx, orderId: string) {
 }
 
 export const getOrder = (ctx: TenantContext, id: string) => loadOrder(ctx, ctx.db, id)
-
-/** Newest first. */
-export async function listOrders(ctx: TenantContext, query: ListQuery & OrderListQuery) {
-  if (query.storeId) assertStoreAccess(ctx, query.storeId)
-  const filter = {
-    ...storeFilter(ctx),
-    ...(query.storeId ? { storeId: query.storeId } : {}),
-    ...(query.status ? { status: query.status } : {}),
-    ...(query.isTab === undefined ? {} : { isTab: query.isTab }),
-    ...(query.customerId ? { customerId: query.customerId } : {}),
-  }
-  const rows = await ctx.db.order.findMany({
-    where: withCursor(filter, query, 'desc'),
-    orderBy: { id: 'desc' },
-    take: query.limit + 1,
-    select: headerSelect,
-  })
-  return toPage(
-    rows.map((row) => {
-      const { payments, ...header } = withBalance(row)
-      return header
-    }),
-    query.limit,
-  )
-}
 
 // ── locking ─────────────────────────────────────────────────────────────────
 
@@ -1357,6 +1333,10 @@ export async function createRefund(ctx: TenantContext, id: string, input: Create
     })
     if (adapter) return { adapter, payment, lineIds }
     if (input.restock) await restockLines(ctx, tx, lineIds, 'REFUND')
+    await tx.order.update({
+      where: { id },
+      data: { refundedMinor: { increment: input.amountMinor } },
+    })
     await emit(ctx, tx, 'refund.succeeded', id, { refundId, paymentId: input.paymentId })
     return null
   })
@@ -1393,6 +1373,10 @@ export async function createRefund(ctx: TenantContext, id: string, input: Create
     })
     if (result.status === 'SUCCESS') {
       if (input.restock) await restockLines(ctx, tx, prepared.lineIds, 'REFUND')
+      await tx.order.update({
+        where: { id },
+        data: { refundedMinor: { increment: input.amountMinor } },
+      })
       await emit(ctx, tx, 'refund.succeeded', id, { refundId, paymentId: input.paymentId })
     }
     return loadOrder(ctx, tx, id)

@@ -1,4 +1,4 @@
-import { type Item, type ModifierGroup, priceOrder } from '@talajs/contracts'
+import { type Item, type ModifierGroup, priceOrder, uuidv7 } from '@talajs/contracts'
 import { useCallback, useMemo, useRef, useState } from 'react'
 import type { Catalog, LineInput } from './data'
 
@@ -131,7 +131,7 @@ export function useCart(catalog: Catalog | undefined, index: CatalogIndex) {
   const toInput = useCallback(
     (): LineInput[] =>
       lines.map((l) => ({
-        id: crypto.randomUUID(),
+        id: uuidv7(),
         variantId: l.variantId,
         quantity: l.quantity,
         modifierIds: l.modifierIds,

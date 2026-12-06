@@ -12,7 +12,7 @@
     "build": "pnpm -r --filter './packages/*' build",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r --workspace-concurrency=1 test",
-    "lint": "biome check . && node scripts/publish-exports.mjs --check",
+    "lint": "biome check . && node scripts/publish-exports.mjs --check && node scripts/check-versions.mjs",
     "format": "biome check --write .",
     "check": "pnpm lint && pnpm build && pnpm typecheck && pnpm test",
     "changeset": "changeset",

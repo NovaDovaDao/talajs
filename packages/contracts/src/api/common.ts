@@ -33,6 +33,14 @@ export function Page<T extends z.ZodType>(item: T) {
   return z.object({ data: z.array(item), nextCursor: Id.nullable() })
 }
 
+/** A page whose cursor is opaque text (lists sorted by something other than id). */
+export function CursorPage<T extends z.ZodType>(item: T) {
+  return z.object({ data: z.array(item), nextCursor: z.string().nullable() })
+}
+
+/** Opaque: from the previous page's `nextCursor`. */
+export const Cursor = z.string().min(1).max(500)
+
 export const ErrorCode = z.enum([
   'validation_error',
   'unauthenticated',

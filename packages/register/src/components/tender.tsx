@@ -1,4 +1,5 @@
 import type { Order, PaymentType, TaxProfile } from '@talajs/contracts'
+import { uuidv7 } from '@talajs/contracts'
 import { Button } from '@talajs/ui/components/button'
 import { Input } from '@talajs/ui/components/input'
 import { ArrowLeft, Banknote, Building2, CreditCard, HandCoins } from 'lucide-react'
@@ -85,14 +86,14 @@ export function TenderSheet({
     try {
       const tender: Tender = type
         ? {
-            id: crypto.randomUUID(),
+            id: uuidv7(),
             method: type.method,
             paymentTypeId: type.id,
             amountMinor: towards,
             tipMinor: tip ?? 0,
             ...(reference.trim() ? { reference: reference.trim() } : {}),
           }
-        : { id: crypto.randomUUID(), method: 'CASH', amountMinor: towards, tipMinor: tip ?? 0 }
+        : { id: uuidv7(), method: 'CASH', amountMinor: towards, tipMinor: tip ?? 0 }
       const next = await data.pay(order, tender)
       after(
         next,

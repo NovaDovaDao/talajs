@@ -1,8 +1,8 @@
 import { z } from 'zod'
-import { Id } from '../ids.js'
+import { ClientId, Id } from '../ids.js'
 import { MinorUnits, NonNegativeMinorUnits } from '../money.js'
-import { Name, Timestamp } from './common.js'
-import { FiscalDocument } from './fiscal.js'
+import { Cursor, Name, Timestamp } from './common.js'
+import { FiscalDocument, FiscalDocumentStatus } from './fiscal.js'
 
 /**
  * Orders and tabs (docs/PLAN.md §5).
@@ -199,7 +199,7 @@ const ExpectedVersion = z.number().int().min(1).optional()
 
 export const AddCatalogLine = z
   .strictObject({
-    id: Id.optional(),
+    id: ClientId.optional(),
     variantId: Id,
     quantity: Quantity.default(1),
     /** Chosen modifiers; each group's min/max selection rules are enforced. */
@@ -211,7 +211,7 @@ export const AddCatalogLine = z
 /** An open-price line that isn't in the catalog. */
 export const AddCustomLine = z
   .strictObject({
-    id: Id.optional(),
+    id: ClientId.optional(),
     name: Name,
     unitPriceMinor: NonNegativeMinorUnits,
     taxRateId: Id.nullable().default(null),
@@ -227,7 +227,7 @@ const Lines = z.array(AddLine).max(200)
 
 export const CreateOrder = z
   .object({
-    id: Id.optional(),
+    id: ClientId.optional(),
     storeId: Id,
     /** Online orders arrive through the storefront API (not yet available). */
     source: z.enum(['POS', 'ADMIN']).default('ADMIN'),
@@ -288,7 +288,7 @@ export type CompleteOrder = z.infer<typeof CompleteOrder>
  */
 export const CreatePayment = z
   .object({
-    id: Id.optional(),
+    id: ClientId.optional(),
     expectedVersion: ExpectedVersion,
     method: PaymentMethod,
     /** Which payment module, when several handle the method (see `/payment-modules`). */
@@ -330,7 +330,7 @@ export type CreatePayment = z.infer<typeof CreatePayment>
  */
 export const CreateRefund = z
   .object({
-    id: Id.optional(),
+    id: ClientId.optional(),
     paymentId: Id,
     amountMinor: MinorUnits.refine((n) => n > 0, 'Amount must be > 0'),
     reason: Reason,
@@ -345,12 +345,83 @@ export const CreateRefund = z
   .meta({ id: 'CreateRefund' })
 export type CreateRefund = z.infer<typeof CreateRefund>
 
-export const OrderListQuery = z.object({
+/** `number` sorts like `opened`: numbers are given in the order orders are opened. */
+export const OrderSort = z.enum(['opened', 'closed', 'number', 'total'])
+export type OrderSort = z.infer<typeof OrderSort>
+
+/** Filters shared by the orders list, its summary and its export. */
+export const OrderFilter = z.object({
   storeId: Id.optional(),
   status: OrderStatus.optional(),
+  /** `any`: some money refunded; `full`: all of it; `partial`: some but not all; `none`. */
+  refund: z.enum(['any', 'full', 'partial', 'none']).optional(),
   isTab: z.stringbool().optional(),
   customerId: Id.optional(),
+  /** Who sold it. */
+  staffProfileId: Id.optional(),
+  /** Paid (at least in part) this way: a method, a payment type, or a payment module. */
+  method: PaymentMethod.optional(),
+  paymentTypeId: Id.optional(),
+  provider: z.string().min(1).max(64).optional(),
+  /** Its tax document's status or kind, when the business issues them. */
+  fiscalStatus: FiscalDocumentStatus.optional(),
+  fiscalKind: z.string().min(1).max(50).optional(),
+  /** Order number, tab name, customer name or email, or tax document number. */
+  q: z.string().trim().min(1).max(100).optional(),
+  /**
+   * Business days (`YYYY-MM-DD`), inclusive, in each store's time zone and day cut-off: a sale
+   * counts on the day it was completed, an open or voided order on the day it was opened.
+   */
+  from: z.iso.date().optional(),
+  to: z.iso.date().optional(),
+  minTotal: z.coerce.number().int().min(0).optional(),
+  maxTotal: z.coerce.number().int().min(0).optional(),
+})
+export type OrderFilter = z.infer<typeof OrderFilter>
+
+export const OrderListQuery = OrderFilter.extend({
+  /** Opaque, from the previous page. */
+  cursor: Cursor.optional(),
+  sort: OrderSort.default('opened'),
+  dir: z.enum(['asc', 'desc']).default('desc'),
 })
 export type OrderListQuery = z.infer<typeof OrderListQuery>
+
+/** An order in the list, with what the list shows about it. */
+export const OrderListItem = z
+  .object({
+    ...orderFields,
+    staffName: z.string().nullable(),
+    customerName: z.string().nullable(),
+    customerEmail: z.string().nullable(),
+    /** How it was paid, e.g. ["Cash", "Card"]. */
+    paymentLabels: z.array(z.string()),
+    /** Its current tax document. */
+    fiscal: z
+      .object({ label: z.string(), number: z.string().nullable(), status: FiscalDocumentStatus })
+      .nullable(),
+  })
+  .meta({ id: 'OrderListItem' })
+export type OrderListItem = z.infer<typeof OrderListItem>
+
+/** Totals for everything an order filter matches, per currency. */
+export const OrderTotals = z
+  .object({
+    data: z.array(
+      z.object({
+        currency: z.string(),
+        count: z.number().int(),
+        subtotalMinor: z.number().int(),
+        taxMinor: z.number().int(),
+        totalMinor: z.number().int(),
+        tipMinor: z.number().int(),
+        refundedMinor: z.number().int(),
+        /** Total less refunds. */
+        netMinor: z.number().int(),
+      }),
+    ),
+  })
+  .meta({ id: 'OrderTotals' })
+export type OrderTotals = z.infer<typeof OrderTotals>
 
 export const OrderLineParams = z.object({ tenantId: Id, id: Id, lineId: Id })

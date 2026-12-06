@@ -4,9 +4,19 @@ import { z } from 'zod'
 // platform typings; declare just the Web Crypto surface we use.
 declare const crypto: { getRandomValues<T extends Uint8Array>(array: T): T }
 
-/** Any RFC 9562 UUID. Tala generates v7, but clients may send any version. */
+/** Any RFC 9562 UUID. Tala generates v7. */
 export const Id = z.uuid()
 export type Id = z.infer<typeof Id>
+
+/**
+ * An id a client makes for something that happens at a moment (an order, a line, a payment): a
+ * UUIDv7, so ids sort in the order things happened (`uuidv7()` here). Tala never relies on that
+ * order for lists (they sort by time), but other systems reading the ids may.
+ */
+export const ClientId = z.uuid({
+  version: 'v7',
+  error: 'Use a time-ordered UUIDv7 (uuidv7() in @talajs/contracts)',
+})
 
 // Monotonic state (RFC 9562 §6.2, method 1: a 12-bit counter in rand_a).
 let lastMs = -1

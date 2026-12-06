@@ -1,4 +1,5 @@
 import type { Order, PaymentModule } from '@talajs/contracts'
+import { uuidv7 } from '@talajs/contracts'
 import { Button } from '@talajs/ui/components/button'
 import {
   Dialog,
@@ -81,7 +82,7 @@ export function CheckoutDialog({
   const start = async () => {
     setStarting(true)
     try {
-      const id = crypto.randomUUID()
+      const id = uuidv7()
       await api.post<Order>(tenant.path(`/orders/${order.id}/payments`), {
         id,
         method: module.methods[0],

@@ -1,7 +1,8 @@
+import { env } from 'cloudflare:workers'
 import { uuidv7 } from '@talajs/contracts'
 import { describe, expect, it } from 'vitest'
 import { cafe } from './fixtures.js'
-import { tenantWithOwner } from './helpers.js'
+import { tenantWithOwner, testDb } from './helpers.js'
 
 describe('orders', () => {
   it('snapshots lines, prices them with tax and takes stock', async () => {
@@ -459,5 +460,202 @@ describe('order access', () => {
     expect((await api.post('/orders', { storeId: store.id, customerId: uuidv7() })).status).toBe(
       422,
     )
+  })
+})
+
+describe('order lists', () => {
+  it('lists newest first by time, whatever the ids, and pages through them', async () => {
+    const { t, api, store } = await cafe()
+    // Older registers made random (v4) ids: insert such orders directly, out of order.
+    const db = testDb(env)
+    const day = (n: number) => new Date(Date.UTC(2026, 10, 28 + n, 15))
+    const opened = [3, 0, 5, 1, 4, 2]
+    for (const n of opened) {
+      await db.client.order.create({
+        data: {
+          id: crypto.randomUUID(),
+          tenantId: t.tenantId,
+          storeId: store.id,
+          number: String(100 + n),
+          source: 'ADMIN',
+          currency: 'USD',
+          openedBy: 'test',
+          openedAt: day(n),
+        },
+      })
+    }
+    const first = await api.get(`/orders?storeId=${store.id}&limit=4`)
+    expect(first.status).toBe(200)
+    expect(first.body.data.map((o: { number: string }) => o.number)).toEqual([
+      '105',
+      '104',
+      '103',
+      '102',
+    ])
+    const rest = await api.get(
+      `/orders?storeId=${store.id}&limit=4&cursor=${encodeURIComponent(first.body.nextCursor)}`,
+    )
+    expect(rest.body.data.map((o: { number: string }) => o.number)).toEqual(['101', '100'])
+    expect(rest.body.nextCursor).toBeNull()
+    expect((await api.get('/orders?cursor=nonsense')).status).toBe(400)
+  })
+
+  it('asks registers for time-ordered (v7) ids', async () => {
+    const { api, store } = await cafe()
+    const v4 = await api.post('/orders', { id: crypto.randomUUID(), storeId: store.id })
+    expect(v4.status).toBe(400)
+    expect(JSON.stringify(v4.body)).toContain('UUIDv7')
+    expect((await api.post('/orders', { id: uuidv7(), storeId: store.id })).status).toBe(201)
+  })
+})
+
+describe('order filters, totals and export', () => {
+  /** Three sales and an open tab, with known days, payments, staff and a refund. */
+  async function shop() {
+    const ctx = await cafe()
+    const { api, store, ids, t } = ctx
+    const db = testDb(env)
+    await api.patch(`/stores/${store.id}`, {
+      timezone: 'America/El_Salvador',
+      dayCutoffMinutes: 240,
+    })
+    const staffRes = await api.post('/staff', { displayName: 'Rosa', storeIds: [store.id] })
+    expect(staffRes.status, JSON.stringify(staffRes.body)).toBe(201)
+    const staff = staffRes.body
+    const card = (await api.get('/payment-types')).body.data[0]
+    const customer = (
+      await api.post('/customers', { name: 'Ada Lovelace', email: 'ada@example.com' })
+    ).body
+    const sell = async (
+      lines: unknown[],
+      pay: Record<string, unknown>,
+      extra: Record<string, unknown> = {},
+    ) => {
+      const o = (await api.post('/orders', { storeId: store.id, lines, ...extra })).body
+      await api.post(`/orders/${o.id}/payments`, { amountMinor: o.totalMinor, ...pay })
+      return (await api.post(`/orders/${o.id}/complete`, {})).body
+    }
+    const cash = await sell(
+      [{ variantId: ids.croissant }],
+      { method: 'CASH' },
+      { staffProfileId: staff.id },
+    )
+    const byCard = await sell(
+      [{ variantId: ids.latte16, modifierIds: [ids.single] }],
+      { method: 'CARD', paymentTypeId: card.id },
+      { customerId: customer.id },
+    )
+    const big = await sell([{ name: 'Catering', unitPriceMinor: 10_000 }], { method: 'CASH' })
+    await api.post(`/orders/${big.id}/refunds`, {
+      paymentId: big.payments[0].id,
+      amountMinor: 2_000,
+      reason: 'Short',
+    })
+    const tab = (
+      await api.post('/orders', {
+        storeId: store.id,
+        isTab: true,
+        tabName: 'Table 4',
+        lines: [{ variantId: ids.croissant, quantity: 2 }],
+      })
+    ).body
+    // Put the sales on known business days in San Salvador (UTC−6, cut-off 04:00).
+    const at = (iso: string) => new Date(iso)
+    await db.client.order.update({
+      where: { id: cash.id },
+      data: { openedAt: at('2026-11-28T14:00:00Z'), completedAt: at('2026-11-28T14:05:00Z') },
+    })
+    await db.client.order.update({
+      // 01:30 on the 29th locally, before the 04:00 cut-off: still the 28th's business day.
+      where: { id: byCard.id },
+      data: { openedAt: at('2026-11-29T07:20:00Z'), completedAt: at('2026-11-29T07:30:00Z') },
+    })
+    await db.client.order.update({
+      where: { id: big.id },
+      data: { openedAt: at('2026-11-30T15:00:00Z'), completedAt: at('2026-11-30T15:10:00Z') },
+    })
+    await db.client.order.update({
+      where: { id: tab.id },
+      data: { openedAt: at('2026-12-01T15:00:00Z') },
+    })
+    return { ...ctx, t, staff, card, customer, cash, byCard, big, tab }
+  }
+  const numbers = (body: { data: { id: string }[] }, ids: Record<string, string>) =>
+    body.data.map((o) => Object.entries(ids).find(([, id]) => id === o.id)?.[0])
+
+  it('filters by business day, payment, staff, customer, refunds, status and search', async () => {
+    const s = await shop()
+    const ids = { cash: s.cash.id, byCard: s.byCard.id, big: s.big.id, tab: s.tab.id }
+    const get = async (q: string) => {
+      const res = await s.api.get(`/orders?storeId=${s.store.id}&${q}`)
+      expect(res.status, JSON.stringify(res.body)).toBe(200)
+      return numbers(res.body, ids)
+    }
+    expect(await get('')).toEqual(['tab', 'big', 'byCard', 'cash'])
+    expect(await get('from=2026-11-28&to=2026-11-28')).toEqual(['byCard', 'cash'])
+    expect(await get('from=2026-11-29')).toEqual(['tab', 'big'])
+    expect(await get('method=CARD')).toEqual(['byCard'])
+    expect(await get(`paymentTypeId=${s.card.id}`)).toEqual(['byCard'])
+    expect(await get(`staffProfileId=${s.staff.id}`)).toEqual(['cash'])
+    expect(await get(`customerId=${s.customer.id}`)).toEqual(['byCard'])
+    expect(await get('refund=partial')).toEqual(['big'])
+    expect(await get('refund=full')).toEqual([])
+    expect(await get('status=OPEN&isTab=true')).toEqual(['tab'])
+    expect(await get('q=table')).toEqual(['tab'])
+    expect(await get('q=ada%40example')).toEqual(['byCard'])
+    expect(await get(`q=${s.big.number}`)).toEqual(['big'])
+    expect(await get('minTotal=5000')).toEqual(['big'])
+    const list = (await s.api.get(`/orders?storeId=${s.store.id}&method=CARD`)).body.data[0]
+    expect(list).toMatchObject({
+      customerName: 'Ada Lovelace',
+      paymentLabels: [s.card.name],
+      fiscal: null,
+    })
+    expect((await s.api.get('/orders?from=2026-12-02&to=2026-12-01')).status).toBe(400)
+  })
+
+  it('sorts by total and by closing time, paging through either', async () => {
+    const s = await shop()
+    const ids = { cash: s.cash.id, byCard: s.byCard.id, big: s.big.id, tab: s.tab.id }
+    const all = async (q: string) => {
+      const out: (string | undefined)[] = []
+      let cursor = ''
+      do {
+        const res = await s.api.get(`/orders?storeId=${s.store.id}&limit=1&${q}${cursor}`)
+        out.push(...numbers(res.body, ids))
+        cursor = res.body.nextCursor ? `&cursor=${encodeURIComponent(res.body.nextCursor)}` : ''
+      } while (cursor)
+      return out
+    }
+    expect(await all('sort=total&dir=desc')).toEqual(['big', 'tab', 'byCard', 'cash'])
+    expect(await all('sort=total&dir=asc')).toEqual(['cash', 'byCard', 'tab', 'big'])
+    // Not closed yet: last, whichever way.
+    expect(await all('sort=closed&dir=desc')).toEqual(['big', 'byCard', 'cash', 'tab'])
+    expect(await all('sort=closed&dir=asc')).toEqual(['cash', 'byCard', 'big', 'tab'])
+  })
+
+  it('totals the whole filter, and exports it as CSV', async () => {
+    const s = await shop()
+    const totals = (await s.api.get(`/orders/totals?storeId=${s.store.id}&status=COMPLETED`)).body
+    const expected = s.cash.totalMinor + s.byCard.totalMinor + s.big.totalMinor
+    expect(totals.data).toEqual([
+      expect.objectContaining({
+        currency: 'USD',
+        count: 3,
+        totalMinor: expected,
+        refundedMinor: 2_000,
+        netMinor: expected - 2_000,
+      }),
+    ])
+    const csv = await s.t
+      .as(s.t.owner.caller)
+      .raw(`/orders/export?storeId=${s.store.id}&from=2026-11-28&to=2026-11-28`)
+    const rows = csv.trim().split('\r\n')
+    expect(rows[0]).toMatch(/^number,store,opened,closed,status/)
+    expect(rows).toHaveLength(3)
+    expect(rows[1]).toContain('Ada Lovelace')
+    expect(rows[1]).toContain('2026-11-29 01:30:00') // local time in San Salvador
+    const staff = s.t.as((await s.t.member('STAFF')).caller)
+    expect((await staff.get(`/orders/export?storeId=${s.store.id}`)).status).toBe(403)
   })
 })
