@@ -57,6 +57,9 @@ function published(name, version) {
   }
 }
 
+// One package failing (typically: its npm trusted publisher isn't set up) doesn't stop the
+// others; the run fails at the end, naming what's left to publish.
+const failed = []
 for (const dir of order) {
   const cwd = join('packages', dir)
   const {
@@ -75,23 +78,28 @@ for (const dir of order) {
     .at(-1)
   const tag = version.includes('-') ? 'next' : 'latest'
   console.log(`${dryRun ? 'Would publish' : 'Publishing'} ${name}@${version} (${tag})`)
-  execFileSync(
-    'npm',
-    [
-      'publish',
-      tarball,
-      '--access',
-      'public',
-      '--tag',
-      tag,
-      // In CI, log npm's trusted-publishing (OIDC) exchange so auth failures are diagnosable.
-      ...(ci ? ['--loglevel', 'verbose'] : []),
-      ...(dryRun ? ['--dry-run'] : []),
-    ],
-    {
-      stdio: 'inherit',
-    },
-  )
+  try {
+    execFileSync(
+      'npm',
+      [
+        'publish',
+        tarball,
+        '--access',
+        'public',
+        '--tag',
+        tag,
+        // In CI, log npm's trusted-publishing (OIDC) exchange so auth failures are diagnosable.
+        ...(ci ? ['--loglevel', 'verbose'] : []),
+        ...(dryRun ? ['--dry-run'] : []),
+      ],
+      {
+        stdio: 'inherit',
+      },
+    )
+  } catch {
+    failed.push(`${name}@${version}`)
+    continue
+  }
   if (dryRun) continue
   // Tag the release commit like `changeset publish` does; changesets/action pushes the tags
   // listed on "New tag:" lines and creates GitHub releases from them.
@@ -99,4 +107,14 @@ for (const dir of order) {
   const existing = run('git', ['tag', '--list', tagName]).trim()
   if (!existing) execFileSync('git', ['tag', tagName], { stdio: 'inherit' })
   console.log(`New tag: ${tagName}`)
+}
+
+if (failed.length > 0) {
+  console.error(
+    `\nNot published: ${failed.join(', ')}.\n` +
+      'In CI this is usually a missing npm trusted publisher for the package: publish it once ' +
+      'with `pnpm release` from a maintainer machine, then add its trusted publisher ' +
+      '(RELEASING.md, "Adding a package").',
+  )
+  process.exit(1)
 }
