@@ -22,7 +22,11 @@ interface Page<T> {
 
 const Id = z.uuid()
 const Search = z.string().trim().min(1).max(100)
-const Cursor = z.uuid().describe('`nextCursor` from the previous result, for the next page')
+const Cursor = z
+  .string()
+  .min(1)
+  .max(500)
+  .describe('`nextCursor` from the previous result, for the next page')
 const Limit = z.number().int().min(1).max(100).default(25)
 const LocalDate = z.iso.date().describe("A date in the store's time zone, YYYY-MM-DD")
 

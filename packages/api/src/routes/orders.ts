@@ -5,12 +5,12 @@ import {
   CreateOrder,
   CreatePayment,
   CreateRefund,
+  CursorPage,
   ListQuery,
   Order,
   OrderHeader,
   OrderLineParams,
   OrderListQuery,
-  Page,
   TenantParams,
   TenantResourceParams,
   UpdateOrder,
@@ -39,11 +39,15 @@ export function registerOrderRoutes<E>(app: TalaApp<E>) {
       tags,
       summary: 'List orders, newest first',
       request: { params: TenantParams, query: ListQuery.extend(OrderListQuery.shape) },
-      responses: { 200: json(Page(OrderHeader), 'A page of orders'), ...errorResponses },
+      responses: { 200: json(CursorPage(OrderHeader), 'A page of orders'), ...errorResponses },
     }),
     async (c) => {
       requireRole(c, 'STAFF')
-      return send(c, Page(OrderHeader), await orders.listOrders(tenantOf(c), c.req.valid('query')))
+      return send(
+        c,
+        CursorPage(OrderHeader),
+        await orders.listOrders(tenantOf(c), c.req.valid('query')),
+      )
     },
   )
 

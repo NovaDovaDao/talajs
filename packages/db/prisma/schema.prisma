@@ -576,6 +576,9 @@ model Order {
   @@unique([tenantId, storeId, number])
   @@index([tenantId, storeId, status, openedAt])
   @@index([tenantId, customerId, openedAt])
+  /// Lists are newest first by opening time, the id breaking ties.
+  @@index([tenantId, openedAt(sort: Desc), id(sort: Desc)])
+  @@index([tenantId, storeId, openedAt(sort: Desc), id(sort: Desc)])
   @@map("order")
   @@schema("tala")
 }

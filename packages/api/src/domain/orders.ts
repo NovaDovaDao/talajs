@@ -18,7 +18,7 @@ import type { Prisma } from '@talajs/db'
 import { HttpError, notFound } from '../errors.js'
 import { emit } from '../events/publish.js'
 import { recordChange } from '../lib/change-log.js'
-import { toPage, withCursor } from '../lib/pagination.js'
+import { afterCursor, toKeysetPage } from '../lib/keyset.js'
 import {
   type ChargeResult,
   type CheckoutPayment,
@@ -167,10 +167,14 @@ const refundSelect = {
 
 const orderSelect = {
   ...headerSelect,
-  lines: { select: lineSelect, orderBy: { id: 'asc' } },
+  // In the order things happened: client ids aren't necessarily time-ordered.
+  lines: { select: lineSelect, orderBy: [{ addedAt: 'asc' }, { id: 'asc' }] },
   payments: {
-    select: { ...paymentSelect, refunds: { select: refundSelect, orderBy: { id: 'asc' } } },
-    orderBy: { id: 'asc' },
+    select: {
+      ...paymentSelect,
+      refunds: { select: refundSelect, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
+    },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
   },
 } satisfies Prisma.OrderSelect
 
@@ -231,8 +235,14 @@ export async function committedMinor(tx: TenantTx, orderId: string) {
 
 export const getOrder = (ctx: TenantContext, id: string) => loadOrder(ctx, ctx.db, id)
 
-/** Newest first. */
-export async function listOrders(ctx: TenantContext, query: ListQuery & OrderListQuery) {
+/**
+ * Newest first, by when they were opened (the id breaks ties). Never by id: ids made by
+ * registers aren't necessarily time-ordered.
+ */
+export async function listOrders(
+  ctx: TenantContext,
+  query: Omit<ListQuery, 'cursor'> & OrderListQuery,
+) {
   if (query.storeId) assertStoreAccess(ctx, query.storeId)
   const filter = {
     ...storeFilter(ctx),
@@ -242,17 +252,18 @@ export async function listOrders(ctx: TenantContext, query: ListQuery & OrderLis
     ...(query.customerId ? { customerId: query.customerId } : {}),
   }
   const rows = await ctx.db.order.findMany({
-    where: withCursor(filter, query, 'desc'),
-    orderBy: { id: 'desc' },
+    where: { AND: [filter, afterCursor('openedAt', 'desc', query.cursor, true)] },
+    orderBy: [{ openedAt: 'desc' }, { id: 'desc' }],
     take: query.limit + 1,
     select: headerSelect,
   })
-  return toPage(
+  return toKeysetPage(
     rows.map((row) => {
       const { payments, ...header } = withBalance(row)
       return header
     }),
     query.limit,
+    (o) => o.openedAt,
   )
 }
 

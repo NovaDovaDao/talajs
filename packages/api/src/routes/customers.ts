@@ -2,6 +2,8 @@ import { createRoute } from '@hono/zod-openapi'
 import {
   CreateCustomer,
   CreateCustomerNote,
+  Cursor,
+  CursorPage,
   Customer,
   CustomerListQuery,
   CustomerNote,
@@ -94,8 +96,11 @@ export function registerCustomerRoutes<E>(app: TalaApp<E>) {
       path: tenantPath('/customers/{id}/orders'),
       tags: ['Customers'],
       summary: 'Order history, newest first',
-      request: { params: TenantResourceParams, query: ListQuery },
-      responses: { 200: json(Page(OrderSummary), 'A page of orders'), ...errorResponses },
+      request: {
+        params: TenantResourceParams,
+        query: ListQuery.extend({ cursor: Cursor.optional() }),
+      },
+      responses: { 200: json(CursorPage(OrderSummary), 'A page of orders'), ...errorResponses },
     }),
     async (c) => {
       requireRole(c, 'STAFF')
@@ -104,7 +109,7 @@ export function registerCustomerRoutes<E>(app: TalaApp<E>) {
         c.req.valid('param').id,
         c.req.valid('query'),
       )
-      return send(c, Page(OrderSummary), page)
+      return send(c, CursorPage(OrderSummary), page)
     },
   )
 

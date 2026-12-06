@@ -15,6 +15,9 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+// Versions in lockstep, and internal ranges that include them (see check-versions.mjs).
+execFileSync('node', ['scripts/check-versions.mjs'], { stdio: 'inherit' })
+
 const dryRun = process.argv.includes('--dry-run')
 const ci = process.env.GITHUB_ACTIONS === 'true'
 

@@ -38,20 +38,21 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run --config vitest.unit.config.ts && vitest run"
   },
-  "dependencies": {
-    "@talajs/api": "workspace:*"
+  "peerDependencies": {
+    "@talajs/api": "workspace:^"
   },
   "devDependencies": {
-    "ajv": "8.20.0",
-    "ajv-formats": "3.0.1",
     "@cloudflare/vitest-plugin": "1.8.2",
     "@cloudflare/workers-types": "^5.20261118.1",
-    "wrangler": "4.162.0",
+    "@talajs/api": "workspace:*",
     "@talajs/contracts": "workspace:*",
     "@talajs/db": "workspace:*",
     "@types/pg": "^8.23.1",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "hono": "^4.13.18",
     "pg": "^8.23.1",
-    "hono": "^4.13.18"
+    "wrangler": "4.162.0"
   },
   "engines": {
     "node": ">=22"

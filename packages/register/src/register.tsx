@@ -1,4 +1,5 @@
 import type { Item, Order, OrderHeader, TaxProfile } from '@talajs/contracts'
+import { uuidv7 } from '@talajs/contracts'
 import { Button } from '@talajs/ui/components/button'
 import { Input } from '@talajs/ui/components/input'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -193,7 +194,7 @@ export function Register({
             : await data.loadOrder(target.id)
         setTarget(null)
       } else {
-        order = await data.openOrder({ id: crypto.randomUUID(), lines: cart.toInput() })
+        order = await data.openOrder({ id: uuidv7(), lines: cart.toInput() })
       }
       cart.clear()
       setCartOpen(false)
@@ -218,7 +219,7 @@ export function Register({
   const openTab = () =>
     run(async () => {
       const order = await data.openOrder({
-        id: crypto.randomUUID(),
+        id: uuidv7(),
         lines: cart.toInput(),
         tabName: tabName.trim(),
       })

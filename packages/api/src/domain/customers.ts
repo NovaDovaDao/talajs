@@ -7,6 +7,7 @@ import {
   uuidv7,
 } from '@talajs/contracts'
 import { notFound } from '../errors.js'
+import { afterCursor, toKeysetPage } from '../lib/keyset.js'
 import { toPage, withCursor } from '../lib/pagination.js'
 import type { TenantContext, TenantTx } from '../types.js'
 import { storeFilter } from './access.js'
@@ -145,7 +146,7 @@ export async function createCustomerNote(
 export async function listCustomerOrders(
   ctx: TenantContext,
   customerId: string,
-  query: ListQuery,
+  query: Omit<ListQuery, 'cursor'> & { cursor?: string | undefined },
 ): Promise<{
   data: Array<
     Omit<OrderSummary, 'openedAt' | 'completedAt'> & { openedAt: Date; completedAt: Date | null }
@@ -154,8 +155,14 @@ export async function listCustomerOrders(
 }> {
   await loadCustomer(ctx.db, customerId)
   const rows = await ctx.db.order.findMany({
-    where: withCursor({ customerId, ...storeFilter(ctx) }, query, 'desc'),
-    orderBy: { id: 'desc' },
+    where: {
+      AND: [
+        { customerId, ...storeFilter(ctx) },
+        afterCursor('openedAt', 'desc', query.cursor, true),
+      ],
+    },
+    // By time: order ids from registers aren't necessarily time-ordered.
+    orderBy: [{ openedAt: 'desc' }, { id: 'desc' }],
     take: query.limit + 1,
     select: {
       id: true,
@@ -168,7 +175,7 @@ export async function listCustomerOrders(
       completedAt: true,
     },
   })
-  return toPage(rows, query.limit)
+  return toKeysetPage(rows, query.limit, (o) => o.openedAt)
 }
 
 export async function listTags(ctx: TenantContext) {

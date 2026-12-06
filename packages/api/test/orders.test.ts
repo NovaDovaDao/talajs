@@ -1,7 +1,8 @@
+import { env } from 'cloudflare:workers'
 import { uuidv7 } from '@talajs/contracts'
 import { describe, expect, it } from 'vitest'
 import { cafe } from './fixtures.js'
-import { tenantWithOwner } from './helpers.js'
+import { tenantWithOwner, testDb } from './helpers.js'
 
 describe('orders', () => {
   it('snapshots lines, prices them with tax and takes stock', async () => {
@@ -459,5 +460,51 @@ describe('order access', () => {
     expect((await api.post('/orders', { storeId: store.id, customerId: uuidv7() })).status).toBe(
       422,
     )
+  })
+})
+
+describe('order lists', () => {
+  it('lists newest first by time, whatever the ids, and pages through them', async () => {
+    const { t, api, store } = await cafe()
+    // Older registers made random (v4) ids: insert such orders directly, out of order.
+    const db = testDb(env)
+    const day = (n: number) => new Date(Date.UTC(2026, 10, 28 + n, 15))
+    const opened = [3, 0, 5, 1, 4, 2]
+    for (const n of opened) {
+      await db.client.order.create({
+        data: {
+          id: crypto.randomUUID(),
+          tenantId: t.tenantId,
+          storeId: store.id,
+          number: String(100 + n),
+          source: 'ADMIN',
+          currency: 'USD',
+          openedBy: 'test',
+          openedAt: day(n),
+        },
+      })
+    }
+    const first = await api.get(`/orders?storeId=${store.id}&limit=4`)
+    expect(first.status).toBe(200)
+    expect(first.body.data.map((o: { number: string }) => o.number)).toEqual([
+      '105',
+      '104',
+      '103',
+      '102',
+    ])
+    const rest = await api.get(
+      `/orders?storeId=${store.id}&limit=4&cursor=${encodeURIComponent(first.body.nextCursor)}`,
+    )
+    expect(rest.body.data.map((o: { number: string }) => o.number)).toEqual(['101', '100'])
+    expect(rest.body.nextCursor).toBeNull()
+    expect((await api.get('/orders?cursor=nonsense')).status).toBe(400)
+  })
+
+  it('asks registers for time-ordered (v7) ids', async () => {
+    const { api, store } = await cafe()
+    const v4 = await api.post('/orders', { id: crypto.randomUUID(), storeId: store.id })
+    expect(v4.status).toBe(400)
+    expect(JSON.stringify(v4.body)).toContain('UUIDv7')
+    expect((await api.post('/orders', { id: uuidv7(), storeId: store.id })).status).toBe(201)
   })
 })

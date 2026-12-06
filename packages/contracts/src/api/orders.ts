@@ -1,7 +1,7 @@
 import { z } from 'zod'
-import { Id } from '../ids.js'
+import { ClientId, Id } from '../ids.js'
 import { MinorUnits, NonNegativeMinorUnits } from '../money.js'
-import { Name, Timestamp } from './common.js'
+import { Cursor, Name, Timestamp } from './common.js'
 import { FiscalDocument } from './fiscal.js'
 
 /**
@@ -199,7 +199,7 @@ const ExpectedVersion = z.number().int().min(1).optional()
 
 export const AddCatalogLine = z
   .strictObject({
-    id: Id.optional(),
+    id: ClientId.optional(),
     variantId: Id,
     quantity: Quantity.default(1),
     /** Chosen modifiers; each group's min/max selection rules are enforced. */
@@ -211,7 +211,7 @@ export const AddCatalogLine = z
 /** An open-price line that isn't in the catalog. */
 export const AddCustomLine = z
   .strictObject({
-    id: Id.optional(),
+    id: ClientId.optional(),
     name: Name,
     unitPriceMinor: NonNegativeMinorUnits,
     taxRateId: Id.nullable().default(null),
@@ -227,7 +227,7 @@ const Lines = z.array(AddLine).max(200)
 
 export const CreateOrder = z
   .object({
-    id: Id.optional(),
+    id: ClientId.optional(),
     storeId: Id,
     /** Online orders arrive through the storefront API (not yet available). */
     source: z.enum(['POS', 'ADMIN']).default('ADMIN'),
@@ -288,7 +288,7 @@ export type CompleteOrder = z.infer<typeof CompleteOrder>
  */
 export const CreatePayment = z
   .object({
-    id: Id.optional(),
+    id: ClientId.optional(),
     expectedVersion: ExpectedVersion,
     method: PaymentMethod,
     /** Which payment module, when several handle the method (see `/payment-modules`). */
@@ -330,7 +330,7 @@ export type CreatePayment = z.infer<typeof CreatePayment>
  */
 export const CreateRefund = z
   .object({
-    id: Id.optional(),
+    id: ClientId.optional(),
     paymentId: Id,
     amountMinor: MinorUnits.refine((n) => n > 0, 'Amount must be > 0'),
     reason: Reason,
@@ -346,6 +346,8 @@ export const CreateRefund = z
 export type CreateRefund = z.infer<typeof CreateRefund>
 
 export const OrderListQuery = z.object({
+  /** Opaque, from the previous page: orders are listed by time, not by id. */
+  cursor: Cursor.optional(),
   storeId: Id.optional(),
   status: OrderStatus.optional(),
   isTab: z.stringbool().optional(),
