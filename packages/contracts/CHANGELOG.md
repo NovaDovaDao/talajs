@@ -1,5 +1,27 @@
 # @talajs/contracts
 
+## 0.7.0
+
+### Minor Changes
+
+- 785dca2: The orders list: filters, sorting, totals and CSV export.
+  
+  - **`GET /orders` filters** by business days (`from`, `to`, in each store's time zone and cut-off: a sale counts on the day it was completed), refunds (`refund=any|full|partial|none`), how it was paid (`method`, `paymentTypeId`, `provider`), who sold it (`staffProfileId`), customer, tax document (`fiscalStatus`, `fiscalKind`), total (`minTotal`, `maxTotal`) and a search (`q`: order number, tab, customer name or email, tax document number). It **sorts** by `opened`, `closed`, `number` or `total`, ascending or descending, and each row says who sold it, the customer, how it was paid and its tax document.
+  - **`GET /orders/totals`**: count, subtotal, tax, total, tips, refunds and net for everything a filter matches, per currency.
+  - **`GET /orders/export`** (managers): the filtered list as CSV, in each store's local time.
+  - **Admin → Orders & tabs**: search, day presets (today, yesterday, this week, this month, last month, custom), a filters sheet, sortable columns you can hide (remembered per device), a totals row and Export CSV. The filter lives in the URL, so a view can be bookmarked or shared.
+  - Orders keep their refunded total (`refundedMinor`). Run `tala-db migrate` for migration `0012` (add-only: a column, backfilled from refunds).
+
+### Patch Changes
+
+- 9fffe46: Order lists sorted by time, and adapters that share the app's API.
+  
+  - **Fix: "newest first" order lists were out of order** when registers made random (v4) ids, as the web register did. `GET /orders` and a customer's order history now sort by when each order was opened (the id breaks ties), and page with an opaque cursor (`nextCursor` is no longer an id). An order's lines, payments and refunds are listed in the order they happened.
+  - **Order, line, payment and refund ids from clients must be UUIDv7** (time-ordered; `uuidv7()` in `@talajs/contracts`). Others are refused with 400. The register and admin now make v7 ids.
+  - **`@talajs/usdc`, `@talajs/wompi` and `@talajs/dte-sv` peer-depend on `@talajs/api`** instead of bundling their own: install them next to it. Apps no longer need an override to make `@talajs/dte-sv` use their API.
+  - Releases check that every published package is at the same version and that internal ranges include it.
+  - Run `tala-db migrate` for migration `0011` (add-only: two indexes on `order`).
+
 ## 0.6.0
 
 ### Minor Changes
