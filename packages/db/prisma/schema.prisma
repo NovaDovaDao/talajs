@@ -546,6 +546,8 @@ model Order {
   taxMinor         Int         @default(0) @map("tax_minor")
   totalMinor       Int         @default(0) @map("total_minor")
   tipMinor         Int         @default(0) @map("tip_minor")
+  /// Successful refunds so far, kept with the order so lists can filter and sum by it.
+  refundedMinor    Int         @default(0) @map("refunded_minor")
   /// Optimistic-concurrency version; bumped on every change (tabs edited from several terminals).
   version          Int         @default(1)
   openedAt         DateTime    @default(now()) @map("opened_at") @db.Timestamptz(3)
