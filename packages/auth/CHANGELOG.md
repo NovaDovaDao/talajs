@@ -1,5 +1,15 @@
 # @talajs/auth
 
+## 0.7.0
+
+### Patch Changes
+
+- Updated dependencies [9fffe46]
+- Updated dependencies [785dca2]
+  - @talajs/contracts@0.7.0
+  - @talajs/db@0.7.0
+  - @talajs/api@0.7.0
+
 ## 0.6.0
 
 ### Patch Changes
