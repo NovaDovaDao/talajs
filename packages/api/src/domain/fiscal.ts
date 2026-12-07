@@ -4,6 +4,7 @@ import { HttpError, notFound } from '../errors.js'
 import type {
   FiscalAccountContext,
   FiscalAdapter,
+  FiscalFile,
   FiscalSale,
   FiscalTaxProfile,
   InvalidationRequest,
@@ -13,6 +14,7 @@ import type {
 } from '../fiscal.js'
 import { FiscalError } from '../fiscal.js'
 import { decryptSecret, encryptSecret } from '../lib/crypto.js'
+import { zip } from '../lib/zip.js'
 import type { TenantContext, TenantTx } from '../types.js'
 import { audit } from './audit.js'
 
@@ -34,6 +36,8 @@ const ACCOUNT_SELECT = {
   credentials: true,
   session: true,
   sessionExpiresAt: true,
+  transmission: true,
+  outageUntil: true,
 } as const
 
 type AccountRow = Prisma.FiscalAccountGetPayload<{ select: typeof ACCOUNT_SELECT }>
@@ -57,6 +61,7 @@ const DOCUMENT_SELECT = {
   contingencyId: true,
   batch: true,
   taxProfileId: true,
+  production: true,
   issuedAt: true,
   acceptedAt: true,
   attempts: true,
@@ -133,6 +138,10 @@ async function activeAccount(db: Db, services: FiscalServices) {
   return { row, account: accountContext(db, row, services.encryptionKey) }
 }
 
+/** Test environment only: the authority is treated as unreachable until then. */
+const inOutage = (row: Pick<AccountRow, 'production' | 'outageUntil'>) =>
+  !row.production && !!row.outageUntil && row.outageUntil.getTime() > Date.now()
+
 function requireAdapter(ctx: TenantContext) {
   if (!ctx.fiscal) throw notFound('Tax documents')
   return ctx.fiscal
@@ -162,13 +171,48 @@ export async function getFiscalAccount(ctx: TenantContext) {
     production: connected ? row.production : false,
     config: connected ? ((row.config ?? {}) as Record<string, unknown>) : {},
     hasSecrets: connected && !!row.credentials,
-  } as const
+    transmission: (connected && row.transmission === 'manual' ? 'manual' : 'automatic') as
+      | 'automatic'
+      | 'manual',
+    outageUntil:
+      connected && row.outageUntil && inOutage(row) ? row.outageUntil.toISOString() : null,
+    testProgress: connected && !row.production ? await testProgress(ctx, adapter) : [],
+    manualCount: connected ? await ctx.db.fiscalDocument.count({ where: { status: 'MANUAL' } }) : 0,
+  }
+}
+
+/** Accepted test documents per kind, against what the adapter says the authority requires. */
+async function testProgress(ctx: TenantContext, adapter: FiscalAdapter) {
+  const required = adapter.testRequirements ?? []
+  if (required.length === 0) return []
+  const counts = await ctx.db.fiscalDocument.groupBy({
+    by: ['kind'],
+    where: {
+      production: false,
+      kind: { in: required.map((r) => r.kind) },
+      // Invalidated documents were accepted first; they count.
+      OR: [{ status: 'ACCEPTED' }, { status: 'VOIDED', stamp: { not: null } }],
+    },
+    _count: { _all: true },
+  })
+  return required.map((r) => ({
+    kind: r.kind,
+    label: r.label,
+    required: r.count,
+    accepted: counts.find((c) => c.kind === r.kind)?._count._all ?? 0,
+  }))
 }
 
 export async function setupFiscalAccount(ctx: TenantContext, settings: Record<string, unknown>) {
   const adapter = requireAdapter(ctx)
   const row = await accountRow(ctx.db)
   const current = row && row.adapter === adapter.id ? row : null
+  const { transmission: wanted, ...rest } = settings
+  if (wanted !== undefined && wanted !== 'automatic' && wanted !== 'manual') {
+    throw new HttpError(400, 'validation_error', 'Transmission is automatic or manual')
+  }
+  const transmission = (wanted ?? current?.transmission ?? 'automatic') as 'automatic' | 'manual'
+  settings = rest
   let result: Awaited<ReturnType<FiscalAdapter['setup']>>
   try {
     result = await adapter.setup(
@@ -196,6 +240,8 @@ export async function setupFiscalAccount(ctx: TenantContext, settings: Record<st
       config: result.config as Prisma.InputJsonValue,
       credentials,
       production: result.production,
+      transmission,
+      ...(result.production ? { outageUntil: null } : {}),
       status: 'ACTIVE' as const,
       // A new password or environment needs a new sign-in.
       session: null,
@@ -203,6 +249,13 @@ export async function setupFiscalAccount(ctx: TenantContext, settings: Record<st
     }
     if (row) await tx.fiscalAccount.update({ where: { id: row.id }, data })
     else await tx.fiscalAccount.create({ data: { id: uuidv7(), tenantId: ctx.tenantId, ...data } })
+    // Back to automatic: documents waiting to be sent by hand go out with the next sweep.
+    if (transmission === 'automatic' && current?.transmission === 'manual') {
+      await tx.fiscalDocument.updateMany({
+        where: { status: 'MANUAL', kind: { in: Object.keys(adapter.kinds) } },
+        data: { status: 'PENDING', nextAttemptAt: null },
+      })
+    }
     await audit(tx, ctx.tenantId, {
       actor: ctx.actor,
       action: 'fiscal_account.updated',
@@ -211,6 +264,7 @@ export async function setupFiscalAccount(ctx: TenantContext, settings: Record<st
       details: {
         adapter: adapter.id,
         production: result.production,
+        transmission,
         newSecrets: Object.keys(result.secrets ?? {}),
       },
     })
@@ -461,6 +515,7 @@ export async function issueForOrder(
       taxProfileId: (
         await tx.order.findUnique({ where: { id: orderId }, select: { taxProfileId: true } })
       )?.taxProfileId,
+      production: active.row.production,
       issuedAt: at,
     },
   })
@@ -561,13 +616,26 @@ export async function transmitDocument(db: TenantDb, services: FiscalServices, i
   if (!adapter) return null
   const row = await db.fiscalDocument.findUnique({ where: { id }, select: DOCUMENT_SELECT })
   if (!row || row.status !== 'PENDING') return row?.status ?? null
-  const account = await accountForSending(db, services)
-  if (!account) return 'PENDING'
+  const sending = await sendingAccount(db, services)
+  if (!sending) return 'PENDING'
+  const { account } = sending
   if (!(await claim(db, id))) return 'PENDING'
+
+  // Manual transmission: sign it and leave it for someone to send by hand.
+  if (sending.row.transmission === 'manual') {
+    const signed = await adapter.sign(stored(row), account)
+    await db.fiscalDocument.update({
+      where: { id },
+      data: { status: 'MANUAL', signed, nextAttemptAt: null, lastError: null },
+    })
+    return 'MANUAL'
+  }
 
   let t: Transmission
   try {
-    t = await adapter.transmit(stored(row), account)
+    t = inOutage(sending.row)
+      ? { status: 'UNREACHABLE', message: 'Simulated outage (test environment)', signed: null }
+      : await adapter.transmit(stored(row), account)
   } catch (error) {
     // Not an outage (e.g. refused credentials): keep it pending and try again later.
     await db.fiscalDocument.update({
@@ -618,11 +686,15 @@ export async function transmitDocument(db: TenantDb, services: FiscalServices, i
 }
 
 /** The account documents are sent with: active, or turned off (issued documents still go). */
-async function accountForSending(db: Db, services: FiscalServices) {
+async function sendingAccount(db: Db, services: FiscalServices) {
   if (!services.fiscal) return null
   const row = await accountRow(db)
   if (!row || row.adapter !== services.fiscal.id) return null
-  return accountContext(db, row, services.encryptionKey)
+  return { row, account: accountContext(db, row, services.encryptionKey) }
+}
+
+async function accountForSending(db: Db, services: FiscalServices) {
+  return (await sendingAccount(db, services))?.account ?? null
 }
 
 /** Send an order's pending documents (from the queue consumer, after the sale). */
@@ -645,8 +717,9 @@ async function resolveContingency(db: TenantDb, services: FiscalServices, tenant
   const adapter = services.fiscal
   const contingency = adapter?.contingency
   if (!adapter || !contingency) return
-  const account = await accountForSending(db, services)
-  if (!account) return
+  const sending = await sendingAccount(db, services)
+  if (!sending || inOutage(sending.row) || sending.row.transmission === 'manual') return
+  const { account } = sending
 
   // 1. Report documents not yet reported (by store: an event belongs to one establishment).
   const unreported = await db.fiscalDocument.findMany({
@@ -688,9 +761,10 @@ async function resolveContingency(db: TenantDb, services: FiscalServices, tenant
           status: accepted ? 'ACCEPTED' : 'REJECTED',
           stamp: result.transmission.status === 'ACCEPTED' ? result.transmission.stamp : null,
           signed: result.transmission.signed,
-          response: (result.transmission.status === 'UNREACHABLE'
-            ? null
-            : result.transmission.response) as Prisma.InputJsonValue,
+          response: ('response' in result.transmission
+            ? result.transmission.response
+            : null) as Prisma.InputJsonValue,
+          production: sending.row.production,
           issuedAt: new Date(),
           acceptedAt: accepted ? new Date() : null,
           lastError: result.transmission.status === 'REJECTED' ? result.transmission.message : null,
@@ -848,11 +922,19 @@ export async function orderDocument(
 
 export async function listFiscalDocuments(
   ctx: TenantContext,
-  query: { orderId?: string; status?: string; kind?: string; limit: number; cursor?: string },
+  query: {
+    orderId?: string | undefined
+    relatedId?: string[] | undefined
+    status?: string | undefined
+    kind?: string | undefined
+    limit: number
+    cursor?: string | undefined
+  },
 ) {
   const rows = await ctx.db.fiscalDocument.findMany({
     where: {
       ...(query.orderId ? { orderId: query.orderId } : {}),
+      ...(query.relatedId ? { relatedId: { in: query.relatedId } } : {}),
       ...(query.status ? { status: query.status as DocumentRow['status'] } : {}),
       ...(query.kind ? { kind: query.kind } : {}),
       ...(ctx.storeIds.length ? { storeId: { in: ctx.storeIds } } : {}),
@@ -982,11 +1064,20 @@ async function invalidateRow(
   request: Omit<InvalidationRequest, 'at'>,
 ) {
   const adapter = requireAdapter(ctx)
-  const account = await requireAccount(ctx)
+  const sending = await sendingAccount(ctx.db, ctx)
+  if (!sending) throw new HttpError(409, 'invalid_state', 'Set up tax documents first')
+  const manual = sending.row.transmission === 'manual'
+  if (!manual && inOutage(sending.row)) {
+    throw new HttpError(503, 'fiscal_unavailable', 'The tax authority is down (simulated outage)')
+  }
   const at = new Date()
   let result: Awaited<ReturnType<FiscalAdapter['invalidate']>>
   try {
-    result = await adapter.invalidate(stored(row), { ...request, at }, account)
+    result = await adapter.invalidate(
+      stored(row),
+      { ...request, at, send: !manual },
+      sending.account,
+    )
   } catch (error) {
     throw new HttpError(422, 'fiscal_error', message(error))
   }
@@ -1005,11 +1096,14 @@ async function invalidateRow(
         number: result.event.number,
         externalId: result.event.externalId,
         document: result.event.document as Prisma.InputJsonValue,
-        status: t.status === 'ACCEPTED' ? 'ACCEPTED' : 'REJECTED',
+        meta: (result.event.meta ?? {}) as Prisma.InputJsonValue,
+        // Manual transmission: signed, waiting to be sent by hand.
+        status: t.status === 'NOT_SENT' ? 'MANUAL' : t.status,
         stamp: t.status === 'ACCEPTED' ? t.stamp : null,
         signed: t.signed,
-        response: t.response as Prisma.InputJsonValue,
+        response: ('response' in t ? t.response : null) as Prisma.InputJsonValue,
         relatedId: row.id,
+        production: row.production,
         issuedAt: at,
         acceptedAt: t.status === 'ACCEPTED' ? at : null,
         lastError: t.status === 'REJECTED' ? t.message : null,
@@ -1023,7 +1117,7 @@ async function invalidateRow(
       action: 'fiscal_document.invalidated',
       subjectType: 'fiscal_document',
       subjectId: row.id,
-      details: { reason: request.reason, accepted: t.status === 'ACCEPTED', event: eventId },
+      details: { reason: request.reason, status: t.status, event: eventId },
     })
   })
   if (t.status === 'REJECTED') {
@@ -1101,6 +1195,7 @@ export async function reissueDocument(
         meta: (issued.meta ?? {}) as Prisma.InputJsonValue,
         relatedId: row.id,
         taxProfileId: order.taxProfileId,
+        production: account.production,
         issuedAt: at,
       },
     })
@@ -1182,6 +1277,205 @@ export async function runExport(
     select: DOCUMENT_SELECT,
   })
   return exporter.run(rows.map(stored), query.month)
+}
+
+// ── manual transmission and the test stage ──────────────────────────────────
+
+/** The files to send by hand for a document. */
+function filesOf(adapter: FiscalAdapter, row: DocumentRow): FiscalFile[] {
+  const doc = stored(row)
+  if (adapter.downloads) return adapter.downloads(doc)
+  const base = (row.number ?? row.externalId).replace(/[^\w.-]+/g, '_')
+  return [
+    {
+      filename: `${base}.json`,
+      contentType: 'application/json',
+      body: `${JSON.stringify(row.document, null, 2)}\n`,
+    },
+  ]
+}
+
+/** A document's files: one by name, or all of them as a zip. */
+export async function downloadDocument(ctx: TenantContext, id: string, file?: string) {
+  const adapter = requireAdapter(ctx)
+  const row = await loadDocument(ctx, id)
+  if (!row.signed && row.status === 'MANUAL') {
+    throw new HttpError(409, 'invalid_state', 'The document is not signed yet')
+  }
+  const files = filesOf(adapter, row)
+  if (file) {
+    const found = files.find((f) => f.filename === file)
+    if (!found) throw notFound('File')
+    return found
+  }
+  const base = (row.number ?? row.externalId).replace(/[^\w.-]+/g, '_')
+  return {
+    filename: `${base}.zip`,
+    contentType: 'application/zip',
+    body: zip(files.map((f) => ({ name: f.filename, body: f.body }))),
+  }
+}
+
+/** Several documents' files in one zip, a folder each: e.g. everything waiting to be sent. */
+export async function downloadDocuments(
+  ctx: TenantContext,
+  query: {
+    status: string
+    from?: string | undefined
+    to?: string | undefined
+    kind?: string | undefined
+  },
+) {
+  const adapter = requireAdapter(ctx)
+  const rows = await ctx.db.fiscalDocument.findMany({
+    where: {
+      status: query.status as DocumentRow['status'],
+      ...(query.kind ? { kind: query.kind } : {}),
+      ...(query.from || query.to
+        ? {
+            issuedAt: {
+              ...(query.from ? { gte: new Date(`${query.from}T00:00:00Z`) } : {}),
+              ...(query.to
+                ? { lt: new Date(Date.parse(`${query.to}T00:00:00Z`) + 86_400_000) }
+                : {}),
+            },
+          }
+        : {}),
+      ...(ctx.storeIds.length ? { storeId: { in: ctx.storeIds } } : {}),
+    },
+    orderBy: [{ issuedAt: 'asc' }, { id: 'asc' }],
+    take: 1000,
+    select: DOCUMENT_SELECT,
+  })
+  if (rows.length === 0) throw notFound('Documents')
+  const entries = rows.flatMap((row) => {
+    const folder = (row.number ?? row.externalId).replace(/[^\w.-]+/g, '_')
+    return filesOf(adapter, row).map((f) => ({ name: `${folder}/${f.filename}`, body: f.body }))
+  })
+  return {
+    filename: 'tax-documents.zip',
+    contentType: 'application/zip',
+    body: zip(entries),
+    count: rows.length,
+  }
+}
+
+/**
+ * Record what the authority answered for a document sent by hand: accepted with its stamp, or
+ * rejected with the reasons (it then goes to the review queue, to fix and send again).
+ */
+export async function recordResult(
+  ctx: TenantContext,
+  id: string,
+  input: {
+    stamp?: string | undefined
+    rejected?: boolean | undefined
+    message?: string | undefined
+    response?: unknown
+  },
+) {
+  const adapter = requireAdapter(ctx)
+  const row = await loadDocument(ctx, id)
+  if (row.status !== 'MANUAL' && row.status !== 'PENDING' && row.status !== 'REJECTED') {
+    throw new HttpError(409, 'invalid_state', `The document is already ${row.status.toLowerCase()}`)
+  }
+  let t: Transmission
+  if (input.response !== undefined && adapter.parseResponse) {
+    try {
+      t = adapter.parseResponse(input.response, stored(row))
+    } catch (error) {
+      throw new HttpError(400, 'validation_error', message(error))
+    }
+  } else if (input.rejected) {
+    if (!input.message) throw new HttpError(400, 'validation_error', 'Say why it was rejected')
+    t = {
+      status: 'REJECTED',
+      message: input.message,
+      signed: row.signed,
+      response: input.response ?? null,
+    }
+  } else if (input.stamp) {
+    t = {
+      status: 'ACCEPTED',
+      stamp: input.stamp,
+      signed: row.signed ?? '',
+      response: input.response ?? null,
+    }
+  } else {
+    throw new HttpError(400, 'validation_error', 'Give the stamp, or say it was rejected and why')
+  }
+  if (t.status !== 'ACCEPTED' && t.status !== 'REJECTED') {
+    throw new HttpError(400, 'validation_error', "That isn't an answer from the authority")
+  }
+  await record(ctx.db, ctx.tenantId, row, { ...t, signed: t.signed || row.signed } as Transmission)
+  await audit(ctx.db as unknown as TenantTx, ctx.tenantId, {
+    actor: ctx.actor,
+    action: 'fiscal_document.recorded',
+    subjectType: 'fiscal_document',
+    subjectId: id,
+    details: { status: t.status, number: row.number },
+  })
+  if (t.status === 'ACCEPTED') {
+    await resolveReviews(ctx.db, id, ctx.actor, 'Accepted (recorded by hand)')
+    const related = row.relatedId
+      ? await ctx.db.fiscalDocument.findUnique({
+          where: { id: row.relatedId },
+          select: DOCUMENT_SELECT,
+        })
+      : null
+    if (related && !isSaleKind(adapter, row.kind)) {
+      // An event about a document (an invalidation): it's now invalidated.
+      await ctx.db.fiscalDocument.update({ where: { id: related.id }, data: { status: 'VOIDED' } })
+    } else if (related && related.status === 'ACCEPTED' && isSaleKind(adapter, row.kind)) {
+      // A replacement (reissue): now invalidate the original, naming it.
+      const replacement = await ctx.db.fiscalDocument.findUniqueOrThrow({
+        where: { id },
+        select: DOCUMENT_SELECT,
+      })
+      await invalidateRow(ctx, related, {
+        reason: 'error',
+        replacement: stored(replacement),
+        note: null,
+      })
+    }
+  }
+  return getFiscalDocument(ctx, id)
+}
+
+/** Test environment only: treat the authority as down for a while, to practise contingency. */
+export async function simulateOutage(ctx: TenantContext, minutes: number) {
+  requireAdapter(ctx)
+  const row = await accountRow(ctx.db)
+  if (!row) throw notFound('Tax documents')
+  if (row.production) {
+    throw new HttpError(
+      409,
+      'invalid_state',
+      'Outages can only be simulated in the test environment',
+    )
+  }
+  await ctx.db.fiscalAccount.update({
+    where: { id: row.id },
+    data: { outageUntil: minutes > 0 ? new Date(Date.now() + minutes * 60_000) : null },
+  })
+  return getFiscalAccount(ctx)
+}
+
+/** Send what's due and work through contingency for this business now, instead of waiting. */
+export async function sweepNow(ctx: TenantContext) {
+  requireAdapter(ctx)
+  const pending = await ctx.db.fiscalDocument.findMany({
+    where: { status: 'PENDING' },
+    orderBy: { issuedAt: 'asc' },
+    take: 50,
+    select: { id: true },
+  })
+  for (const { id } of pending) {
+    await ctx.db.fiscalDocument.update({ where: { id }, data: { nextAttemptAt: null } })
+    await transmitDocument(ctx.db, ctx, id)
+  }
+  await resolveContingency(ctx.db, ctx, ctx.tenantId)
+  return getFiscalAccount(ctx)
 }
 
 export type { DocumentRow }

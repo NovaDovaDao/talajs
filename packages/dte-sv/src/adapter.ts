@@ -28,6 +28,7 @@ import {
   HaciendaUnreachable,
   haciendaClient,
   type Reception,
+  reception,
 } from './client.js'
 import {
   type Ambiente,
@@ -468,6 +469,102 @@ export function dteSv(options: DteSvOptions = {}): FiscalAdapter {
       }
     },
 
+    async sign(doc, account) {
+      return sign(doc.document, account)
+    },
+
+    downloads(doc) {
+      const code = doc.externalId
+      const document = doc.document as {
+        identificacion: {
+          ambiente: string
+          version: number
+          tipoDte?: string
+          codigoGeneracion: string
+        }
+        emisor: { nit: string }
+      }
+      const files = [
+        {
+          // The document as Hacienda's schema describes it.
+          filename: `${code}.json`,
+          contentType: 'application/json',
+          body: `${JSON.stringify(doc.document, null, 2)}\n`,
+        },
+      ]
+      if (doc.signed) {
+        const id = document.identificacion
+        const body =
+          doc.kind === 'sv:contingency'
+            ? { nit: document.emisor.nit, documento: doc.signed }
+            : doc.kind === 'sv:invalidation'
+              ? { ambiente: id.ambiente, idEnvio: 1, version: id.version, documento: doc.signed }
+              : {
+                  ambiente: id.ambiente,
+                  idEnvio: 1,
+                  version: id.version,
+                  tipoDte: id.tipoDte,
+                  documento: doc.signed,
+                  codigoGeneracion: id.codigoGeneracion,
+                }
+        files.push(
+          {
+            // Signed, as customers receive it (with the stamp once accepted).
+            filename: `${code}-firmado.json`,
+            contentType: 'application/json',
+            body: `${JSON.stringify(
+              {
+                ...(doc.document as object),
+                firmaElectronica: doc.signed,
+                ...(doc.stamp ? { selloRecibido: doc.stamp } : {}),
+              },
+              null,
+              2,
+            )}\n`,
+          },
+          {
+            // The body for Hacienda's API (recepciondte, anulardte or contingencia).
+            filename: `${code}-transmision.json`,
+            contentType: 'application/json',
+            body: `${JSON.stringify(body, null, 2)}\n`,
+          },
+        )
+      }
+      return files
+    },
+
+    parseResponse(response, doc) {
+      const raw = typeof response === 'string' ? JSON.parse(response) : response
+      if (!raw || typeof raw !== 'object' || !('estado' in raw)) {
+        throw new Error('That isn\'t Hacienda\'s answer (it has no "estado")')
+      }
+      const r = raw as {
+        estado?: string
+        codigoGeneracion?: string | null
+        selloRecibido?: string | null
+      }
+      if (r.codigoGeneracion && r.codigoGeneracion.trim().toUpperCase() !== doc.externalId) {
+        throw new Error("Hacienda's answer is for another document (its codigoGeneracion differs)")
+      }
+      // Contingency events answer RECIBIDO; documents and invalidations PROCESADO.
+      if (r.estado === 'RECIBIDO' && r.selloRecibido) {
+        return {
+          status: 'ACCEPTED',
+          stamp: r.selloRecibido,
+          signed: doc.signed ?? '',
+          response: raw,
+        }
+      }
+      return transmissionOf(reception(raw as Parameters<typeof reception>[0]), doc.signed ?? '')
+    },
+
+    testRequirements: [
+      { kind: 'sv:01', label: 'Facturas', count: 90 },
+      { kind: 'sv:03', label: 'Comprobantes de crédito fiscal', count: 75 },
+      { kind: 'sv:invalidation', label: 'Invalidaciones', count: 5 },
+      { kind: 'sv:contingency', label: 'Eventos de contingencia', count: 5 },
+    ],
+
     async transmit(doc, account) {
       const id = identity(doc)
       const signed = await sign(doc.document, account)
@@ -540,6 +637,11 @@ export function dteSv(options: DteSvOptions = {}): FiscalAdapter {
         externalId: event.identificacion.codigoGeneracion,
         document: event,
         qrUrl: null,
+        meta: { pointOfSale: pos },
+      }
+      // Manual transmission: signed, to send by hand.
+      if (request.send === false) {
+        return { event: issued, transmission: { status: 'NOT_SENT' as const, signed } }
       }
       try {
         return {

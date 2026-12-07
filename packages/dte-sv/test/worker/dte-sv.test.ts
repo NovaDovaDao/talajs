@@ -253,3 +253,54 @@ describe('contingency', () => {
     expect(paths).toContain('/fesv/recepcionlote')
   })
 })
+
+describe('the test stage', () => {
+  it("signs documents to send by hand, and reads Hacienda's pasted answer", async () => {
+    const c = await cafe()
+    const account = (await call('GET', `${c.base}/fiscal`)).body
+    const manual = await call('PUT', `${c.base}/fiscal`, {
+      ...account.config,
+      transmission: 'manual',
+    })
+    expect(manual.body.transmission).toBe('manual')
+    const order = await sale(c)
+    await processEvents(order.id)
+    const doc = (await call('GET', `${c.base}/fiscal-documents/${order.fiscal.id}`)).body
+    expect(doc.status).toBe('MANUAL')
+    expect(await verifyDocument(doc.signed, c.cert.publicKey)).toEqual(doc.document)
+
+    // What someone sends by hand: the body for Hacienda's API.
+    const res = await app.request(
+      `${c.base}/fiscal-documents/${doc.id}/download?file=${doc.externalId}-transmision.json`,
+      { headers: { authorization: `Bearer ${SERVICE}` } },
+      env,
+    )
+    const body = await res.json()
+    expect(body).toMatchObject({
+      ambiente: '00',
+      version: 2,
+      tipoDte: '01',
+      codigoGeneracion: doc.externalId,
+    })
+    // They send it themselves (here: to the mock), and paste Hacienda's answer.
+    const auth = await hacienda.fetch('https://apitest.dtes.mh.gob.sv/seguridad/auth', {
+      method: 'POST',
+      body: new URLSearchParams({ user: NIT, pwd: 'api-pw' }).toString(),
+    })
+    const token = ((await auth.json()) as { body: { token: string } }).body.token
+    const answer = await (
+      await hacienda.fetch('https://apitest.dtes.mh.gob.sv/fesv/recepciondte', {
+        method: 'POST',
+        headers: { authorization: token, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+    ).json()
+    const recorded = await call('POST', `${c.base}/fiscal-documents/${doc.id}/result`, {
+      response: JSON.stringify(answer),
+    })
+    expect(recorded.body).toMatchObject({ status: 'ACCEPTED' })
+    expect(recorded.body.stamp).toHaveLength(40)
+    const progress = (await call('GET', `${c.base}/fiscal`)).body.testProgress
+    expect(progress).toContainEqual({ kind: 'sv:01', label: 'Facturas', required: 90, accepted: 1 })
+  })
+})

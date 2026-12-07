@@ -22,6 +22,8 @@ export interface Api {
   del<T>(path: string): Promise<T>
   /** A non-JSON response as text (CSV exports). */
   text(path: string, query?: Query): Promise<string>
+  /** A file (a zip, a document) and the name the server gives it. */
+  download(path: string, query?: Query): Promise<{ blob: Blob; filename: string }>
 }
 
 /** A thin fetch wrapper. Response types come from `@talajs/contracts`. */
@@ -70,5 +72,25 @@ export function createApi(apiBase: string, auth: Auth, onUnauthenticated: () => 
     put: (path, body) => request('PUT', path, body),
     del: (path) => request('DELETE', path),
     text: (path, query) => request<string>('GET', path, undefined, query, true),
+    async download(path, query) {
+      const url = new URL(path.replace(/^\//, ''), base)
+      for (const [k, v] of Object.entries(query ?? {})) {
+        if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, String(v))
+      }
+      const res = await fetch(url, { headers: await auth.headers(), credentials: 'include' })
+      if (!res.ok) {
+        if (res.status === 401) onUnauthenticated()
+        const error = ((await res.json().catch(() => null)) as ErrorBody | null)?.error
+        throw new ApiError(
+          res.status,
+          error?.code ?? 'internal_error',
+          error?.message ?? res.statusText,
+          error?.details,
+        )
+      }
+      const filename =
+        /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? 'download'
+      return { blob: await res.blob(), filename }
+    },
   }
 }

@@ -290,6 +290,7 @@ export const AuditAction = z.enum([
   'fiscal_document.resent',
   'fiscal_document.invalidated',
   'fiscal_document.reissued',
+  'fiscal_document.recorded',
 ])
 export type AuditAction = z.infer<typeof AuditAction>
 

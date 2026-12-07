@@ -97,6 +97,35 @@ const adapter: FiscalAdapter = {
   async transmit(doc) {
     return transmission(doc)
   },
+  async sign(doc) {
+    return `signed:${doc.externalId}`
+  },
+  downloads(doc) {
+    return [
+      {
+        filename: 'request.json',
+        contentType: 'application/json',
+        body: JSON.stringify({ documento: `signed:${doc.externalId}` }),
+      },
+      {
+        filename: 'document.json',
+        contentType: 'application/json',
+        body: JSON.stringify(doc.document),
+      },
+    ]
+  },
+  parseResponse(response) {
+    const r = response as { estado?: string; sello?: string; mensaje?: string }
+    if (r.estado === 'OK' && r.sello)
+      return { status: 'ACCEPTED', stamp: r.sello, signed: '', response }
+    if (r.estado === 'NO')
+      return { status: 'REJECTED', message: r.mensaje ?? 'Rejected', signed: null, response }
+    throw new Error("That isn't the authority's answer")
+  },
+  testRequirements: [
+    { kind: 'test:invoice', label: 'Invoices', count: 3 },
+    { kind: 'test:invalidation', label: 'Invalidations', count: 1 },
+  ],
   async invalidate(doc, request) {
     const event = {
       kind: 'test:invalidation',
@@ -108,6 +137,9 @@ const adapter: FiscalAdapter = {
         replacement: request.replacement?.externalId ?? null,
       },
       qrUrl: null,
+    }
+    if (request.send === false) {
+      return { event, transmission: { status: 'NOT_SENT', signed: `signed:${event.externalId}` } }
     }
     if (authority.mode === 'down') {
       return { event, transmission: { status: 'UNREACHABLE', message: 'timeout', signed: null } }
@@ -475,5 +507,93 @@ describe('access and exports', () => {
     expect(csv.split('\n')).toEqual(['number', doc.number])
     expect((await ctx.api.get('/fiscal/exports/nope?month=2026-01')).status).toBe(404)
     void uuidv7
+  })
+})
+
+describe('manual transmission and the test stage', () => {
+  it('signs documents and waits; downloads them; records the answers; resumes when switched back', async () => {
+    const ctx = await connected()
+    await ctx.api.put('/fiscal', { issuerId: 'ISSUER-1', transmission: 'manual' })
+    const done = await sale(ctx)
+    await processEvents(done.body.id)
+    const doc = (await ctx.api.get(`/orders/${done.body.id}`)).body.fiscal
+    expect(doc.status).toBe('MANUAL')
+    expect(authority.received).not.toContain(doc.externalId)
+    expect((await ctx.api.get('/fiscal')).body).toMatchObject({
+      transmission: 'manual',
+      manualCount: 1,
+    })
+
+    const one = await ctx.api.raw(`/fiscal-documents/${doc.id}/download?file=request.json`)
+    expect(JSON.parse(one)).toEqual({ documento: `signed:${doc.externalId}` })
+    const zipped = await ctx.api.raw(`/fiscal-documents/${doc.id}/download`)
+    expect(zipped.slice(0, 2)).toBe('PK')
+    const bundle = await ctx.api.raw('/fiscal-documents/download')
+    expect(bundle).toContain('request.json')
+    expect(bundle).toContain(`${doc.number.replace(':', '_')}/document.json`)
+
+    // Rejected by hand: to the review queue. Then accepted, from the authority's answer.
+    const rejected = await ctx.api.post(`/fiscal-documents/${doc.id}/result`, {
+      response: { estado: 'NO', mensaje: 'Bad NIT' },
+    })
+    expect(rejected.body).toMatchObject({ status: 'REJECTED', lastError: 'Bad NIT' })
+    expect((await ctx.api.get('/review-items?status=OPEN')).body.data).toHaveLength(1)
+    expect(
+      (await ctx.api.post(`/fiscal-documents/${doc.id}/result`, { response: { x: 1 } })).status,
+    ).toBe(400)
+    const accepted = await ctx.api.post(`/fiscal-documents/${doc.id}/result`, {
+      stamp: 'SELLO-123',
+    })
+    expect(accepted.body).toMatchObject({ status: 'ACCEPTED', stamp: 'SELLO-123' })
+    expect((await ctx.api.get('/review-items?status=OPEN')).body.data).toEqual([])
+
+    // A full refund in manual mode: the invalidation waits too, and the sale stays valid until it's recorded.
+    const payment = done.body.payments[0]
+    await ctx.api.post(`/orders/${done.body.id}/refunds`, {
+      paymentId: payment.id,
+      amountMinor: payment.amountMinor,
+      reason: 'x',
+    })
+    await processEvents(done.body.id)
+    const event = (await ctx.api.get('/fiscal-documents?kind=test:invalidation')).body.data[0]
+    expect(event).toMatchObject({ status: 'MANUAL', relatedId: doc.id })
+    expect((await ctx.api.get(`/fiscal-documents/${doc.id}`)).body.status).toBe('ACCEPTED')
+    await ctx.api.post(`/fiscal-documents/${event.id}/result`, { stamp: 'SELLO-VOID' })
+    expect((await ctx.api.get(`/fiscal-documents/${doc.id}`)).body.status).toBe('VOIDED')
+
+    // Progress towards the test stage counts what was accepted, by hand or not.
+    expect((await ctx.api.get('/fiscal')).body.testProgress).toEqual([
+      { kind: 'test:invoice', label: 'Invoices', required: 3, accepted: 1 },
+      { kind: 'test:invalidation', label: 'Invalidations', required: 1, accepted: 1 },
+    ])
+
+    // Switching back to automatic sends whatever is still waiting.
+    const waiting = await sale(ctx)
+    await processEvents(waiting.body.id)
+    expect((await ctx.api.get(`/orders/${waiting.body.id}`)).body.fiscal.status).toBe('MANUAL')
+    await ctx.api.put('/fiscal', { issuerId: 'ISSUER-1', transmission: 'automatic' })
+    await ctx.api.post('/fiscal/sweep')
+    expect((await ctx.api.get(`/orders/${waiting.body.id}`)).body.fiscal.status).toBe('ACCEPTED')
+  })
+
+  it('simulates an outage in the test environment, then reports and sends what was issued', async () => {
+    const ctx = await connected()
+    const outage = await ctx.api.post('/fiscal/outage', { minutes: 30 })
+    expect(outage.body.outageUntil).not.toBeNull()
+    const done = await sale(ctx)
+    await processEvents(done.body.id)
+    const doc = (await ctx.api.get(`/orders/${done.body.id}`)).body.fiscal
+    expect(doc.status).toBe('CONTINGENCY')
+    await ctx.api.post('/fiscal/sweep') // still down: nothing reported
+    expect((await ctx.api.get(`/fiscal-documents/${doc.id}`)).body.status).toBe('CONTINGENCY')
+
+    await ctx.api.post('/fiscal/outage', { minutes: 0 })
+    await ctx.api.post('/fiscal/sweep')
+    await ctx.api.post('/fiscal/sweep')
+    expect((await ctx.api.get(`/fiscal-documents/${doc.id}`)).body.status).toBe('ACCEPTED')
+
+    await ctx.api.put('/fiscal', { issuerId: 'ISSUER-1', production: true })
+    expect((await ctx.api.post('/fiscal/outage', { minutes: 5 })).status).toBe(409)
+    expect((await ctx.api.get('/fiscal')).body.testProgress).toEqual([])
   })
 })

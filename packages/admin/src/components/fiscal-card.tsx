@@ -9,8 +9,9 @@ import { FileCheck2, RefreshCw, Replace } from 'lucide-react'
 import { useState } from 'react'
 import { Confirm } from '@/components/confirm'
 import { FormDialog } from '@/components/form-dialog'
+import { DownloadButton, RecordResultDialog } from '@/components/manual-send'
 import { when } from '@/lib/format'
-import { useAction, useList, useResource } from '@/lib/queries'
+import { useAction, useAll, useList, useResource } from '@/lib/queries'
 import { useTenant } from '@/lib/session'
 import { FISCAL_STATUS } from '@/routes/tax-documents'
 
@@ -104,7 +105,7 @@ export function FiscalCard({ order }: { order: Order }) {
       api.post(tenant.path(`/fiscal-documents/${doc?.id}/invalidate`), note ? { note } : {}),
     { success: 'Invalidated' },
   )
-  if (!doc) return null
+  if (!doc) return manager && order.status === 'COMPLETED' ? <History order={order} /> : null
   const s = FISCAL_STATUS[doc.status]
   return (
     <Card>
@@ -146,6 +147,18 @@ export function FiscalCard({ order }: { order: Order }) {
             <QrCode value={doc.qrUrl} size={120} />
           </a>
         )}
+        {manager && doc.status === 'MANUAL' && (
+          <div className="flex flex-col gap-2">
+            <p className="text-muted-foreground">
+              Signed, waiting to be sent by hand. Download it, send it to the tax authority, then
+              record its result.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <DownloadButton doc={doc} />
+              <RecordResultDialog doc={doc} />
+            </div>
+          </div>
+        )}
         {manager && (
           <div className="flex flex-wrap gap-2">
             {doc.status === 'REJECTED' && (
@@ -185,7 +198,59 @@ export function FiscalCard({ order }: { order: Order }) {
             )}
           </pre>
         )}
+        {manager && <History order={order} bare />}
       </CardContent>
+    </Card>
+  )
+}
+
+/** Every document and event for the order, oldest first: issued, rejected, replaced, invalidated. */
+function History({ order, bare = false }: { order: Order; bare?: boolean }) {
+  const docs = useAll<FiscalDocument>('/fiscal-documents', { orderId: order.id })
+  const ids = (docs.data ?? []).map((d) => d.id)
+  const events = useAll<FiscalDocument>(
+    '/fiscal-documents',
+    ids.length
+      ? { relatedId: ids.join(',') }
+      : { relatedId: '00000000-0000-0000-0000-000000000000' },
+  )
+  const all = [
+    ...(docs.data ?? []),
+    ...(events.data ?? []).filter((e) => !ids.includes(e.id)),
+  ].sort((a, b) => a.issuedAt.localeCompare(b.issuedAt))
+  if (all.length === 0 || (bare && all.length < 2)) return null
+  const list = (
+    <ol className="flex flex-col gap-1 text-xs">
+      {all.map((d) => (
+        <li key={d.id} className="flex flex-wrap items-center gap-x-2">
+          <span className="text-muted-foreground">{when(d.issuedAt)}</span>
+          <span>{d.label}</span>
+          <span className="font-mono">{d.number ?? ''}</span>
+          <Badge variant={FISCAL_STATUS[d.status].variant}>{FISCAL_STATUS[d.status].label}</Badge>
+          {d.status === 'MANUAL' && <RecordResultDialog doc={d} />}
+          {d.lastError && d.status === 'REJECTED' && (
+            <span className="basis-full text-destructive">{d.lastError}</span>
+          )}
+        </li>
+      ))}
+    </ol>
+  )
+  if (bare) {
+    return (
+      <div className="flex flex-col gap-1 border-t pt-3">
+        <span className="font-medium">History</span>
+        {list}
+      </div>
+    )
+  }
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <FileCheck2 className="size-4" /> Tax documents
+        </CardTitle>
+      </CardHeader>
+      <CardContent>{list}</CardContent>
     </Card>
   )
 }

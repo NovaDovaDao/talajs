@@ -37,6 +37,7 @@ import { Link } from 'react-router'
 import { toast } from 'sonner'
 import { Confirm } from '@/components/confirm'
 import { FormDialog } from '@/components/form-dialog'
+import { DownloadButton, RecordResultDialog, useDownload } from '@/components/manual-send'
 import { PageBody, PageHeader } from '@/components/page'
 import { EmptyState, ErrorState, Loading, LoadMore } from '@/components/states'
 import { when } from '@/lib/format'
@@ -51,6 +52,7 @@ export const FISCAL_STATUS: Record<
   ACCEPTED: { label: 'Accepted', variant: 'default' },
   REJECTED: { label: 'Rejected', variant: 'destructive' },
   CONTINGENCY: { label: 'Contingency', variant: 'outline' },
+  MANUAL: { label: 'To send', variant: 'secondary' },
   VOIDED: { label: 'Invalidated', variant: 'outline' },
 }
 
@@ -266,8 +268,9 @@ function Exports({ account }: { account: FiscalAccount }) {
   )
 }
 
-function Documents() {
-  const [status, setStatus] = useState<'ALL' | FiscalDocument['status']>('ALL')
+function Documents({ manual }: { manual: boolean }) {
+  const [status, setStatus] = useState<'ALL' | FiscalDocument['status']>(manual ? 'MANUAL' : 'ALL')
+  const download = useDownload()
   const docs = useList<FiscalDocument>('/fiscal-documents', status === 'ALL' ? {} : { status })
   return (
     <Card>
@@ -279,11 +282,22 @@ function Documents() {
         <Tabs value={status} onValueChange={(v) => setStatus(v as typeof status)}>
           <TabsList>
             <TabsTrigger value="ALL">All</TabsTrigger>
+            <TabsTrigger value="MANUAL">To send</TabsTrigger>
             <TabsTrigger value="PENDING">Sending</TabsTrigger>
             <TabsTrigger value="CONTINGENCY">Contingency</TabsTrigger>
             <TabsTrigger value="REJECTED">Rejected</TabsTrigger>
           </TabsList>
         </Tabs>
+        {status === 'MANUAL' && docs.items.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" onClick={() => void download('/fiscal-documents/download')}>
+              <Download /> Download all to send
+            </Button>
+            <span className="text-sm text-muted-foreground">
+              Send each to the tax authority, then record its result.
+            </span>
+          </div>
+        )}
         {docs.isPending ? (
           <Loading />
         ) : docs.error ? (
@@ -299,6 +313,7 @@ function Documents() {
                   <TableHead>Number</TableHead>
                   <TableHead>Issued</TableHead>
                   <TableHead>Status</TableHead>
+                  <TableHead />
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -320,6 +335,14 @@ function Documents() {
                         {FISCAL_STATUS[d.status].label}
                       </Badge>
                     </TableCell>
+                    <TableCell className="text-right">
+                      {d.status === 'MANUAL' && (
+                        <span className="inline-flex gap-2">
+                          <DownloadButton doc={d} />
+                          <RecordResultDialog doc={d} />
+                        </span>
+                      )}
+                    </TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -328,6 +351,113 @@ function Documents() {
           </>
         )}
       </CardContent>
+    </Card>
+  )
+}
+
+/** Automatic or manual sending; in the test environment, progress and a simulated outage. */
+function Sending({ account }: { account: FiscalAccount }) {
+  const owner = useTenant().role === 'OWNER'
+  const save = useAction(
+    (transmission: 'automatic' | 'manual', { api, tenant }) =>
+      api.put(tenant.path('/fiscal'), {
+        ...account.config,
+        production: account.production,
+        transmission,
+      }),
+    { success: 'Saved' },
+  )
+  const outage = useAction(
+    (minutes: number, { api, tenant }) => api.post(tenant.path('/fiscal/outage'), { minutes }),
+    { success: (r) => ((r as FiscalAccount).outageUntil ? 'Outage started' : 'Outage over') },
+  )
+  const sweep = useAction((_: void, { api, tenant }) => api.post(tenant.path('/fiscal/sweep')), {
+    success: 'Sent what was due',
+  })
+  const ready =
+    account.testProgress.length > 0 && account.testProgress.every((p) => p.accepted >= p.required)
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Sending</CardTitle>
+        <CardDescription>
+          {account.transmission === 'manual'
+            ? `Manual: documents are signed and wait for you to send them to the tax authority and record the result.${account.manualCount ? ` ${account.manualCount} to send.` : ''}`
+            : 'Automatic: documents are sent as sales complete.'}
+        </CardDescription>
+        {owner && (
+          <CardAction>
+            <Button
+              variant="outline"
+              disabled={save.isPending}
+              onClick={() =>
+                save.mutate(account.transmission === 'manual' ? 'automatic' : 'manual')
+              }
+            >
+              {account.transmission === 'manual' ? 'Send automatically' : 'Send by hand'}
+            </Button>
+          </CardAction>
+        )}
+      </CardHeader>
+      {!account.production && (
+        <CardContent className="flex flex-col gap-4">
+          {account.testProgress.length > 0 && (
+            <div className="flex flex-col gap-2" data-progress>
+              <span className="text-sm font-medium">
+                Test stage {ready && <Badge>Ready to request production</Badge>}
+              </span>
+              {account.testProgress.map((p) => (
+                <div
+                  key={p.kind}
+                  className="grid grid-cols-[1fr_auto] items-center gap-x-3 text-sm"
+                >
+                  <span>{p.label}</span>
+                  <span className="tabular-nums">
+                    {Math.min(p.accepted, p.required)} / {p.required}
+                  </span>
+                  <div className="col-span-2 h-2 overflow-hidden rounded bg-muted">
+                    <div
+                      className="h-full bg-primary"
+                      style={{ width: `${Math.min(100, (p.accepted / p.required) * 100)}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            {account.outageUntil ? (
+              <>
+                <Badge variant="destructive">
+                  Simulated outage until {new Date(account.outageUntil).toLocaleTimeString()}
+                </Badge>
+                <Button size="sm" variant="outline" onClick={() => outage.mutate(0)}>
+                  End outage
+                </Button>
+              </>
+            ) : (
+              <>
+                <span className="text-muted-foreground">
+                  To practise contingency, treat the authority as down for
+                </span>
+                {[15, 30, 60].map((m) => (
+                  <Button key={m} size="sm" variant="outline" onClick={() => outage.mutate(m)}>
+                    {m} min
+                  </Button>
+                ))}
+              </>
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={sweep.isPending}
+              onClick={() => sweep.mutate()}
+            >
+              Send what's due now
+            </Button>
+          </div>
+        </CardContent>
+      )}
     </Card>
   )
 }
@@ -405,8 +535,9 @@ export function TaxDocuments() {
         </Card>
         {a.status !== 'NOT_SET_UP' && (
           <>
+            <Sending account={a} />
             <Settings account={a} />
-            <Documents />
+            <Documents manual={a.transmission === 'manual'} />
             <Exports account={a} />
           </>
         )}

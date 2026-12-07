@@ -33,6 +33,7 @@ export {
   FiscalError,
   type FiscalExport,
   type FiscalField,
+  type FiscalFile,
   type FiscalForms,
   type FiscalSale,
   type FiscalSetup,

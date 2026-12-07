@@ -54,10 +54,33 @@ export interface FiscalAdapter {
    * (e.g. the business's credentials were refused).
    */
   transmit(document: StoredDocument, account: FiscalAccountContext): Promise<Transmission>
-  /** Invalidate an accepted document at the authority, optionally naming its replacement. */
+  /**
+   * Sign a document (or event) without sending it, for manual transmission: the business sends
+   * it to the authority by hand and records the result.
+   */
+  sign(document: StoredDocument, account: FiscalAccountContext): Promise<string>
+  /**
+   * The files to send by hand, e.g. the signed request for the authority's API and the plain
+   * document for its portal. Default: the document as JSON.
+   */
+  downloads?(document: StoredDocument): FiscalFile[]
+  /**
+   * Read the authority's answer, pasted by someone who sent a document by hand, into an outcome.
+   * Throw if it isn't one. Without it, results are recorded from a stamp or a message.
+   */
+  parseResponse?(response: unknown, document: StoredDocument): Transmission
+  /**
+   * What the authority's test stage requires before production, by kind: e.g. 90 consumer
+   * invoices accepted. Tala shows progress while the account is in test.
+   */
+  testRequirements?: { kind: string; label: string; count: number }[]
+  /**
+   * Invalidate an accepted document at the authority, optionally naming its replacement. With
+   * `send: false` (manual transmission), only build and sign the event: return `NOT_SENT`.
+   */
   invalidate(
     document: StoredDocument,
-    request: InvalidationRequest,
+    request: InvalidationRequest & { send?: boolean },
     account: FiscalAccountContext,
   ): Promise<{ event: IssuedDocument; transmission: Transmission }>
   /** The authority can't be reached: work offline, report later. */
@@ -237,6 +260,14 @@ export type Transmission =
   | { status: 'REJECTED'; message: string; signed: string | null; response: unknown }
   /** The authority didn't answer (after its own retry policy). */
   | { status: 'UNREACHABLE'; message: string; signed: string | null }
+  /** Built and signed, not sent (manual transmission). */
+  | { status: 'NOT_SENT'; signed: string }
+
+export interface FiscalFile {
+  filename: string
+  contentType: string
+  body: string
+}
 
 export interface InvalidationRequest {
   /** `rescinded`: the sale was undone (full refund). `error`: replaced by `replacement`. */
