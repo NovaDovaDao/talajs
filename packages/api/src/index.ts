@@ -13,7 +13,7 @@ export {
 } from './domain/invitations.js'
 export type { SelfServeTenants } from './domain/tenancy.js'
 export { type ReceiptData, type RenderedEmail, renderReceipt } from './email/receipt.js'
-export type { EmailMessage, Mailer } from './email/types.js'
+export type { EmailAttachment, EmailMessage, Mailer } from './email/types.js'
 export { HttpError } from './errors.js'
 export {
   createTalaConsumer,
@@ -31,6 +31,7 @@ export {
   type ContingencyAdapter,
   type FiscalAccountContext,
   type FiscalAdapter,
+  type FiscalAttachment,
   FiscalError,
   type FiscalExport,
   type FiscalField,

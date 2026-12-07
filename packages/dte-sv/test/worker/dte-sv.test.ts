@@ -1,5 +1,11 @@
 import { env } from 'cloudflare:workers'
-import { createTalaApp, createTalaConsumer, type QueueMessage, sweepFiscal } from '@talajs/api'
+import {
+  createTalaApp,
+  createTalaConsumer,
+  type EmailMessage,
+  type QueueMessage,
+  sweepFiscal,
+} from '@talajs/api'
 import { serviceToken } from '@talajs/api/auth/service-token'
 import { uuidv7 } from '@talajs/contracts'
 import { createDb } from '@talajs/db'
@@ -296,6 +302,61 @@ describe('credit notes', () => {
       .map((l) => l.split(';'))
     expect(rows.map((r) => r[2])).toEqual(['03', '05'])
     expect(rows[1]?.[15]).toBe('3.50')
+  })
+})
+
+describe('emailed receipts', () => {
+  it('attach the printable PDF and the signed, stamped JSON', async () => {
+    const sent: EmailMessage[] = []
+    const mailing = createTalaConsumer<Cloudflare.Env>({
+      db,
+      fiscal: adapter,
+      encryptionKey: KEY,
+      receipts: {
+        mailer: {
+          send: async (m) => {
+            sent.push(m)
+            return { id: 'x' }
+          },
+        },
+      },
+    })
+    const c = await cafe()
+    const customer = (
+      await call('POST', `${c.base}/customers`, { name: 'Ada', email: 'ada@example.com' })
+    ).body
+    const order = (
+      await call('POST', `${c.base}/orders`, {
+        storeId: c.store.id,
+        customerId: customer.id,
+        lines: [{ variantId: c.latte.variants[0].id }],
+      })
+    ).body
+    await call('POST', `${c.base}/orders/${order.id}/payments`, {
+      method: 'CASH',
+      amountMinor: order.totalMinor,
+    })
+    await call('POST', `${c.base}/orders/${order.id}/complete`, {})
+    const rows = await testDb.client.domainEvent.findMany({
+      where: { orderId: order.id, processedAt: null },
+    })
+    await mailing(
+      {
+        messages: rows.map((r) => ({ body: { eventId: r.id }, attempts: 1, ack() {}, retry() {} })),
+      },
+      env,
+    )
+    const mail = sent[0]
+    expect(mail?.text).toContain('Sello de recepción')
+    const doc = (await call('GET', `${c.base}/orders/${order.id}`)).body.fiscal
+    expect(mail?.attachments?.map((a) => a.filename)).toEqual([
+      `${doc.externalId}.pdf`,
+      `${doc.externalId}.json`,
+    ])
+    const pdf = mail?.attachments?.[0]?.content as Uint8Array
+    expect(new TextDecoder().decode(pdf.slice(0, 5))).toBe('%PDF-')
+    const json = JSON.parse(mail?.attachments?.[1]?.content as string)
+    expect(json).toMatchObject({ selloRecibido: doc.stamp, firmaElectronica: expect.any(String) })
   })
 })
 

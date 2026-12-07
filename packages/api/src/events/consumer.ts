@@ -1,7 +1,13 @@
 import { EventMessage, type TalaEvent } from '@talajs/contracts'
 import type { TalaDb } from '@talajs/db'
 import { checkoutContext } from '../domain/checkout.js'
-import { invalidateIfRefunded, orderDocument, transmitOrder } from '../domain/fiscal.js'
+import {
+  type FiscalServices,
+  invalidateIfRefunded,
+  orderDocument,
+  receiptAttachments,
+  transmitOrder,
+} from '../domain/fiscal.js'
 import { type ReceiptData, type RenderedEmail, renderReceipt } from '../email/receipt.js'
 import type { Mailer } from '../email/types.js'
 import type { FiscalAdapter } from '../fiscal.js'
@@ -109,14 +115,7 @@ export function createTalaConsumer<E>(options: TalaConsumerOptions<E>) {
             }
           }
           if (options.receipts && event.type === 'order.completed' && event.orderId) {
-            await sendReceipt(
-              db,
-              env,
-              options.receipts,
-              event.tenantId,
-              event.orderId,
-              services.fiscal,
-            )
+            await sendReceipt(db, env, options.receipts, event.tenantId, event.orderId, services)
           }
           await options.hooks?.onEvent?.(event, env)
           await db.client.domainEvent.update({
@@ -149,8 +148,9 @@ async function sendReceipt<E>(
   receipts: ReceiptOptions<E>,
   tenantId: string,
   orderId: string,
-  fiscal: FiscalAdapter | null,
+  services: FiscalServices,
 ) {
+  const fiscal = services.fiscal
   const order = await db.client.order.findUnique({
     where: { id: orderId },
     select: {
@@ -214,9 +214,17 @@ async function sendReceipt<E>(
       })),
     },
   })
+  // The tax document's own files (e.g. its PDF and signed JSON), when the adapter gives them.
+  const attachments = document
+    ? await receiptAttachments(db.forTenant(tenantId), services, document.id).catch((error) => {
+        console.error(`tala: attachments for order ${orderId}'s tax document failed`, error)
+        return []
+      })
+    : []
   await mailer.send({
     to,
     ...email,
+    ...(attachments.length ? { attachments } : {}),
     idempotencyKey: `tala-receipt/${order.id}`,
   })
   await db.client.order.updateMany({

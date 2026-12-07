@@ -1604,4 +1604,15 @@ export async function sweepNow(ctx: TenantContext) {
   return getFiscalAccount(ctx)
 }
 
+/** The files the adapter attaches to an emailed receipt for a document, once it's valid. */
+export async function receiptAttachments(db: TenantDb, services: FiscalServices, id: string) {
+  const adapter = services.fiscal
+  if (!adapter?.attachments) return []
+  const row = await db.fiscalDocument.findUnique({ where: { id }, select: DOCUMENT_SELECT })
+  if (!row || (row.status !== 'ACCEPTED' && row.status !== 'CONTINGENCY')) return []
+  const account = await accountForSending(db, services)
+  if (!account) return []
+  return adapter.attachments(stored(row), account)
+}
+
 export type { DocumentRow }

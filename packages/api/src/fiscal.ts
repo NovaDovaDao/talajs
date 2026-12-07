@@ -85,6 +85,11 @@ export interface FiscalAdapter {
    */
   downloads?(document: StoredDocument): FiscalFile[]
   /**
+   * Files the customer gets with an emailed receipt, e.g. the document's printable PDF and its
+   * signed JSON. Called once the document is accepted (or issued in contingency).
+   */
+  attachments?(document: StoredDocument, account: FiscalAccountContext): Promise<FiscalAttachment[]>
+  /**
    * Read the authority's answer, pasted by someone who sent a document by hand, into an outcome.
    * Throw if it isn't one. Without it, results are recorded from a stamp or a message.
    */
@@ -287,6 +292,12 @@ export type Transmission =
   | { status: 'UNREACHABLE'; message: string; signed: string | null }
   /** Built and signed, not sent (manual transmission). */
   | { status: 'NOT_SENT'; signed: string }
+
+export interface FiscalAttachment {
+  filename: string
+  contentType: string
+  content: string | Uint8Array
+}
 
 export interface FiscalFile {
   filename: string

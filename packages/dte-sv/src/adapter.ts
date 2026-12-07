@@ -59,6 +59,7 @@ import {
 } from './documents.js'
 import { FORMS } from './forms.js'
 import { mockHacienda } from './mock.js'
+import { representation } from './pdf.js'
 
 export const DTE_SV = 'dte-sv'
 
@@ -563,6 +564,35 @@ export function dteSv(options: DteSvOptions = {}): FiscalAdapter {
         )
       }
       return files
+    },
+
+    async attachments(doc) {
+      const id = identity(doc)
+      return [
+        {
+          // The printable copy (representación gráfica), with the QR code.
+          filename: `${doc.externalId}.pdf`,
+          contentType: 'application/pdf',
+          content: await representation(doc.document, {
+            stamp: doc.stamp,
+            lookupUrl: lookupUrl(id.ambiente, id.codigoGeneracion, doc.issuedAt),
+          }),
+        },
+        {
+          // The DTE itself: the document, its signature and Hacienda's stamp.
+          filename: `${doc.externalId}.json`,
+          contentType: 'application/json',
+          content: `${JSON.stringify(
+            {
+              ...(doc.document as object),
+              ...(doc.signed ? { firmaElectronica: doc.signed } : {}),
+              ...(doc.stamp ? { selloRecibido: doc.stamp } : {}),
+            },
+            null,
+            2,
+          )}\n`,
+        },
+      ]
     },
 
     parseResponse(response, doc) {

@@ -46,6 +46,15 @@ export function resend(options: ResendOptions): Mailer {
           html: message.html,
           text: message.text,
           ...(options.replyTo ? { reply_to: options.replyTo } : {}),
+          ...(message.attachments?.length
+            ? {
+                attachments: message.attachments.map((a) => ({
+                  filename: a.filename,
+                  content: base64(a.content),
+                  content_type: a.contentType,
+                })),
+              }
+            : {}),
         }),
       })
       const body = (await res.json().catch(() => ({}))) as {
@@ -65,4 +74,13 @@ export function resend(options: ResendOptions): Mailer {
   }
 }
 
-export type { EmailMessage, Mailer } from './types.js'
+function base64(content: string | Uint8Array) {
+  const bytes = typeof content === 'string' ? new TextEncoder().encode(content) : content
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  }
+  return btoa(binary)
+}
+
+export type { EmailAttachment, EmailMessage, Mailer } from './types.js'

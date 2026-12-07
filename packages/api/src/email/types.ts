@@ -8,6 +8,14 @@ export interface EmailMessage {
    * drop repeats of the same key, which makes retried deliveries safe.
    */
   idempotencyKey?: string
+  /** Files to attach, e.g. a tax document's PDF and JSON. */
+  attachments?: EmailAttachment[]
+}
+
+export interface EmailAttachment {
+  filename: string
+  contentType: string
+  content: string | Uint8Array
 }
 
 /** Sends one email. Throw on failure so the queue retries. */

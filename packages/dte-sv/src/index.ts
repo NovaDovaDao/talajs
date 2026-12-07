@@ -52,3 +52,4 @@ export {
 export { DEPARTMENTS, FORMS, PAYMENT_CODES } from './forms.js'
 export { amountInWords, numberInWords } from './letras.js'
 export { type MockHaciendaOptions, mockHacienda } from './mock.js'
+export { representation } from './pdf.js'
