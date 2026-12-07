@@ -23,6 +23,26 @@ export interface FiscalAdapter {
   readonly label: string
   /** Document kinds this adapter issues, by kind, with their names, e.g. `{ "sv:01": "Factura" }`. */
   readonly kinds: Readonly<Record<string, string>>
+  /**
+   * Kinds that adjust an issued document instead of documenting a sale, e.g.
+   * `{ "sv:05": "Nota de crédito" }`. They're sent like sale documents but never stand for the
+   * order on receipts.
+   */
+  readonly adjustmentKinds?: Readonly<Record<string, string>>
+  /** The invoice kinds `adjust` takes, e.g. `["sv:03"]`. */
+  readonly adjustable?: readonly string[]
+  /**
+   * Issue a note adjusting an accepted document: a credit (part of the sale refunded, a price
+   * lowered) or a debit (a price raised). Throw `FiscalError` when the document's kind can't be
+   * adjusted this way. Like `issue`, no network.
+   */
+  adjust?(
+    original: StoredDocument,
+    request: AdjustmentRequest,
+    sale: FiscalSale,
+    account: FiscalAccountContext,
+    ctx: IssueContext,
+  ): Promise<IssuedDocument>
   /** How the admin and register ask for each setting: they render these fields. */
   readonly forms: FiscalForms
 
@@ -272,6 +292,14 @@ export interface FiscalFile {
   filename: string
   contentType: string
   body: string
+}
+
+export interface AdjustmentRequest {
+  direction: 'credit' | 'debit'
+  /** The amount, tax included. */
+  amountMinor: number
+  /** What the line says, e.g. "Partial refund". */
+  description: string
 }
 
 export interface InvalidationRequest {

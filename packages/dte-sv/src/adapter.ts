@@ -39,6 +39,7 @@ import {
 } from './client.js'
 import {
   type Ambiente,
+  adjustmentNote,
   type Consumer,
   consumerInvoice,
   contingencyEvent,
@@ -46,6 +47,7 @@ import {
   DocumentError,
   generationCode,
   type Issuer,
+  IVA_BPS,
   invalidationEvent,
   lookupUrl,
   type PointOfSale,
@@ -59,6 +61,11 @@ import { FORMS } from './forms.js'
 import { mockHacienda } from './mock.js'
 
 export const DTE_SV = 'dte-sv'
+
+export const ADJUSTMENT_KINDS = {
+  'sv:05': 'Nota de crédito',
+  'sv:06': 'Nota de débito',
+} as const
 
 export const DTE_KINDS = {
   'sv:01': 'Factura',
@@ -326,6 +333,8 @@ export function dteSv(options: DteSvOptions = {}): FiscalAdapter {
     id: DTE_SV,
     label: 'El Salvador DTE (Ministerio de Hacienda)',
     kinds: DTE_KINDS,
+    adjustmentKinds: ADJUSTMENT_KINDS,
+    adjustable: ['sv:03'],
     forms: FORMS,
 
     async setup(settings, current) {
@@ -614,6 +623,90 @@ export function dteSv(options: DteSvOptions = {}): FiscalAdapter {
       { kind: 'sv:invalidation', label: 'Invalidaciones', count: 5 },
       { kind: 'sv:contingency', label: 'Eventos de contingencia', count: 5 },
     ],
+
+    async adjust(original, request, sale, account, ctx) {
+      if (original.kind !== 'sv:03') {
+        throw new FiscalError(
+          'Credit and debit notes only adjust tax-credit invoices (comprobantes de crédito fiscal)',
+        )
+      }
+      if (!sale.taxProfile) throw new FiscalError("The invoice's buyer is missing")
+      const c = config(account)
+      const pos = (original.meta.pointOfSale ?? null) as PointOfSale | null
+      if (!pos) throw new FiscalError("The invoice's establishment codes are missing")
+      const type = request.direction === 'credit' ? '05' : '06'
+      const inv = original.document as {
+        identificacion: { tipoDte: string; codigoGeneracion: string }
+        resumen: { totalGravada: number; totalExenta: number }
+      }
+      // Taxed like the invoice: its taxed share carries IVA.
+      const taxedShare =
+        inv.resumen.totalGravada / (inv.resumen.totalGravada + inv.resumen.totalExenta || 1)
+      const taxedGross = Math.round(request.amountMinor * taxedShare)
+      const lines: SaleLine[] = [
+        ...(taxedGross > 0
+          ? [
+              {
+                description: request.description,
+                quantity: 1,
+                grossMinor: taxedGross,
+                taxMinor: Math.round((taxedGross * IVA_BPS) / (10_000 + IVA_BPS)),
+                taxRateBps: IVA_BPS,
+                itemType: c.itemType,
+                unit: c.unit,
+              },
+            ]
+          : []),
+        ...(request.amountMinor - taxedGross > 0
+          ? [
+              {
+                description: request.description,
+                quantity: 1,
+                grossMinor: request.amountMinor - taxedGross,
+                taxMinor: 0,
+                taxRateBps: 0,
+                itemType: c.itemType,
+                unit: c.unit,
+              },
+            ]
+          : []),
+      ]
+      const header = {
+        ambiente: ambiente(account),
+        numeroControl: controlNumber(
+          type,
+          pos,
+          await ctx.sequence(`${type}:${pos.codEstable}${pos.codPuntoVenta}`),
+        ),
+        codigoGeneracion: generationCode(),
+        issuedAt: ctx.at,
+      }
+      let document: unknown
+      try {
+        document = adjustmentNote(
+          type,
+          header,
+          { issuer: c.issuer, pointOfSale: pos, lines, payments: [] },
+          taxpayer(sale.taxProfile),
+          {
+            tipoDte: inv.identificacion.tipoDte,
+            codigoGeneracion: inv.identificacion.codigoGeneracion,
+            issuedAt: original.issuedAt,
+          },
+        )
+      } catch (error) {
+        if (error instanceof DocumentError) throw new FiscalError(error.message)
+        throw error
+      }
+      return {
+        kind: `sv:${type}`,
+        number: header.numeroControl,
+        externalId: header.codigoGeneracion,
+        document,
+        qrUrl: lookupUrl(header.ambiente, header.codigoGeneracion, header.issuedAt),
+        meta: { pointOfSale: pos },
+      }
+    },
 
     async transmit(doc, account) {
       const id = identity(doc)

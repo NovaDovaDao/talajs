@@ -2,6 +2,7 @@ import { priceOrder, uuidv7 } from '@talajs/contracts'
 import type { Prisma, TalaDb, TenantDb } from '@talajs/db'
 import { HttpError, notFound } from '../errors.js'
 import type {
+  AdjustmentRequest,
   FiscalAccountContext,
   FiscalAdapter,
   FiscalFile,
@@ -86,7 +87,13 @@ const stored = (row: DocumentRow): StoredDocument => ({
 })
 
 /** Is this a document kind the adapter issues for sales (not an event)? */
-const isSaleKind = (adapter: FiscalAdapter, kind: string) => kind in adapter.kinds
+/** Documents (invoices and notes, not events): sent, retried, deferred in contingency. */
+const isSaleKind = (adapter: FiscalAdapter, kind: string) =>
+  kind in adapter.kinds || kind in (adapter.adjustmentKinds ?? {})
+/** Invoices: what stands for an order on its receipt. */
+const isInvoiceKind = (adapter: FiscalAdapter, kind: string) => kind in adapter.kinds
+export const kindLabel = (adapter: FiscalAdapter | null, kind: string) =>
+  adapter?.kinds[kind] ?? adapter?.adjustmentKinds?.[kind] ?? kind
 
 function accountContext(
   db: Db,
@@ -158,7 +165,10 @@ export async function getFiscalAccount(ctx: TenantContext) {
   return {
     adapter: adapter.id,
     label: adapter.label,
-    kinds: Object.entries(adapter.kinds).map(([kind, name]) => ({ kind, name })),
+    kinds: Object.entries({ ...adapter.kinds, ...adapter.adjustmentKinds }).map(([kind, name]) => ({
+      kind,
+      name,
+    })),
     forms: {
       account: adapter.forms.account,
       store: adapter.forms.store ?? [],
@@ -252,7 +262,12 @@ export async function setupFiscalAccount(ctx: TenantContext, settings: Record<st
     // Back to automatic: documents waiting to be sent by hand go out with the next sweep.
     if (transmission === 'automatic' && current?.transmission === 'manual') {
       await tx.fiscalDocument.updateMany({
-        where: { status: 'MANUAL', kind: { in: Object.keys(adapter.kinds) } },
+        where: {
+          status: 'MANUAL',
+          kind: {
+            in: [...Object.keys(adapter.kinds), ...Object.keys(adapter.adjustmentKinds ?? {})],
+          },
+        },
         data: { status: 'PENDING', nextAttemptAt: null },
       })
     }
@@ -880,6 +895,8 @@ export interface FiscalDocumentView {
   issuedAt: string
   acceptedAt: string | null
   lastError: string | null
+  /** Takes credit and debit notes. */
+  adjustable: boolean
   /** What a receipt shows. */
   receipt: { label: string; value: string }[]
 }
@@ -891,7 +908,7 @@ function view(adapter: FiscalAdapter | null, row: DocumentRow): FiscalDocumentVi
     orderId: row.orderId,
     storeId: row.storeId,
     kind: row.kind,
-    label: adapter?.kinds[row.kind] ?? row.kind,
+    label: kindLabel(adapter, row.kind),
     number: row.number,
     externalId: row.externalId,
     status: row.status,
@@ -901,6 +918,10 @@ function view(adapter: FiscalAdapter | null, row: DocumentRow): FiscalDocumentVi
     issuedAt: row.issuedAt.toISOString(),
     acceptedAt: row.acceptedAt?.toISOString() ?? null,
     lastError: row.lastError,
+    adjustable:
+      !!adapter?.adjust &&
+      row.status === 'ACCEPTED' &&
+      (adapter.adjustable ?? []).includes(row.kind),
     receipt: receipt?.lines ?? [],
   }
 }
@@ -912,7 +933,7 @@ export async function orderDocument(
   orderId: string,
 ) {
   const rows = await db.fiscalDocument.findMany({
-    where: { orderId },
+    where: { orderId, ...(ctx.fiscal ? { kind: { in: Object.keys(ctx.fiscal.kinds) } } : {}) },
     orderBy: { issuedAt: 'desc' },
     select: DOCUMENT_SELECT,
   })
@@ -1156,7 +1177,7 @@ export async function reissueDocument(
 ) {
   const adapter = requireAdapter(ctx)
   const row = await loadDocument(ctx, id)
-  if (row.status !== 'ACCEPTED' || !row.orderId || !isSaleKind(adapter, row.kind)) {
+  if (row.status !== 'ACCEPTED' || !row.orderId || !isInvoiceKind(adapter, row.kind)) {
     throw new HttpError(409, 'invalid_state', 'Only accepted sale documents can be reissued')
   }
   const account = await requireAccount(ctx)
@@ -1221,36 +1242,140 @@ export async function reissueDocument(
 export async function invalidateIfRefunded(
   ctx: TenantContext,
   orderId: string,
-): Promise<'invalidated' | 'partial' | null> {
-  if (!ctx.fiscal) return null
+  refundId?: string | null,
+): Promise<'invalidated' | 'adjusted' | 'partial' | null> {
+  const adapter = ctx.fiscal
+  if (!adapter) return null
   const doc = await ctx.db.fiscalDocument.findFirst({
-    where: { orderId, status: 'ACCEPTED' },
+    where: { orderId, status: 'ACCEPTED', kind: { in: Object.keys(adapter.kinds) } },
     orderBy: { issuedAt: 'desc' },
     select: DOCUMENT_SELECT,
   })
-  if (!doc || !isSaleKind(ctx.fiscal, doc.kind)) return null
+  if (!doc) return null
   const payments = await ctx.db.payment.findMany({
     where: { orderId, status: 'SUCCESS' },
     select: {
       amountMinor: true,
-      refunds: { where: { status: 'SUCCESS' }, select: { amountMinor: true } },
+      refunds: { where: { status: 'SUCCESS' }, select: { id: true, amountMinor: true } },
     },
   })
   const left = payments.reduce(
     (s, p) => s + p.amountMinor - p.refunds.reduce((r, x) => r + x.amountMinor, 0),
     0,
   )
-  if (left > 0) {
-    await reviewOnce(ctx.db, ctx.tenantId, doc.id, {
-      message: `Order refunded in part: its tax document ${doc.number ?? doc.externalId} still shows the full sale. Issue a credit note at the authority if needed.`,
-      reason: 'partial_refund',
-      orderId,
-      documentId: doc.id,
-    })
-    return 'partial'
+  if (left <= 0) {
+    await invalidateRow(ctx, doc, { reason: 'rescinded', replacement: null, note: 'Refunded' })
+    return 'invalidated'
   }
-  await invalidateRow(ctx, doc, { reason: 'rescinded', replacement: null, note: 'Refunded' })
-  return 'invalidated'
+  // Partly refunded: a credit note for this refund, where the document's kind takes one.
+  const refund = refundId
+    ? payments.flatMap((p) => p.refunds).find((r) => r.id === refundId)
+    : undefined
+  if (refund && adapter.adjust) {
+    const done = await ctx.db.fiscalDocument.count({
+      where: { relatedId: doc.id, meta: { path: ['refundId'], equals: refund.id } },
+    })
+    if (done > 0) return 'adjusted'
+    try {
+      await adjustRow(
+        ctx,
+        doc,
+        {
+          direction: 'credit',
+          amountMinor: refund.amountMinor,
+          description: 'Devolución parcial',
+        },
+        { refundId: refund.id },
+      )
+      return 'adjusted'
+    } catch (error) {
+      if (!(error instanceof HttpError) || error.code !== 'fiscal_error') throw error
+    }
+  }
+  await reviewOnce(ctx.db, ctx.tenantId, doc.id, {
+    message: `Order refunded in part: its tax document ${doc.number ?? doc.externalId} still shows the full sale.`,
+    reason: 'partial_refund',
+    orderId,
+    documentId: doc.id,
+  })
+  return 'partial'
+}
+
+/** Issue a note adjusting an accepted document, then send it (or leave it to send by hand). */
+async function adjustRow(
+  ctx: TenantContext,
+  row: DocumentRow,
+  request: AdjustmentRequest,
+  meta: Record<string, unknown> = {},
+) {
+  const adapter = requireAdapter(ctx)
+  if (!adapter.adjust) {
+    throw new HttpError(
+      422,
+      'fiscal_error',
+      "This authority's documents can't be adjusted with notes",
+    )
+  }
+  if (row.status !== 'ACCEPTED' || !row.orderId || !isInvoiceKind(adapter, row.kind)) {
+    throw new HttpError(409, 'invalid_state', 'Only accepted sale documents can be adjusted')
+  }
+  const account = await requireAccount(ctx)
+  const orderId = row.orderId
+  const id = uuidv7()
+  await ctx.db.$transaction(async (tx) => {
+    const sale = await saleOf(tx, orderId, row.taxProfileId)
+    const at = new Date()
+    let issued: IssuedDocument
+    try {
+      issued = await (adapter.adjust as NonNullable<FiscalAdapter['adjust']>)(
+        stored(row),
+        request,
+        sale,
+        account,
+        { sequence: (key) => nextInSequence(tx, ctx.tenantId, key), at },
+      )
+    } catch (error) {
+      throw new HttpError(422, 'fiscal_error', message(error))
+    }
+    await tx.fiscalDocument.create({
+      data: {
+        id,
+        tenantId: ctx.tenantId,
+        storeId: row.storeId,
+        orderId,
+        kind: issued.kind,
+        number: issued.number,
+        externalId: issued.externalId,
+        document: issued.document as Prisma.InputJsonValue,
+        qrUrl: issued.qrUrl,
+        meta: { ...(issued.meta ?? {}), ...meta } as Prisma.InputJsonValue,
+        relatedId: row.id,
+        taxProfileId: row.taxProfileId,
+        production: account.production,
+        issuedAt: at,
+      },
+    })
+    await audit(tx, ctx.tenantId, {
+      actor: ctx.actor,
+      action: 'fiscal_document.adjusted',
+      subjectType: 'fiscal_document',
+      subjectId: row.id,
+      details: {
+        kind: issued.kind,
+        direction: request.direction,
+        amountMinor: request.amountMinor,
+      },
+    })
+  })
+  await transmitDocument(ctx.db, ctx, id)
+  return id
+}
+
+/** A credit or debit note on an accepted document (a partial refund, a price correction). */
+export async function adjustDocument(ctx: TenantContext, id: string, request: AdjustmentRequest) {
+  const row = await loadDocument(ctx, id)
+  const noteId = await adjustRow(ctx, row, request)
+  return getFiscalDocument(ctx, noteId)
 }
 
 /** Run one of the adapter's exports over a month of accepted documents. */
@@ -1427,7 +1552,7 @@ export async function recordResult(
     if (related && !isSaleKind(adapter, row.kind)) {
       // An event about a document (an invalidation): it's now invalidated.
       await ctx.db.fiscalDocument.update({ where: { id: related.id }, data: { status: 'VOIDED' } })
-    } else if (related && related.status === 'ACCEPTED' && isSaleKind(adapter, row.kind)) {
+    } else if (related && related.status === 'ACCEPTED' && isInvoiceKind(adapter, row.kind)) {
       // A replacement (reissue): now invalidate the original, naming it.
       const replacement = await ctx.db.fiscalDocument.findUniqueOrThrow({
         where: { id },

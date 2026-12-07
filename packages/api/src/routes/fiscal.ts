@@ -1,5 +1,6 @@
 import { createRoute } from '@hono/zod-openapi'
 import {
+  AdjustFiscalDocument,
   CreateTaxProfile,
   FiscalAccount,
   FiscalBundleQuery,
@@ -345,6 +346,27 @@ export function registerFiscalRoutes<E>(app: TalaApp<E>) {
         c,
         FiscalDocumentDetail,
         await fiscal.reissueDocument(tenantOf(c), c.req.valid('param').id, c.req.valid('json')),
+      )
+    },
+  )
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: tenantPath('/fiscal-documents/{id}/adjust'),
+      tags,
+      summary: 'Issue a credit or debit note on an accepted document',
+      description:
+        "Managers. A credit note for part of a sale refunded or a price lowered; a debit note for a price raised. Only where the authority uses notes for the document's kind (in El Salvador, tax-credit invoices). Partial refunds get a credit note on their own. Returns the note.",
+      request: { params: DocumentParams, ...jsonBody(AdjustFiscalDocument) },
+      responses: { 200: json(FiscalDocumentDetail, 'The note'), ...errorResponses },
+    }),
+    async (c) => {
+      requireRole(c, 'MANAGER')
+      return send(
+        c,
+        FiscalDocumentDetail,
+        await fiscal.adjustDocument(tenantOf(c), c.req.valid('param').id, c.req.valid('json')),
       )
     },
   )

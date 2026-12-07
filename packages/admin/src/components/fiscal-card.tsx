@@ -5,11 +5,13 @@ import { Card, CardContent, CardHeader, CardTitle } from '@talajs/ui/components/
 import { Field, FieldLabel } from '@talajs/ui/components/field'
 import { Input } from '@talajs/ui/components/input'
 import { QrCode } from '@talajs/ui/components/qr-code'
+import { ToggleGroup, ToggleGroupItem } from '@talajs/ui/components/toggle-group'
 import { FileCheck2, RefreshCw, Replace } from 'lucide-react'
 import { useState } from 'react'
 import { Confirm } from '@/components/confirm'
 import { FormDialog } from '@/components/form-dialog'
 import { DownloadButton, RecordResultDialog } from '@/components/manual-send'
+import { MoneyInput } from '@/components/money-input'
 import { when } from '@/lib/format'
 import { useAction, useAll, useList, useResource } from '@/lib/queries'
 import { useTenant } from '@/lib/session'
@@ -169,6 +171,7 @@ export function FiscalCard({ order }: { order: Order }) {
             {doc.status === 'ACCEPTED' && (
               <>
                 <ReissueDialog doc={doc} order={order} />
+                {doc.adjustable && <AdjustDialog doc={doc} currency={order.currency} />}
                 <Confirm
                   trigger={
                     <Button size="sm" variant="ghost">
@@ -252,5 +255,70 @@ function History({ order, bare = false }: { order: Order; bare?: boolean }) {
       </CardHeader>
       <CardContent>{list}</CardContent>
     </Card>
+  )
+}
+
+/** A credit note (part refunded, a price lowered) or a debit note (a price raised). */
+function AdjustDialog({ doc, currency }: { doc: FiscalDocument; currency: string }) {
+  const [direction, setDirection] = useState<'credit' | 'debit'>('credit')
+  const [amount, setAmount] = useState<number | null>(null)
+  const [description, setDescription] = useState('')
+  const adjust = useAction(
+    (_: void, { api, tenant }) =>
+      api.post(tenant.path(`/fiscal-documents/${doc.id}/adjust`), {
+        direction,
+        amountMinor: amount,
+        description: description.trim(),
+      }),
+    { success: direction === 'credit' ? 'Credit note issued' : 'Debit note issued' },
+  )
+  return (
+    <FormDialog
+      trigger={
+        <Button size="sm" variant="outline">
+          Credit or debit note
+        </Button>
+      }
+      title="Adjust this document"
+      description="A credit note lowers what was invoiced (part of the sale returned, a discount after the fact); a debit note raises it. Partial refunds get a credit note on their own."
+      onOpen={() => {
+        setDirection('credit')
+        setAmount(null)
+        setDescription('')
+      }}
+      pending={adjust.isPending}
+      onSubmit={() =>
+        !amount || !description.trim()
+          ? Promise.resolve(false)
+          : adjust
+              .mutateAsync()
+              .then(() => true)
+              .catch(() => false)
+      }
+    >
+      <ToggleGroup
+        type="single"
+        variant="outline"
+        value={direction}
+        onValueChange={(v) => v && setDirection(v as typeof direction)}
+      >
+        <ToggleGroupItem value="credit">Credit note</ToggleGroupItem>
+        <ToggleGroupItem value="debit">Debit note</ToggleGroupItem>
+      </ToggleGroup>
+      <Field>
+        <FieldLabel htmlFor="adj-amount">Amount, tax included</FieldLabel>
+        <MoneyInput id="adj-amount" currency={currency} value={amount} onChange={setAmount} />
+      </Field>
+      <Field>
+        <FieldLabel htmlFor="adj-why">What for</FieldLabel>
+        <Input
+          id="adj-why"
+          maxLength={200}
+          placeholder="Price correction"
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+        />
+      </Field>
+    </FormDialog>
   )
 }

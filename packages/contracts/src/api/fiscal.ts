@@ -110,6 +110,8 @@ export const FiscalDocument = z
     issuedAt: Timestamp,
     acceptedAt: Timestamp.nullable(),
     lastError: z.string().nullable(),
+    /** Takes credit and debit notes (`POST /fiscal-documents/{id}/adjust`). */
+    adjustable: z.boolean(),
     /** What the receipt shows for it. */
     receipt: z.array(ReceiptLine),
   })
@@ -256,3 +258,13 @@ export const FiscalBundleQuery = z.object({
   to: z.iso.date().optional(),
   kind: z.string().max(50).optional(),
 })
+
+/** A credit note (part of the sale refunded, a price lowered) or a debit note (a price raised). */
+export const AdjustFiscalDocument = z
+  .object({
+    direction: z.enum(['credit', 'debit']),
+    /** Tax included. */
+    amountMinor: z.number().int().min(1),
+    description: z.string().trim().min(1).max(200),
+  })
+  .meta({ id: 'AdjustFiscalDocument' })

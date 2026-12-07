@@ -4,7 +4,8 @@
  * out: no header, `;` between columns, CRLF, two decimals with a point, dates DD/MM/AAAA,
  * Windows-1252, file names of at most 25 characters.
  *
- * - Annex 1, **ventas a contribuyentes**: one line per tax-credit invoice (03).
+ * - Annex 1, **ventas a contribuyentes**: one line per tax-credit invoice (03), credit note (05)
+ *   and debit note (06).
  * - Annex 2, **ventas a consumidor final**: one line per day for invoices (01), with the first
  *   and last generation codes of the day.
  * - **Documentos anulados**: one line per document invalidated in the month (detail type `D`).
@@ -38,7 +39,12 @@ interface Dte {
     fecEmi: string
     horEmi: string
   }
-  receptor: { nit?: string | null; nrc?: string | null; nombre?: string | null } | null
+  receptor: {
+    nit?: string | null
+    nrc?: string | null
+    numDocumento?: string | null
+    nombre?: string | null
+  } | null
   resumen: Summary
 }
 
@@ -107,10 +113,10 @@ export function windows1252(s: string): Uint8Array<ArrayBuffer> {
 
 const lines = (rows: string[][]) => rows.map((r) => `${r.join(';')}\r\n`).join('')
 
-/** Accepted (not invalidated) documents of a type issued in the month, in issue order. */
-function issued(documents: StoredDocument[], type: string, month: string) {
+/** Accepted (not invalidated) documents of these types issued in the month, in issue order. */
+function issued(documents: StoredDocument[], types: string[], month: string) {
   return documents
-    .filter((d) => d.status === 'ACCEPTED' && d.kind === `sv:${type}`)
+    .filter((d) => d.status === 'ACCEPTED' && types.some((t) => d.kind === `sv:${t}`))
     .map((d) => ({ doc: d, dte: d.document as Dte }))
     .filter(({ dte }) => inMonth(dte.identificacion.fecEmi, month))
     .sort(
@@ -126,7 +132,7 @@ const iva = (s: Summary) => s.tributos?.find((t) => t.codigo === '20')?.valor ??
 /** Annex 1: ventas a contribuyentes, one line per tax-credit invoice. */
 export function taxpayerSales(documents: StoredDocument[], month: string, renta: RentaCodes) {
   return lines(
-    issued(documents, '03', month).map(({ doc, dte }) => {
+    issued(documents, ['03', '05', '06'], month).map(({ doc, dte }) => {
       const s = dte.resumen
       const exenta = amount(s.totalExenta)
       const noSuj = amount(s.totalNoSuj)
@@ -134,7 +140,9 @@ export function taxpayerSales(documents: StoredDocument[], month: string, renta:
       const debito = amount(iva(s))
       const total = (Number(exenta) + Number(noSuj) + Number(gravada) + Number(debito)).toFixed(2)
       // The buyer's NRC (or NIT), digits only; no DUI for businesses.
-      const buyer = noDashes(dte.receptor?.nrc || dte.receptor?.nit || '')
+      const buyer = noDashes(
+        dte.receptor?.nrc || dte.receptor?.nit || dte.receptor?.numDocumento || '',
+      )
       return [
         date(dte.identificacion.fecEmi),
         '4', // DTE
@@ -164,7 +172,7 @@ export function taxpayerSales(documents: StoredDocument[], month: string, renta:
 /** Annex 2: ventas a consumidor final, one line per day for invoices. */
 export function consumerSales(documents: StoredDocument[], month: string, renta: RentaCodes) {
   const days = new Map<string, Dte[]>()
-  for (const { dte } of issued(documents, '01', month)) {
+  for (const { dte } of issued(documents, ['01'], month)) {
     const day = dte.identificacion.fecEmi
     days.set(day, [...(days.get(day) ?? []), dte])
   }

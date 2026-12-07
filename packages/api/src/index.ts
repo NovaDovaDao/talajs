@@ -27,6 +27,7 @@ export {
 } from './events/consumer.js'
 export type { EventQueue } from './events/publish.js'
 export {
+  type AdjustmentRequest,
   type ContingencyAdapter,
   type FiscalAccountContext,
   type FiscalAdapter,

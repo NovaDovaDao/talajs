@@ -240,6 +240,65 @@ describe('selling', () => {
   })
 })
 
+describe('credit notes', () => {
+  it('issues a credit note for a partial refund on a tax-credit invoice, and books it', async () => {
+    const c = await cafe()
+    const profile = (
+      await call('POST', `${c.base}/tax-profiles`, {
+        taxId: '0614-010100-101-0',
+        registration: '765432-1',
+        legalName: 'EMPRESA COMPRADORA, S.A.',
+        activityCode: '62010',
+        activity: 'Programación informática',
+        address: { departamento: '06', municipio: '23', distrito: '14', line: 'Col. Escalón' },
+      })
+    ).body
+    const order = await sale(c, { taxProfileId: profile.id })
+    await processEvents(order.id)
+    await call('POST', `${c.base}/orders/${order.id}/refunds`, {
+      paymentId: order.payments[0].id,
+      amountMinor: 350,
+      reason: 'One latte returned',
+    })
+    await processEvents(order.id)
+    const notes = (await call('GET', `${c.base}/fiscal-documents?kind=sv:05`)).body.data
+    expect(notes).toHaveLength(1)
+    const note = (await call('GET', `${c.base}/fiscal-documents/${notes[0].id}`)).body
+    expect(note).toMatchObject({
+      status: 'ACCEPTED',
+      label: 'Nota de crédito',
+      relatedId: order.fiscal.id,
+    })
+    expect(note.number).toBe('DTE-05-M001P001-000000000000001')
+    expect(note.document.resumen).toMatchObject({ totalPagar: 3.5, totalIva: 0.4 })
+    // The invoice still stands for the order; the note adjusts it.
+    expect((await call('GET', `${c.base}/orders/${order.id}`)).body.fiscal.kind).toBe('sv:03')
+
+    // A consumer invoice can't take a note: that stays a review item.
+    const other = await sale(c)
+    await processEvents(other.id)
+    const bad = await call('POST', `${c.base}/fiscal-documents/${other.fiscal.id}/adjust`, {
+      direction: 'credit',
+      amountMinor: 100,
+      description: 'x',
+    })
+    expect(bad.status).toBe(422)
+
+    const month = note.document.identificacion.fecEmi.slice(0, 7)
+    const res = await app.request(
+      `${c.base}/fiscal/exports/ventas-contribuyentes?month=${month}`,
+      { headers: { authorization: `Bearer ${SERVICE}` } },
+      env,
+    )
+    const rows = (await res.text())
+      .trim()
+      .split('\r\n')
+      .map((l) => l.split(';'))
+    expect(rows.map((r) => r[2])).toEqual(['03', '05'])
+    expect(rows[1]?.[15]).toBe('3.50')
+  })
+})
+
 describe('contingency', () => {
   it('works offline while Hacienda is down, then reports and sends the documents', async () => {
     const c = await cafe()

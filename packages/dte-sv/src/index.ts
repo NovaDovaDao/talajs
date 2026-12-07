@@ -22,6 +22,7 @@ export {
 export {
   type Address,
   type Ambiente,
+  adjustmentNote,
   type Consumer,
   type ContingencyInput,
   consumerInvoice,
@@ -39,6 +40,7 @@ export {
   invalidationEvent,
   lookupUrl,
   type PointOfSale,
+  type RelatedDocument,
   type Responsible,
   type Sale,
   type SaleLine,

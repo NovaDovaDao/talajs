@@ -101,7 +101,9 @@ export function createTalaConsumer<E>(options: TalaConsumerOptions<E>) {
                 { payments: [], events: [], ...services },
                 'system',
               )
-              await invalidateIfRefunded(ctx, event.orderId).catch((error) =>
+              const refundId =
+                typeof event.payload.refundId === 'string' ? event.payload.refundId : null
+              await invalidateIfRefunded(ctx, event.orderId, refundId).catch((error) =>
                 console.error(`tala: invalidating order ${event.orderId}'s document failed`, error),
               )
             }

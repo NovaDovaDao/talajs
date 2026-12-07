@@ -2,6 +2,7 @@ import { Ajv } from 'ajv'
 import addFormats from 'ajv-formats'
 import { describe, expect, it } from 'vitest'
 import {
+  adjustmentNote,
   amountInWords,
   consumerInvoice,
   contingencyEvent,
@@ -22,6 +23,8 @@ import {
 import contingencySchema from '../schemas/contingencia-schema-v4.json' with { type: 'json' }
 import ccfV4 from '../schemas/fe-ccf-v4.json' with { type: 'json' }
 import feSchema from '../schemas/fe-f-v2.json' with { type: 'json' }
+import ncV4 from '../schemas/fe-nc-v4.json' with { type: 'json' }
+import ndV4 from '../schemas/fe-nd-v4.json' with { type: 'json' }
 import invalidationSchema from '../schemas/invalidacion-schema-v3.json' with { type: 'json' }
 
 // Float-safe `multipleOf` checks: amounts carry up to 8 decimals.
@@ -268,6 +271,59 @@ describe('tax-credit invoice (03)', () => {
     })
     // Hacienda checks IVA against 13% of the taxed sales within a cent.
     expect(Math.abs(doc.resumen.totalGravada * 0.13 - 0.35)).toBeLessThanOrEqual(0.01)
+  })
+})
+
+describe('credit and debit notes (05, 06)', () => {
+  const buyer = {
+    nit: '06140101001010',
+    nrc: '7654321',
+    nombre: 'EMPRESA COMPRADORA, S.A.',
+    nombreComercial: null,
+    codActividad: '62010',
+    descActividad: 'Programación informática',
+    direccion: { departamento: '06', municipio: '23', distrito: '14', complemento: 'Col. Escalón' },
+    telefono: null,
+    correo: null,
+  }
+  const related = { tipoDte: '03', codigoGeneracion: generationCode(), issuedAt: at }
+  const refund: Sale = {
+    issuer,
+    pointOfSale: pos,
+    lines: [
+      {
+        description: 'Devolución parcial',
+        quantity: 1,
+        grossMinor: 113,
+        taxMinor: 13,
+        taxRateBps: 1300,
+        itemType: 1,
+        unit: 59,
+      },
+    ],
+    payments: [],
+  }
+
+  it("match Hacienda's schemas and point at the invoice", () => {
+    const nc = adjustmentNote('05', header('05'), refund, buyer, related)
+    expect(valid(ncV4, nc)).toEqual([])
+    expect(nc.documentoRelacionado).toEqual([
+      {
+        tipoDocumento: '03',
+        tipoGeneracion: 2,
+        numeroDocumento: related.codigoGeneracion,
+        fechaEmision: '2026-12-03',
+      },
+    ])
+    expect(nc.cuerpoDocumento[0]).toMatchObject({
+      numeroDocumento: related.codigoGeneracion,
+      ventaGravada: 1,
+      totalIva: 0.13,
+    })
+    expect(nc.resumen).toMatchObject({ totalGravada: 1, totalIva: 0.13, totalPagar: 1.13 })
+    const nd = adjustmentNote('06', header('06'), refund, buyer, related)
+    expect(valid(ndV4, nd)).toEqual([])
+    expect(nd.identificacion).toMatchObject({ tipoDte: '06', version: 4 })
   })
 })
 
