@@ -1503,6 +1503,11 @@ model FiscalAccount {
   config           Json                 @default("{}")
   /// The adapter's secrets (passwords, certificate), AES-GCM encrypted. Never returned.
   credentials      String?
+  /// `automatic`: documents are sent as they're issued. `manual`: they're signed and wait for
+  /// someone to send them to the authority by hand and record the result (e.g. a test stage).
+  transmission     String               @default("automatic")
+  /// Test environment only: until then, the authority is treated as unreachable.
+  outageUntil      DateTime?            @map("outage_until") @db.Timestamptz(3)
   /// The adapter's cached sign-in with the authority, encrypted, and when it expires.
   session          String?
   sessionExpiresAt DateTime?            @map("session_expires_at") @db.Timestamptz(3)
@@ -1526,6 +1531,8 @@ enum FiscalStatus {
   CONTINGENCY
   /// Invalidated at the authority, or replaced before it was accepted.
   VOIDED
+  /// Signed, waiting to be sent to the authority by hand (manual transmission).
+  MANUAL
 
   @@map("fiscal_status")
   @@schema("tala")
@@ -1562,6 +1569,8 @@ model FiscalDocument {
   contingencyId String?      @map("contingency_id") @db.Uuid
   batch         String?
   taxProfileId  String?      @map("tax_profile_id") @db.Uuid
+  /// Issued for the authority's production system (not its test one).
+  production    Boolean      @default(false)
   issuedAt      DateTime     @map("issued_at") @db.Timestamptz(3)
   acceptedAt    DateTime?    @map("accepted_at") @db.Timestamptz(3)
   attempts      Int          @default(0)

@@ -1,5 +1,11 @@
 import { env } from 'cloudflare:workers'
-import { createTalaApp, createTalaConsumer, type QueueMessage, sweepFiscal } from '@talajs/api'
+import {
+  createTalaApp,
+  createTalaConsumer,
+  type EmailMessage,
+  type QueueMessage,
+  sweepFiscal,
+} from '@talajs/api'
 import { serviceToken } from '@talajs/api/auth/service-token'
 import { uuidv7 } from '@talajs/contracts'
 import { createDb } from '@talajs/db'
@@ -180,6 +186,19 @@ describe('selling', () => {
       `https://admin.factura.gob.sv/consultaPublica?ambiente=00&codGen=${doc.externalId}&fechaEmi=${doc.document.identificacion.fecEmi}`,
     )
     expect((await sale(c)).fiscal.number).toBe('DTE-01-M001P001-000000000000002')
+
+    // The month's F-07 consumer annex, as Hacienda's upload takes it.
+    const month = doc.document.identificacion.fecEmi.slice(0, 7)
+    const res = await app.request(
+      `${c.base}/fiscal/exports/ventas-consumidor-final?month=${month}`,
+      { headers: { authorization: `Bearer ${SERVICE}` } },
+      env,
+    )
+    expect(res.headers.get('content-disposition')).toContain(`anexo2_${month.replace('-', '')}.csv`)
+    const line = (await res.text()).split('\r\n')[0]?.split(';') ?? []
+    expect(line[7]).toBe(doc.externalId)
+    expect(line[13]).toBe('7.00')
+    expect(line.at(-1)).toBe('2')
   })
 
   it('issues a tax-credit invoice for a business, on its own sequence', async () => {
@@ -227,6 +246,120 @@ describe('selling', () => {
   })
 })
 
+describe('credit notes', () => {
+  it('issues a credit note for a partial refund on a tax-credit invoice, and books it', async () => {
+    const c = await cafe()
+    const profile = (
+      await call('POST', `${c.base}/tax-profiles`, {
+        taxId: '0614-010100-101-0',
+        registration: '765432-1',
+        legalName: 'EMPRESA COMPRADORA, S.A.',
+        activityCode: '62010',
+        activity: 'Programación informática',
+        address: { departamento: '06', municipio: '23', distrito: '14', line: 'Col. Escalón' },
+      })
+    ).body
+    const order = await sale(c, { taxProfileId: profile.id })
+    await processEvents(order.id)
+    await call('POST', `${c.base}/orders/${order.id}/refunds`, {
+      paymentId: order.payments[0].id,
+      amountMinor: 350,
+      reason: 'One latte returned',
+    })
+    await processEvents(order.id)
+    const notes = (await call('GET', `${c.base}/fiscal-documents?kind=sv:05`)).body.data
+    expect(notes).toHaveLength(1)
+    const note = (await call('GET', `${c.base}/fiscal-documents/${notes[0].id}`)).body
+    expect(note).toMatchObject({
+      status: 'ACCEPTED',
+      label: 'Nota de crédito',
+      relatedId: order.fiscal.id,
+    })
+    expect(note.number).toBe('DTE-05-M001P001-000000000000001')
+    expect(note.document.resumen).toMatchObject({ totalPagar: 3.5, totalIva: 0.4 })
+    // The invoice still stands for the order; the note adjusts it.
+    expect((await call('GET', `${c.base}/orders/${order.id}`)).body.fiscal.kind).toBe('sv:03')
+
+    // A consumer invoice can't take a note: that stays a review item.
+    const other = await sale(c)
+    await processEvents(other.id)
+    const bad = await call('POST', `${c.base}/fiscal-documents/${other.fiscal.id}/adjust`, {
+      direction: 'credit',
+      amountMinor: 100,
+      description: 'x',
+    })
+    expect(bad.status).toBe(422)
+
+    const month = note.document.identificacion.fecEmi.slice(0, 7)
+    const res = await app.request(
+      `${c.base}/fiscal/exports/ventas-contribuyentes?month=${month}`,
+      { headers: { authorization: `Bearer ${SERVICE}` } },
+      env,
+    )
+    const rows = (await res.text())
+      .trim()
+      .split('\r\n')
+      .map((l) => l.split(';'))
+    expect(rows.map((r) => r[2])).toEqual(['03', '05'])
+    expect(rows[1]?.[15]).toBe('3.50')
+  })
+})
+
+describe('emailed receipts', () => {
+  it('attach the printable PDF and the signed, stamped JSON', async () => {
+    const sent: EmailMessage[] = []
+    const mailing = createTalaConsumer<Cloudflare.Env>({
+      db,
+      fiscal: adapter,
+      encryptionKey: KEY,
+      receipts: {
+        mailer: {
+          send: async (m) => {
+            sent.push(m)
+            return { id: 'x' }
+          },
+        },
+      },
+    })
+    const c = await cafe()
+    const customer = (
+      await call('POST', `${c.base}/customers`, { name: 'Ada', email: 'ada@example.com' })
+    ).body
+    const order = (
+      await call('POST', `${c.base}/orders`, {
+        storeId: c.store.id,
+        customerId: customer.id,
+        lines: [{ variantId: c.latte.variants[0].id }],
+      })
+    ).body
+    await call('POST', `${c.base}/orders/${order.id}/payments`, {
+      method: 'CASH',
+      amountMinor: order.totalMinor,
+    })
+    await call('POST', `${c.base}/orders/${order.id}/complete`, {})
+    const rows = await testDb.client.domainEvent.findMany({
+      where: { orderId: order.id, processedAt: null },
+    })
+    await mailing(
+      {
+        messages: rows.map((r) => ({ body: { eventId: r.id }, attempts: 1, ack() {}, retry() {} })),
+      },
+      env,
+    )
+    const mail = sent[0]
+    expect(mail?.text).toContain('Sello de recepción')
+    const doc = (await call('GET', `${c.base}/orders/${order.id}`)).body.fiscal
+    expect(mail?.attachments?.map((a) => a.filename)).toEqual([
+      `${doc.externalId}.pdf`,
+      `${doc.externalId}.json`,
+    ])
+    const pdf = mail?.attachments?.[0]?.content as Uint8Array
+    expect(new TextDecoder().decode(pdf.slice(0, 5))).toBe('%PDF-')
+    const json = JSON.parse(mail?.attachments?.[1]?.content as string)
+    expect(json).toMatchObject({ selloRecibido: doc.stamp, firmaElectronica: expect.any(String) })
+  })
+})
+
 describe('contingency', () => {
   it('works offline while Hacienda is down, then reports and sends the documents', async () => {
     const c = await cafe()
@@ -251,5 +384,56 @@ describe('contingency', () => {
     const paths = hacienda.requests.map((r) => r.path)
     expect(paths).toContain('/fesv/contingencia')
     expect(paths).toContain('/fesv/recepcionlote')
+  })
+})
+
+describe('the test stage', () => {
+  it("signs documents to send by hand, and reads Hacienda's pasted answer", async () => {
+    const c = await cafe()
+    const account = (await call('GET', `${c.base}/fiscal`)).body
+    const manual = await call('PUT', `${c.base}/fiscal`, {
+      ...account.config,
+      transmission: 'manual',
+    })
+    expect(manual.body.transmission).toBe('manual')
+    const order = await sale(c)
+    await processEvents(order.id)
+    const doc = (await call('GET', `${c.base}/fiscal-documents/${order.fiscal.id}`)).body
+    expect(doc.status).toBe('MANUAL')
+    expect(await verifyDocument(doc.signed, c.cert.publicKey)).toEqual(doc.document)
+
+    // What someone sends by hand: the body for Hacienda's API.
+    const res = await app.request(
+      `${c.base}/fiscal-documents/${doc.id}/download?file=${doc.externalId}-transmision.json`,
+      { headers: { authorization: `Bearer ${SERVICE}` } },
+      env,
+    )
+    const body = await res.json()
+    expect(body).toMatchObject({
+      ambiente: '00',
+      version: 2,
+      tipoDte: '01',
+      codigoGeneracion: doc.externalId,
+    })
+    // They send it themselves (here: to the mock), and paste Hacienda's answer.
+    const auth = await hacienda.fetch('https://apitest.dtes.mh.gob.sv/seguridad/auth', {
+      method: 'POST',
+      body: new URLSearchParams({ user: NIT, pwd: 'api-pw' }).toString(),
+    })
+    const token = ((await auth.json()) as { body: { token: string } }).body.token
+    const answer = await (
+      await hacienda.fetch('https://apitest.dtes.mh.gob.sv/fesv/recepciondte', {
+        method: 'POST',
+        headers: { authorization: token, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+    ).json()
+    const recorded = await call('POST', `${c.base}/fiscal-documents/${doc.id}/result`, {
+      response: JSON.stringify(answer),
+    })
+    expect(recorded.body).toMatchObject({ status: 'ACCEPTED' })
+    expect(recorded.body.stamp).toHaveLength(40)
+    const progress = (await call('GET', `${c.base}/fiscal`)).body.testProgress
+    expect(progress).toContainEqual({ kind: 'sv:01', label: 'Facturas', required: 90, accepted: 1 })
   })
 })

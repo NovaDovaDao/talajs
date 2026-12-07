@@ -18,6 +18,13 @@ import {
   type Transmission,
 } from '@talajs/api'
 import {
+  consumerSales,
+  type RentaCodes,
+  taxpayerSales,
+  voidedDocuments,
+  windows1252,
+} from './books.js'
+import {
   CertificateError,
   makeTestCertificate,
   readCertificate,
@@ -28,9 +35,11 @@ import {
   HaciendaUnreachable,
   haciendaClient,
   type Reception,
+  reception,
 } from './client.js'
 import {
   type Ambiente,
+  adjustmentNote,
   type Consumer,
   consumerInvoice,
   contingencyEvent,
@@ -38,6 +47,7 @@ import {
   DocumentError,
   generationCode,
   type Issuer,
+  IVA_BPS,
   invalidationEvent,
   lookupUrl,
   type PointOfSale,
@@ -49,8 +59,14 @@ import {
 } from './documents.js'
 import { FORMS } from './forms.js'
 import { mockHacienda } from './mock.js'
+import { representation } from './pdf.js'
 
 export const DTE_SV = 'dte-sv'
+
+export const ADJUSTMENT_KINDS = {
+  'sv:05': 'Nota de crédito',
+  'sv:06': 'Nota de débito',
+} as const
 
 export const DTE_KINDS = {
   'sv:01': 'Factura',
@@ -76,6 +92,8 @@ interface Config {
   itemType: number
   /** CAT-014 for every line: 59 = unit. */
   unit: number
+  /** Renta codes for the F-07 sales annexes. */
+  renta?: RentaCodes
 }
 
 interface StoreFiscal {
@@ -155,6 +173,8 @@ function responsibleOf(input: unknown): Responsible {
 }
 
 const config = (account: FiscalAccountContext) => account.config as unknown as Config
+const rentaOf = (account: FiscalAccountContext): RentaCodes =>
+  config(account).renta ?? { tipoOperacion: '1', tipoIngreso: '3' }
 const ambiente = (account: FiscalAccountContext): Ambiente => (account.production ? '01' : '00')
 
 function storeFiscal(input: Record<string, unknown>): StoreFiscal {
@@ -314,6 +334,8 @@ export function dteSv(options: DteSvOptions = {}): FiscalAdapter {
     id: DTE_SV,
     label: 'El Salvador DTE (Ministerio de Hacienda)',
     kinds: DTE_KINDS,
+    adjustmentKinds: ADJUSTMENT_KINDS,
+    adjustable: ['sv:03'],
     forms: FORMS,
 
     async setup(settings, current) {
@@ -324,6 +346,15 @@ export function dteSv(options: DteSvOptions = {}): FiscalAdapter {
       const unit = Number(settings.unit ?? 59)
       if (!Number.isInteger(unit) || unit < 1 || unit > 99)
         throw new FiscalError('Unit is 1 to 99 (CAT-014)')
+      const r = (settings.renta ?? {}) as Record<string, unknown>
+      const renta = {
+        tipoOperacion: need(
+          str(r.tipoOperacion) || '1',
+          'Renta: type of operation',
+          /^(1|2|3|4|12|13)$/,
+        ),
+        tipoIngreso: need(str(r.tipoIngreso) || '3', 'Renta: type of income', /^([1-9]|10|12|13)$/),
+      }
       const secrets: Record<string, string> = {}
       if (str(settings.apiPassword)) secrets.apiPassword = str(settings.apiPassword)
       if (str(settings.certificate)) {
@@ -344,10 +375,13 @@ export function dteSv(options: DteSvOptions = {}): FiscalAdapter {
         throw new FiscalError("Hacienda's API password and the signing certificate are required")
       }
       return {
-        config: { issuer, responsible, itemType, unit } satisfies Config as unknown as Record<
-          string,
-          unknown
-        >,
+        config: {
+          issuer,
+          responsible,
+          itemType,
+          unit,
+          renta,
+        } satisfies Config as unknown as Record<string, unknown>,
         ...(Object.keys(secrets).length ? { secrets } : {}),
         production: settings.production === true,
       }
@@ -468,6 +502,242 @@ export function dteSv(options: DteSvOptions = {}): FiscalAdapter {
       }
     },
 
+    async sign(doc, account) {
+      return sign(doc.document, account)
+    },
+
+    downloads(doc) {
+      const code = doc.externalId
+      const document = doc.document as {
+        identificacion: {
+          ambiente: string
+          version: number
+          tipoDte?: string
+          codigoGeneracion: string
+        }
+        emisor: { nit: string }
+      }
+      const files = [
+        {
+          // The document as Hacienda's schema describes it.
+          filename: `${code}.json`,
+          contentType: 'application/json',
+          body: `${JSON.stringify(doc.document, null, 2)}\n`,
+        },
+      ]
+      if (doc.signed) {
+        const id = document.identificacion
+        const body =
+          doc.kind === 'sv:contingency'
+            ? { nit: document.emisor.nit, documento: doc.signed }
+            : doc.kind === 'sv:invalidation'
+              ? { ambiente: id.ambiente, idEnvio: 1, version: id.version, documento: doc.signed }
+              : {
+                  ambiente: id.ambiente,
+                  idEnvio: 1,
+                  version: id.version,
+                  tipoDte: id.tipoDte,
+                  documento: doc.signed,
+                  codigoGeneracion: id.codigoGeneracion,
+                }
+        files.push(
+          {
+            // Signed, as customers receive it (with the stamp once accepted).
+            filename: `${code}-firmado.json`,
+            contentType: 'application/json',
+            body: `${JSON.stringify(
+              {
+                ...(doc.document as object),
+                firmaElectronica: doc.signed,
+                ...(doc.stamp ? { selloRecibido: doc.stamp } : {}),
+              },
+              null,
+              2,
+            )}\n`,
+          },
+          {
+            // The body for Hacienda's API (recepciondte, anulardte or contingencia).
+            filename: `${code}-transmision.json`,
+            contentType: 'application/json',
+            body: `${JSON.stringify(body, null, 2)}\n`,
+          },
+        )
+      }
+      return files
+    },
+
+    async attachments(doc) {
+      const id = identity(doc)
+      return [
+        {
+          // The printable copy (representación gráfica), with the QR code.
+          filename: `${doc.externalId}.pdf`,
+          contentType: 'application/pdf',
+          content: await representation(doc.document, {
+            stamp: doc.stamp,
+            lookupUrl: lookupUrl(id.ambiente, id.codigoGeneracion, doc.issuedAt),
+          }),
+        },
+        {
+          // The DTE itself: the document, its signature and Hacienda's stamp.
+          filename: `${doc.externalId}.json`,
+          contentType: 'application/json',
+          content: `${JSON.stringify(
+            {
+              ...(doc.document as object),
+              ...(doc.signed ? { firmaElectronica: doc.signed } : {}),
+              ...(doc.stamp ? { selloRecibido: doc.stamp } : {}),
+            },
+            null,
+            2,
+          )}\n`,
+        },
+      ]
+    },
+
+    parseResponse(response, doc) {
+      const raw = typeof response === 'string' ? JSON.parse(response) : response
+      if (!raw || typeof raw !== 'object' || !('estado' in raw)) {
+        throw new Error('That isn\'t Hacienda\'s answer (it has no "estado")')
+      }
+      const r = raw as {
+        estado?: string
+        codigoGeneracion?: string | null
+        selloRecibido?: string | null
+      }
+      if (r.codigoGeneracion && r.codigoGeneracion.trim().toUpperCase() !== doc.externalId) {
+        throw new Error("Hacienda's answer is for another document (its codigoGeneracion differs)")
+      }
+      // Contingency events answer RECIBIDO; documents and invalidations PROCESADO.
+      if (r.estado === 'RECIBIDO' && r.selloRecibido) {
+        return {
+          status: 'ACCEPTED',
+          stamp: r.selloRecibido,
+          signed: doc.signed ?? '',
+          response: raw,
+        }
+      }
+      return transmissionOf(reception(raw as Parameters<typeof reception>[0]), doc.signed ?? '')
+    },
+
+    exports: {
+      'ventas-contribuyentes': {
+        label: 'F-07 annex 1: sales to taxpayers',
+        run: (docs, month, account) => ({
+          filename: `anexo1_${month.replace('-', '')}.csv`,
+          contentType: 'text/csv; charset=windows-1252',
+          body: windows1252(taxpayerSales(docs, month, rentaOf(account))),
+        }),
+      },
+      'ventas-consumidor-final': {
+        label: 'F-07 annex 2: sales to consumers',
+        run: (docs, month, account) => ({
+          filename: `anexo2_${month.replace('-', '')}.csv`,
+          contentType: 'text/csv; charset=windows-1252',
+          body: windows1252(consumerSales(docs, month, rentaOf(account))),
+        }),
+      },
+      'documentos-anulados': {
+        label: 'F-07: voided documents',
+        run: (docs, month) => ({
+          filename: `anulados_${month.replace('-', '')}.csv`,
+          contentType: 'text/csv; charset=windows-1252',
+          body: windows1252(voidedDocuments(docs, month)),
+        }),
+      },
+    },
+
+    testRequirements: [
+      { kind: 'sv:01', label: 'Facturas', count: 90 },
+      { kind: 'sv:03', label: 'Comprobantes de crédito fiscal', count: 75 },
+      { kind: 'sv:invalidation', label: 'Invalidaciones', count: 5 },
+      { kind: 'sv:contingency', label: 'Eventos de contingencia', count: 5 },
+    ],
+
+    async adjust(original, request, sale, account, ctx) {
+      if (original.kind !== 'sv:03') {
+        throw new FiscalError(
+          'Credit and debit notes only adjust tax-credit invoices (comprobantes de crédito fiscal)',
+        )
+      }
+      if (!sale.taxProfile) throw new FiscalError("The invoice's buyer is missing")
+      const c = config(account)
+      const pos = (original.meta.pointOfSale ?? null) as PointOfSale | null
+      if (!pos) throw new FiscalError("The invoice's establishment codes are missing")
+      const type = request.direction === 'credit' ? '05' : '06'
+      const inv = original.document as {
+        identificacion: { tipoDte: string; codigoGeneracion: string }
+        resumen: { totalGravada: number; totalExenta: number }
+      }
+      // Taxed like the invoice: its taxed share carries IVA.
+      const taxedShare =
+        inv.resumen.totalGravada / (inv.resumen.totalGravada + inv.resumen.totalExenta || 1)
+      const taxedGross = Math.round(request.amountMinor * taxedShare)
+      const lines: SaleLine[] = [
+        ...(taxedGross > 0
+          ? [
+              {
+                description: request.description,
+                quantity: 1,
+                grossMinor: taxedGross,
+                taxMinor: Math.round((taxedGross * IVA_BPS) / (10_000 + IVA_BPS)),
+                taxRateBps: IVA_BPS,
+                itemType: c.itemType,
+                unit: c.unit,
+              },
+            ]
+          : []),
+        ...(request.amountMinor - taxedGross > 0
+          ? [
+              {
+                description: request.description,
+                quantity: 1,
+                grossMinor: request.amountMinor - taxedGross,
+                taxMinor: 0,
+                taxRateBps: 0,
+                itemType: c.itemType,
+                unit: c.unit,
+              },
+            ]
+          : []),
+      ]
+      const header = {
+        ambiente: ambiente(account),
+        numeroControl: controlNumber(
+          type,
+          pos,
+          await ctx.sequence(`${type}:${pos.codEstable}${pos.codPuntoVenta}`),
+        ),
+        codigoGeneracion: generationCode(),
+        issuedAt: ctx.at,
+      }
+      let document: unknown
+      try {
+        document = adjustmentNote(
+          type,
+          header,
+          { issuer: c.issuer, pointOfSale: pos, lines, payments: [] },
+          taxpayer(sale.taxProfile),
+          {
+            tipoDte: inv.identificacion.tipoDte,
+            codigoGeneracion: inv.identificacion.codigoGeneracion,
+            issuedAt: original.issuedAt,
+          },
+        )
+      } catch (error) {
+        if (error instanceof DocumentError) throw new FiscalError(error.message)
+        throw error
+      }
+      return {
+        kind: `sv:${type}`,
+        number: header.numeroControl,
+        externalId: header.codigoGeneracion,
+        document,
+        qrUrl: lookupUrl(header.ambiente, header.codigoGeneracion, header.issuedAt),
+        meta: { pointOfSale: pos },
+      }
+    },
+
     async transmit(doc, account) {
       const id = identity(doc)
       const signed = await sign(doc.document, account)
@@ -540,6 +810,11 @@ export function dteSv(options: DteSvOptions = {}): FiscalAdapter {
         externalId: event.identificacion.codigoGeneracion,
         document: event,
         qrUrl: null,
+        meta: { pointOfSale: pos },
+      }
+      // Manual transmission: signed, to send by hand.
+      if (request.send === false) {
+        return { event: issued, transmission: { status: 'NOT_SENT' as const, signed } }
       }
       try {
         return {

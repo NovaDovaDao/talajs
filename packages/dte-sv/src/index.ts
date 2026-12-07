@@ -22,6 +22,7 @@ export {
 export {
   type Address,
   type Ambiente,
+  adjustmentNote,
   type Consumer,
   type ContingencyInput,
   consumerInvoice,
@@ -39,6 +40,7 @@ export {
   invalidationEvent,
   lookupUrl,
   type PointOfSale,
+  type RelatedDocument,
   type Responsible,
   type Sale,
   type SaleLine,
@@ -50,3 +52,4 @@ export {
 export { DEPARTMENTS, FORMS, PAYMENT_CODES } from './forms.js'
 export { amountInWords, numberInWords } from './letras.js'
 export { type MockHaciendaOptions, mockHacienda } from './mock.js'
+export { representation } from './pdf.js'

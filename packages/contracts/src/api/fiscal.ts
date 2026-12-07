@@ -13,6 +13,8 @@ export const FiscalDocumentStatus = z.enum([
   'REJECTED',
   'CONTINGENCY',
   'VOIDED',
+  /** Signed, waiting to be sent to the authority by hand (manual transmission). */
+  'MANUAL',
 ])
 export type FiscalDocumentStatus = z.infer<typeof FiscalDocumentStatus>
 
@@ -53,6 +55,25 @@ export const FiscalAccount = z
     /** The adapter's public settings; never secrets. */
     config: z.record(z.string(), z.unknown()),
     hasSecrets: z.boolean(),
+    /**
+     * `automatic`: documents are sent as they're issued. `manual`: they're signed and wait (status
+     * `MANUAL`) for someone to send them by hand and record the result. Set it with
+     * `PUT /fiscal` (`transmission`).
+     */
+    transmission: z.enum(['automatic', 'manual']),
+    /** Test environment only: until then, the authority is treated as unreachable. */
+    outageUntil: Timestamp.nullable(),
+    /** In the test environment: what the authority requires before production, and how far. */
+    testProgress: z.array(
+      z.object({
+        kind: z.string(),
+        label: z.string(),
+        required: z.number().int(),
+        accepted: z.number().int(),
+      }),
+    ),
+    /** Documents waiting to be sent by hand. */
+    manualCount: z.number().int(),
   })
   .meta({ id: 'FiscalAccount' })
 export type FiscalAccount = z.infer<typeof FiscalAccount>
@@ -89,6 +110,8 @@ export const FiscalDocument = z
     issuedAt: Timestamp,
     acceptedAt: Timestamp.nullable(),
     lastError: z.string().nullable(),
+    /** Takes credit and debit notes (`POST /fiscal-documents/{id}/adjust`). */
+    adjustable: z.boolean(),
     /** What the receipt shows for it. */
     receipt: z.array(ReceiptLine),
   })
@@ -105,6 +128,13 @@ export const FiscalDocumentDetail = FiscalDocument.extend({
 
 export const FiscalDocumentQuery = z.object({
   orderId: Id.optional(),
+  /** Comma-separated ids: events about these documents (invalidations), and replacements. */
+  relatedId: z
+    .string()
+    .max(2000)
+    .optional()
+    .transform((v) => (v ? v.split(',').map((x) => x.trim()) : undefined))
+    .pipe(z.array(Id).max(50).optional()),
   status: FiscalDocumentStatus.optional(),
   kind: z.string().max(50).optional(),
 })
@@ -190,3 +220,51 @@ export const TaxProfileQuery = z.object({
   q: z.string().trim().min(1).max(100).optional(),
   customerId: Id.optional(),
 })
+
+/**
+ * The authority's answer to a document sent by hand: its acceptance stamp, or a rejection with
+ * the reasons. `response` is the authority's answer as JSON, when the adapter can read it.
+ */
+export const RecordFiscalResult = z
+  .object({
+    stamp: z.string().trim().min(1).max(200).optional(),
+    rejected: z.boolean().optional(),
+    message: z.string().trim().min(1).max(2000).optional(),
+    response: z.unknown().optional(),
+  })
+  .meta({ id: 'RecordFiscalResult' })
+export type RecordFiscalResult = z.infer<typeof RecordFiscalResult>
+
+/** Test environment only: treat the authority as down for this long (0 ends it). */
+export const SimulateOutage = z
+  .object({
+    minutes: z
+      .number()
+      .int()
+      .min(0)
+      .max(24 * 60),
+  })
+  .meta({ id: 'SimulateOutage' })
+
+export const FiscalDownloadQuery = z.object({
+  /** Which files: `all` (default) as a zip, or one by name. */
+  file: z.string().min(1).max(200).optional(),
+})
+
+/** Download several documents' files as one zip. */
+export const FiscalBundleQuery = z.object({
+  status: FiscalDocumentStatus.default('MANUAL'),
+  from: z.iso.date().optional(),
+  to: z.iso.date().optional(),
+  kind: z.string().max(50).optional(),
+})
+
+/** A credit note (part of the sale refunded, a price lowered) or a debit note (a price raised). */
+export const AdjustFiscalDocument = z
+  .object({
+    direction: z.enum(['credit', 'debit']),
+    /** Tax included. */
+    amountMinor: z.number().int().min(1),
+    description: z.string().trim().min(1).max(200),
+  })
+  .meta({ id: 'AdjustFiscalDocument' })

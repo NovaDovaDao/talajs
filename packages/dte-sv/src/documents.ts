@@ -10,7 +10,7 @@
 import { amountInWords } from './letras.js'
 
 export type Ambiente = '00' | '01'
-export type DteType = '01' | '03'
+export type DteType = '01' | '03' | '05' | '06'
 
 export interface Address {
   /** CAT-012, e.g. "06" (San Salvador). */
@@ -539,5 +539,109 @@ export function contingencyEvent(input: ContingencyInput) {
       tipoContingencia: input.type,
       motivoContingencia: input.reason?.trim().slice(0, 500) || null,
     },
+  }
+}
+
+/** The tax-credit invoice a note adjusts. */
+export interface RelatedDocument {
+  tipoDte: string
+  codigoGeneracion: string
+  issuedAt: Date
+}
+
+/**
+ * Credit note (`05`, schema fe-nc-v4) or debit note (`06`, fe-nd-v4) on a tax-credit invoice:
+ * net amounts, IVA per line and in the summary, each line pointing at the invoice.
+ */
+export function adjustmentNote(
+  type: '05' | '06',
+  header: Header,
+  sale: Sale,
+  buyer: Taxpayer,
+  related: RelatedDocument,
+) {
+  checkLines(sale.lines)
+  const relatedCode = related.codigoGeneracion
+  const body = sale.lines.map((l, i) => {
+    const taxed = l.taxRateBps === IVA_BPS
+    const precioUni = r8(usd(l.grossMinor - l.taxMinor) / l.quantity)
+    const amount = r8(precioUni * l.quantity)
+    return {
+      numItem: i + 1,
+      tipoItem: l.itemType,
+      numeroDocumento: relatedCode,
+
+      cantidad: r8(l.quantity),
+      codigo: l.code?.slice(0, 25) || null,
+      codTributo: null,
+      uniMedida: l.unit,
+      descripcion: l.description.slice(0, 1500),
+      precioUni,
+      montoDescu: 0,
+      ventaNoSuj: 0,
+      ventaExenta: taxed ? 0 : amount,
+      ventaGravada: taxed ? amount : 0,
+      tributos: taxed ? ['20'] : null,
+      noGravado: 0,
+      ivaPerci: 0,
+      totalIva: taxed ? r8(usd(l.taxMinor)) : 0,
+      ivaRete: 0,
+    }
+  })
+  const totalExenta = r2(body.reduce((s, l) => s + l.ventaExenta, 0))
+  const totalGravada = r2(body.reduce((s, l) => s + l.ventaGravada, 0))
+  const subTotal = r2(totalExenta + totalGravada)
+  const iva = r2(sale.lines.reduce((s, l) => s + usd(l.taxMinor), 0))
+  const total = r2(subTotal + iva)
+  const {
+    codEstable: _e,
+    codPuntoVenta: _p,
+    ...emisor
+  } = issuerSection(sale.issuer, sale.pointOfSale)
+  return {
+    identificacion: { ...identification(header, type, 4), fusion: null },
+    documentoRelacionado: [
+      {
+        tipoDocumento: related.tipoDte,
+        tipoGeneracion: 2, // electronic
+        numeroDocumento: relatedCode,
+        fechaEmision: salvadorDateTime(related.issuedAt).date,
+      },
+    ],
+    emisor,
+    receptor: {
+      tipoDocumento: '36', // NIT
+      numDocumento: buyer.nit,
+      nrc: buyer.nrc,
+      nombre: buyer.nombre,
+      codActividad: buyer.codActividad,
+      descActividad: buyer.descActividad,
+      nombreComercial: buyer.nombreComercial,
+      direccion: buyer.direccion,
+      telefono: buyer.telefono,
+      correo: buyer.correo,
+    },
+    ventaTercero: null,
+    cuerpoDocumento: body,
+    resumen: {
+      totalNoSuj: 0,
+      totalExenta,
+      totalGravada,
+      subTotalVentas: subTotal,
+      totalDescu: 0,
+      tributos: totalGravada > 0 ? [{ codigo: '20', descripcion: IVA_NAME, valor: iva }] : null,
+      montoTotalOperacion: total,
+      ivaPerci: 0,
+      totalIva: iva,
+      ivaRete: 0,
+      totalNoGravado: 0,
+      totalPagar: total,
+      totalLetras: amountInWords(Math.round(total * 100)),
+      condicionOperacion: 1,
+      ...(type === '06' ? { numPagoElectronico: null } : {}),
+      observaciones: sale.observations?.slice(0, 3000) || null,
+      codigoRetencionMH: null,
+    },
+    apendice: null,
   }
 }

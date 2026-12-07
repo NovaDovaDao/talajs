@@ -1,18 +1,23 @@
 import { createRoute } from '@hono/zod-openapi'
 import {
+  AdjustFiscalDocument,
   CreateTaxProfile,
   FiscalAccount,
+  FiscalBundleQuery,
   FiscalCheck,
   FiscalDocument,
   FiscalDocumentDetail,
   FiscalDocumentQuery,
+  FiscalDownloadQuery,
   FiscalExportQuery,
   InvalidateFiscalDocument,
   ListQuery,
   Page,
+  RecordFiscalResult,
   ReissueFiscalDocument,
   ResendFiscalDocument,
   SetupFiscalAccount,
+  SimulateOutage,
   TaxProfile,
   TaxProfileQuery,
   TenantParams,
@@ -153,6 +158,68 @@ export function registerFiscalRoutes<E>(app: TalaApp<E>) {
     },
   )
 
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: tenantPath('/fiscal/outage'),
+      tags,
+      summary: 'Simulate an outage at the tax authority (test environment only)',
+      description:
+        "Managers. For the authority's test stage, which asks for documents issued in contingency: for `minutes`, sending is treated as if the authority were down, so new documents go into contingency; afterwards they're reported and sent as in a real outage. `0` ends it. Refused in production.",
+      request: { params: TenantParams, ...jsonBody(SimulateOutage) },
+      responses: { 200: json(FiscalAccount, 'The account'), ...errorResponses },
+    }),
+    async (c) => {
+      requireRole(c, 'MANAGER')
+      return send(
+        c,
+        FiscalAccount,
+        await fiscal.simulateOutage(tenantOf(c), c.req.valid('json').minutes),
+      )
+    },
+  )
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: tenantPath('/fiscal/sweep'),
+      tags,
+      summary: 'Send what is due now',
+      description:
+        'Managers. Sends pending documents and works through contingency (reports, batches, results) for this business now, rather than at the next scheduled sweep.',
+      request: { params: TenantParams },
+      responses: { 200: json(FiscalAccount, 'The account'), ...errorResponses },
+    }),
+    async (c) => {
+      requireRole(c, 'MANAGER')
+      return send(c, FiscalAccount, await fiscal.sweepNow(tenantOf(c)))
+    },
+  )
+
+  app.openapi(
+    createRoute({
+      method: 'get',
+      path: tenantPath('/fiscal-documents/download'),
+      tags,
+      summary: 'Download documents to send by hand, as a zip',
+      description:
+        'Managers. A folder per document with the files to send to the authority (e.g. the signed request and the plain document). By default, everything waiting to be sent by hand (`MANUAL`); filter by issue date and kind. At most 1000.',
+      request: { params: TenantParams, query: FiscalBundleQuery },
+      responses: {
+        200: { description: 'A zip', content: { 'application/zip': { schema: z.string() } } },
+        ...errorResponses,
+      },
+    }),
+    async (c) => {
+      requireRole(c, 'MANAGER')
+      const file = await fiscal.downloadDocuments(tenantOf(c), c.req.valid('query'))
+      return c.body(file.body, 200, {
+        'content-type': file.contentType,
+        'content-disposition': `attachment; filename="${file.filename}"`,
+      })
+    },
+  )
+
   const Documents = Page(FiscalDocument)
   app.openapi(
     createRoute({
@@ -185,6 +252,58 @@ export function registerFiscalRoutes<E>(app: TalaApp<E>) {
         c,
         FiscalDocumentDetail,
         await fiscal.getFiscalDocument(tenantOf(c), c.req.valid('param').id),
+      )
+    },
+  )
+
+  app.openapi(
+    createRoute({
+      method: 'get',
+      path: tenantPath('/fiscal-documents/{id}/download'),
+      tags,
+      summary: "A document's files, to send by hand",
+      description:
+        'Managers. All of them as a zip, or one by `file` name (e.g. the signed request for the API, or the plain document for the portal).',
+      request: { params: DocumentParams, query: FiscalDownloadQuery },
+      responses: {
+        200: {
+          description: 'The file',
+          content: { 'application/octet-stream': { schema: z.string() } },
+        },
+        ...errorResponses,
+      },
+    }),
+    async (c) => {
+      requireRole(c, 'MANAGER')
+      const file = await fiscal.downloadDocument(
+        tenantOf(c),
+        c.req.valid('param').id,
+        c.req.valid('query').file,
+      )
+      return c.body(file.body, 200, {
+        'content-type': file.contentType,
+        'content-disposition': `attachment; filename="${file.filename}"`,
+      })
+    },
+  )
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: tenantPath('/fiscal-documents/{id}/result'),
+      tags,
+      summary: "Record the authority's answer to a document sent by hand",
+      description:
+        "Managers. Accepted, with its stamp (or the authority's answer as `response`, when the adapter reads it): an invalidation event then marks its document invalidated, and an accepted replacement invalidates the original. Rejected, with the reasons: it goes to the review queue, to fix and send again.",
+      request: { params: DocumentParams, ...jsonBody(RecordFiscalResult) },
+      responses: { 200: json(FiscalDocumentDetail, 'The document'), ...errorResponses },
+    }),
+    async (c) => {
+      requireRole(c, 'MANAGER')
+      return send(
+        c,
+        FiscalDocumentDetail,
+        await fiscal.recordResult(tenantOf(c), c.req.valid('param').id, c.req.valid('json')),
       )
     },
   )
@@ -227,6 +346,27 @@ export function registerFiscalRoutes<E>(app: TalaApp<E>) {
         c,
         FiscalDocumentDetail,
         await fiscal.reissueDocument(tenantOf(c), c.req.valid('param').id, c.req.valid('json')),
+      )
+    },
+  )
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: tenantPath('/fiscal-documents/{id}/adjust'),
+      tags,
+      summary: 'Issue a credit or debit note on an accepted document',
+      description:
+        "Managers. A credit note for part of a sale refunded or a price lowered; a debit note for a price raised. Only where the authority uses notes for the document's kind (in El Salvador, tax-credit invoices). Partial refunds get a credit note on their own. Returns the note.",
+      request: { params: DocumentParams, ...jsonBody(AdjustFiscalDocument) },
+      responses: { 200: json(FiscalDocumentDetail, 'The note'), ...errorResponses },
+    }),
+    async (c) => {
+      requireRole(c, 'MANAGER')
+      return send(
+        c,
+        FiscalDocumentDetail,
+        await fiscal.adjustDocument(tenantOf(c), c.req.valid('param').id, c.req.valid('json')),
       )
     },
   )

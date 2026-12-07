@@ -5,6 +5,7 @@ import { businessDayEnd, zonedTime } from '../lib/business-day.js'
 import { decodeCursor, encodeCursor } from '../lib/keyset.js'
 import type { TenantContext } from '../types.js'
 import { assertStoreAccess } from './access.js'
+import { kindLabel } from './fiscal.js'
 import { paymentLabel } from './orders.js'
 
 /**
@@ -60,7 +61,7 @@ const itemSelect = {
   fiscalDocuments: {
     where: { status: { not: 'VOIDED' } },
     orderBy: [{ issuedAt: 'desc' }, { id: 'desc' }],
-    take: 1,
+    take: 10,
     select: { kind: true, number: true, status: true },
   },
 } satisfies Prisma.OrderSelect
@@ -70,7 +71,8 @@ type Row = Prisma.OrderGetPayload<{ select: typeof itemSelect }>
 function item(ctx: TenantContext, row: Row): OrderListItem {
   const { staffProfile, customer, payments, fiscalDocuments, ...order } = row
   const paid = payments.filter((p) => p.status === 'SUCCESS').reduce((s, p) => s + p.amountMinor, 0)
-  const doc = fiscalDocuments[0]
+  // The current invoice (notes adjusting it don't stand for the order).
+  const doc = fiscalDocuments.find((d) => !ctx.fiscal || d.kind in ctx.fiscal.kinds)
   return {
     ...order,
     openedAt: order.openedAt.toISOString(),
@@ -90,7 +92,7 @@ function item(ctx: TenantContext, row: Row): OrderListItem {
     ],
     fiscal: doc
       ? {
-          label: ctx.fiscal?.kinds[doc.kind] ?? doc.kind,
+          label: kindLabel(ctx.fiscal, doc.kind),
           number: doc.number,
           status: doc.status,
         }

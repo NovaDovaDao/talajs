@@ -23,6 +23,26 @@ export interface FiscalAdapter {
   readonly label: string
   /** Document kinds this adapter issues, by kind, with their names, e.g. `{ "sv:01": "Factura" }`. */
   readonly kinds: Readonly<Record<string, string>>
+  /**
+   * Kinds that adjust an issued document instead of documenting a sale, e.g.
+   * `{ "sv:05": "Nota de crédito" }`. They're sent like sale documents but never stand for the
+   * order on receipts.
+   */
+  readonly adjustmentKinds?: Readonly<Record<string, string>>
+  /** The invoice kinds `adjust` takes, e.g. `["sv:03"]`. */
+  readonly adjustable?: readonly string[]
+  /**
+   * Issue a note adjusting an accepted document: a credit (part of the sale refunded, a price
+   * lowered) or a debit (a price raised). Throw `FiscalError` when the document's kind can't be
+   * adjusted this way. Like `issue`, no network.
+   */
+  adjust?(
+    original: StoredDocument,
+    request: AdjustmentRequest,
+    sale: FiscalSale,
+    account: FiscalAccountContext,
+    ctx: IssueContext,
+  ): Promise<IssuedDocument>
   /** How the admin and register ask for each setting: they render these fields. */
   readonly forms: FiscalForms
 
@@ -54,10 +74,38 @@ export interface FiscalAdapter {
    * (e.g. the business's credentials were refused).
    */
   transmit(document: StoredDocument, account: FiscalAccountContext): Promise<Transmission>
-  /** Invalidate an accepted document at the authority, optionally naming its replacement. */
+  /**
+   * Sign a document (or event) without sending it, for manual transmission: the business sends
+   * it to the authority by hand and records the result.
+   */
+  sign(document: StoredDocument, account: FiscalAccountContext): Promise<string>
+  /**
+   * The files to send by hand, e.g. the signed request for the authority's API and the plain
+   * document for its portal. Default: the document as JSON.
+   */
+  downloads?(document: StoredDocument): FiscalFile[]
+  /**
+   * Files the customer gets with an emailed receipt, e.g. the document's printable PDF and its
+   * signed JSON. Called once the document is accepted (or issued in contingency).
+   */
+  attachments?(document: StoredDocument, account: FiscalAccountContext): Promise<FiscalAttachment[]>
+  /**
+   * Read the authority's answer, pasted by someone who sent a document by hand, into an outcome.
+   * Throw if it isn't one. Without it, results are recorded from a stamp or a message.
+   */
+  parseResponse?(response: unknown, document: StoredDocument): Transmission
+  /**
+   * What the authority's test stage requires before production, by kind: e.g. 90 consumer
+   * invoices accepted. Tala shows progress while the account is in test.
+   */
+  testRequirements?: { kind: string; label: string; count: number }[]
+  /**
+   * Invalidate an accepted document at the authority, optionally naming its replacement. With
+   * `send: false` (manual transmission), only build and sign the event: return `NOT_SENT`.
+   */
   invalidate(
     document: StoredDocument,
-    request: InvalidationRequest,
+    request: InvalidationRequest & { send?: boolean },
     account: FiscalAccountContext,
   ): Promise<{ event: IssuedDocument; transmission: Transmission }>
   /** The authority can't be reached: work offline, report later. */
@@ -123,11 +171,16 @@ export interface FiscalField {
 
 export interface FiscalExport {
   label: string
-  /** CSV (or other text) for a month: `month` is `YYYY-MM`. */
+  /**
+   * A file for a month (`YYYY-MM`), from the documents and events issued around it (accepted
+   * and invalidated; the adapter picks the month's by its own dates). Text, or bytes for files
+   * in another encoding.
+   */
   run(
     documents: StoredDocument[],
     month: string,
-  ): { filename: string; contentType: string; body: string }
+    account: FiscalAccountContext,
+  ): { filename: string; contentType: string; body: string | Uint8Array<ArrayBuffer> }
 }
 
 export interface FiscalSetup {
@@ -237,6 +290,28 @@ export type Transmission =
   | { status: 'REJECTED'; message: string; signed: string | null; response: unknown }
   /** The authority didn't answer (after its own retry policy). */
   | { status: 'UNREACHABLE'; message: string; signed: string | null }
+  /** Built and signed, not sent (manual transmission). */
+  | { status: 'NOT_SENT'; signed: string }
+
+export interface FiscalAttachment {
+  filename: string
+  contentType: string
+  content: string | Uint8Array
+}
+
+export interface FiscalFile {
+  filename: string
+  contentType: string
+  body: string
+}
+
+export interface AdjustmentRequest {
+  direction: 'credit' | 'debit'
+  /** The amount, tax included. */
+  amountMinor: number
+  /** What the line says, e.g. "Partial refund". */
+  description: string
+}
 
 export interface InvalidationRequest {
   /** `rescinded`: the sale was undone (full refund). `error`: replaced by `replacement`. */

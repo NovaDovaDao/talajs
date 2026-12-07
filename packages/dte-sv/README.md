@@ -48,9 +48,25 @@ Then each **store** gets its establishment codes (yours, e.g. `M001`, and Hacien
 | `mock` | `true` to try it without Hacienda: documents are signed with a throwaway key and stamped by a stand-in. Never in production. |
 | `fetch`, `userAgent` | For tests, and what Hacienda sees. |
 
-**Going live** needs Hacienda's minimum successful test transmissions: 90 *facturas*, 75 *comprobantes de crédito fiscal*, 5 invalidations and 5 contingency events. Then Hacienda authorizes production and the business switches its account to production.
+**A comprobante de crédito fiscal at the register** (the buyer is usually at the counter):
+1. Ring up the sale and tap **Charge**.
+2. On the payment screen, tap **Business invoice**. Search by NIT, NRC or name: a business invoiced before is one tap away.
+3. A new buyer: **New business**, then their NIT, NRC, legal name, economic activity (code and description), address (department, municipality and district codes, and the street) and, if they want it by email, their email. **Save and use**: the details are kept for next time.
+4. Take payment as usual. The sale completes with a *comprobante de crédito fiscal* instead of a *factura*; the receipt shows its control number and QR code.
+
+To change a sale's buyer afterwards (or turn a *factura* into a *comprobante*), open the order in the admin and **Reissue** its document: a replacement is sent, then the original is invalidated.
+
+**Credit and debit notes:** a partial refund of a *comprobante de crédito fiscal* issues a *nota de crédito* (`05`) for the refunded amount on its own. From the order page, **Credit or debit note** issues one by hand (a price lowered or raised). A *factura* has no notes: a full refund invalidates it, and a partial one goes to the review queue.
+
+**Emailed receipts** carry the *representación gráfica* (a PDF with the QR code, control number, generation code and stamp) and the DTE as JSON (signed, with Hacienda's stamp), when the customer gave an email.
+
+**Monthly reports:** Settings → Tax documents → Exports downloads the F-07 annexes for a month, in Hacienda's layout (*Manual de usuario para carga de archivo de los anexos de la declaración F-07*, v14): sales to taxpayers (annex 1: *comprobantes*, *notas de crédito* and *de débito*), sales to consumers (annex 2: *facturas* by day), and voided documents. Set the Renta codes (columns R/S and U/V) under the account's settings. Check the totals against the orders list for the same days before uploading.
+
+**The test stage:** set **Sending** to *by hand* to sign documents without sending them: download each (or all) from **To send**, send them to Hacienda yourself, and record the answer (paste Hacienda's JSON). Progress toward Hacienda's minimums shows on the same page, and **Simulate outage** (test environment only) practises contingency: documents issued during it are reported and sent once it ends.
+
+**Going live** needs Hacienda's minimum successful test transmissions: 90 *facturas*, 75 *comprobantes de crédito fiscal*, 5 invalidations and 5 contingency events (and, for businesses that issue them, 50 *notas de crédito* and 25 *de débito*). Then Hacienda authorizes production and the business switches its account to production.
 
 **Notes:**
 - **Tax rates:** lines must be IVA 13% or exempt (0%). Set the store's prices to include tax.
-- **Not yet:** credit and debit notes, export and *sujeto excluido* invoices, the PDF *representación gráfica* attached to emails, and the F07 sales books.
+- **Not yet:** export (`11`) and *sujeto excluido* (`14`) invoices, and the document on printed receipts (with the print station).
 - Hacienda asks that the infrastructure run in jurisdictions with extradition and mutual legal assistance treaties with El Salvador; check your database's region.

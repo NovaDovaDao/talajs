@@ -312,6 +312,7 @@ export function fakeData(
             issuedAt: now(),
             acceptedAt: null,
             lastError: null,
+            adjustable: false,
             receipt: [{ label: 'Número de control', value: 'DTE-01-M001P001-000000000000001' }],
           }
         : null
