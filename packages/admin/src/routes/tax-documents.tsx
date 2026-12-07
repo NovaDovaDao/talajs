@@ -42,7 +42,7 @@ import { PageBody, PageHeader } from '@/components/page'
 import { EmptyState, ErrorState, Loading, LoadMore } from '@/components/states'
 import { when } from '@/lib/format'
 import { useAction, useAll, useList, useResource } from '@/lib/queries'
-import { useApp, useTenant } from '@/lib/session'
+import { useTenant } from '@/lib/session'
 
 export const FISCAL_STATUS: Record<
   FiscalDocument['status'],
@@ -227,29 +227,17 @@ function Settings({ account }: { account: FiscalAccount }) {
 }
 
 function Exports({ account }: { account: FiscalAccount }) {
-  const { api } = useApp()
-  const tenant = useTenant()
+  const download = useDownload()
   const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7))
   if (account.exports.length === 0) return null
-  const download = async (id: string) => {
-    try {
-      const body = await api.text(tenant.path(`/fiscal/exports/${id}`), { month })
-      const url = URL.createObjectURL(new Blob([body], { type: 'text/csv' }))
-      const a = Object.assign(document.createElement('a'), {
-        href: url,
-        download: `${id}-${month}.csv`,
-      })
-      a.click()
-      URL.revokeObjectURL(url)
-    } catch (error) {
-      toast.error((error as Error).message)
-    }
-  }
   return (
     <Card>
       <CardHeader>
         <CardTitle>Exports</CardTitle>
-        <CardDescription>For your tax returns.</CardDescription>
+        <CardDescription>
+          For your tax returns: files to upload with the month's declaration, in the authority's
+          format. Check them against your orders report before uploading.
+        </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-wrap items-center gap-2">
         <Input
@@ -259,7 +247,11 @@ function Exports({ account }: { account: FiscalAccount }) {
           onChange={(e) => setMonth(e.target.value)}
         />
         {account.exports.map((e) => (
-          <Button key={e.id} variant="outline" onClick={() => download(e.id)}>
+          <Button
+            key={e.id}
+            variant="outline"
+            onClick={() => void download(`/fiscal/exports/${e.id}`, { month })}
+          >
             <Download /> {e.label}
           </Button>
         ))}

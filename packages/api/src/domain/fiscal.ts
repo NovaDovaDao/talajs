@@ -1276,7 +1276,8 @@ export async function runExport(
     orderBy: { issuedAt: 'asc' },
     select: DOCUMENT_SELECT,
   })
-  return exporter.run(rows.map(stored), query.month)
+  const account = await requireAccount(ctx)
+  return exporter.run(rows.map(stored), query.month, account)
 }
 
 // ── manual transmission and the test stage ──────────────────────────────────

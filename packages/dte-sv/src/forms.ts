@@ -210,6 +210,36 @@ export const FORMS: FiscalForms = {
       help: 'CAT-014; 59 is "unidad".',
       section: 'Defaults',
     },
+    {
+      key: 'renta.tipoOperacion',
+      label: 'Renta: type of operation',
+      type: 'select',
+      options: [
+        { value: '1', label: '1 · Gravada' },
+        { value: '2', label: '2 · No gravada o exenta' },
+        { value: '3', label: '3 · Excluido o no constituye renta' },
+        { value: '4', label: '4 · Mixta' },
+        { value: '12', label: '12 · Ya sujetos de retención (F910)' },
+        { value: '13', label: '13 · Sujetos pasivos excluidos' },
+      ],
+      help: 'For the F-07 sales annexes (columns R/S and U/V). Usually 1.',
+      section: 'Monthly reports (F-07)',
+    },
+    {
+      key: 'renta.tipoIngreso',
+      label: 'Renta: type of income',
+      type: 'select',
+      options: [
+        { value: '1', label: '1 · Profesiones, artes y oficios' },
+        { value: '2', label: '2 · Actividades de servicios' },
+        { value: '3', label: '3 · Actividades comerciales' },
+        { value: '4', label: '4 · Actividades industriales' },
+        { value: '5', label: '5 · Actividades agropecuarias' },
+        { value: '10', label: '10 · Otras rentas gravables' },
+      ],
+      help: 'Usually 3 for a café or shop.',
+      section: 'Monthly reports (F-07)',
+    },
   ],
   store: [
     {

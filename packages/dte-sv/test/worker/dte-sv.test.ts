@@ -180,6 +180,19 @@ describe('selling', () => {
       `https://admin.factura.gob.sv/consultaPublica?ambiente=00&codGen=${doc.externalId}&fechaEmi=${doc.document.identificacion.fecEmi}`,
     )
     expect((await sale(c)).fiscal.number).toBe('DTE-01-M001P001-000000000000002')
+
+    // The month's F-07 consumer annex, as Hacienda's upload takes it.
+    const month = doc.document.identificacion.fecEmi.slice(0, 7)
+    const res = await app.request(
+      `${c.base}/fiscal/exports/ventas-consumidor-final?month=${month}`,
+      { headers: { authorization: `Bearer ${SERVICE}` } },
+      env,
+    )
+    expect(res.headers.get('content-disposition')).toContain(`anexo2_${month.replace('-', '')}.csv`)
+    const line = (await res.text()).split('\r\n')[0]?.split(';') ?? []
+    expect(line[7]).toBe(doc.externalId)
+    expect(line[13]).toBe('7.00')
+    expect(line.at(-1)).toBe('2')
   })
 
   it('issues a tax-credit invoice for a business, on its own sequence', async () => {

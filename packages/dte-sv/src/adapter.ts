@@ -18,6 +18,13 @@ import {
   type Transmission,
 } from '@talajs/api'
 import {
+  consumerSales,
+  type RentaCodes,
+  taxpayerSales,
+  voidedDocuments,
+  windows1252,
+} from './books.js'
+import {
   CertificateError,
   makeTestCertificate,
   readCertificate,
@@ -77,6 +84,8 @@ interface Config {
   itemType: number
   /** CAT-014 for every line: 59 = unit. */
   unit: number
+  /** Renta codes for the F-07 sales annexes. */
+  renta?: RentaCodes
 }
 
 interface StoreFiscal {
@@ -156,6 +165,8 @@ function responsibleOf(input: unknown): Responsible {
 }
 
 const config = (account: FiscalAccountContext) => account.config as unknown as Config
+const rentaOf = (account: FiscalAccountContext): RentaCodes =>
+  config(account).renta ?? { tipoOperacion: '1', tipoIngreso: '3' }
 const ambiente = (account: FiscalAccountContext): Ambiente => (account.production ? '01' : '00')
 
 function storeFiscal(input: Record<string, unknown>): StoreFiscal {
@@ -325,6 +336,15 @@ export function dteSv(options: DteSvOptions = {}): FiscalAdapter {
       const unit = Number(settings.unit ?? 59)
       if (!Number.isInteger(unit) || unit < 1 || unit > 99)
         throw new FiscalError('Unit is 1 to 99 (CAT-014)')
+      const r = (settings.renta ?? {}) as Record<string, unknown>
+      const renta = {
+        tipoOperacion: need(
+          str(r.tipoOperacion) || '1',
+          'Renta: type of operation',
+          /^(1|2|3|4|12|13)$/,
+        ),
+        tipoIngreso: need(str(r.tipoIngreso) || '3', 'Renta: type of income', /^([1-9]|10|12|13)$/),
+      }
       const secrets: Record<string, string> = {}
       if (str(settings.apiPassword)) secrets.apiPassword = str(settings.apiPassword)
       if (str(settings.certificate)) {
@@ -345,10 +365,13 @@ export function dteSv(options: DteSvOptions = {}): FiscalAdapter {
         throw new FiscalError("Hacienda's API password and the signing certificate are required")
       }
       return {
-        config: { issuer, responsible, itemType, unit } satisfies Config as unknown as Record<
-          string,
-          unknown
-        >,
+        config: {
+          issuer,
+          responsible,
+          itemType,
+          unit,
+          renta,
+        } satisfies Config as unknown as Record<string, unknown>,
         ...(Object.keys(secrets).length ? { secrets } : {}),
         production: settings.production === true,
       }
@@ -556,6 +579,33 @@ export function dteSv(options: DteSvOptions = {}): FiscalAdapter {
         }
       }
       return transmissionOf(reception(raw as Parameters<typeof reception>[0]), doc.signed ?? '')
+    },
+
+    exports: {
+      'ventas-contribuyentes': {
+        label: 'F-07 annex 1: sales to taxpayers',
+        run: (docs, month, account) => ({
+          filename: `anexo1_${month.replace('-', '')}.csv`,
+          contentType: 'text/csv; charset=windows-1252',
+          body: windows1252(taxpayerSales(docs, month, rentaOf(account))),
+        }),
+      },
+      'ventas-consumidor-final': {
+        label: 'F-07 annex 2: sales to consumers',
+        run: (docs, month, account) => ({
+          filename: `anexo2_${month.replace('-', '')}.csv`,
+          contentType: 'text/csv; charset=windows-1252',
+          body: windows1252(consumerSales(docs, month, rentaOf(account))),
+        }),
+      },
+      'documentos-anulados': {
+        label: 'F-07: voided documents',
+        run: (docs, month) => ({
+          filename: `anulados_${month.replace('-', '')}.csv`,
+          contentType: 'text/csv; charset=windows-1252',
+          body: windows1252(voidedDocuments(docs, month)),
+        }),
+      },
     },
 
     testRequirements: [

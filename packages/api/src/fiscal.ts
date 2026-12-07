@@ -146,11 +146,16 @@ export interface FiscalField {
 
 export interface FiscalExport {
   label: string
-  /** CSV (or other text) for a month: `month` is `YYYY-MM`. */
+  /**
+   * A file for a month (`YYYY-MM`), from the documents and events issued around it (accepted
+   * and invalidated; the adapter picks the month's by its own dates). Text, or bytes for files
+   * in another encoding.
+   */
   run(
     documents: StoredDocument[],
     month: string,
-  ): { filename: string; contentType: string; body: string }
+    account: FiscalAccountContext,
+  ): { filename: string; contentType: string; body: string | Uint8Array<ArrayBuffer> }
 }
 
 export interface FiscalSetup {
