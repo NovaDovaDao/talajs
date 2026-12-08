@@ -1,5 +1,12 @@
 # @talajs/api
 
+## 0.8.1
+
+### Patch Changes
+
+- @talajs/contracts@0.8.1
+  - @talajs/db@0.8.1
+
 ## 0.8.0
 
 ### Minor Changes

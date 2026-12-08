@@ -1,5 +1,14 @@
 # @talajs/mcp
 
+## 0.8.1
+
+### Patch Changes
+
+- @talajs/api@0.8.1
+  - @talajs/auth@0.8.1
+  - @talajs/contracts@0.8.1
+  - @talajs/db@0.8.1
+
 ## 0.8.0
 
 ### Patch Changes
