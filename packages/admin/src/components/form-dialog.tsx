@@ -56,14 +56,17 @@ export function FormDialog({
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       {trigger && <DialogTrigger asChild>{trigger}</DialogTrigger>}
-      <DialogContent>
-        <form onSubmit={submit} className="flex flex-col gap-4">
-          <DialogHeader>
+      {/* Tall forms scroll between a fixed header and footer, within the viewport. */}
+      <DialogContent className="flex max-h-[min(90svh,56rem)] flex-col gap-0 overflow-hidden p-0">
+        <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
+          <DialogHeader className="p-4 pr-12">
             <DialogTitle>{title}</DialogTitle>
             {description && <DialogDescription>{description}</DialogDescription>}
           </DialogHeader>
-          <FieldGroup>{children}</FieldGroup>
-          <DialogFooter>
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4">
+            <FieldGroup>{children}</FieldGroup>
+          </div>
+          <DialogFooter className="mx-0 mb-0 shrink-0">
             <DialogClose asChild>
               <Button type="button" variant="outline">
                 Cancel
