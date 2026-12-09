@@ -654,29 +654,43 @@ enum PromotionStatus {
 
 /// A rule: when its conditions hold, the order gets its reward (docs/design/promotions.md).
 model Promotion {
-  id         String          @id @db.Uuid
-  tenantId   String          @map("tenant_id") @db.Uuid
-  name       String
+  id             String           @id @db.Uuid
+  tenantId       String           @map("tenant_id") @db.Uuid
+  name           String
+  trigger        PromotionTrigger @default(AUTOMATIC)
+  /// For CODE promotions: in capitals, unique per business (archived ones too).
+  code           String?
+  /// At most this many open or completed orders.
+  maxRedemptions Int?             @map("max_redemptions")
   /// `PromotionCondition[]` from @talajs/contracts.
-  conditions Json
+  conditions     Json
   /// `PromotionReward` from @talajs/contracts.
-  reward     Json
-  startsAt   DateTime?       @map("starts_at") @db.Timestamptz(3)
-  endsAt     DateTime?       @map("ends_at") @db.Timestamptz(3)
+  reward         Json
+  startsAt       DateTime?        @map("starts_at") @db.Timestamptz(3)
+  endsAt         DateTime?        @map("ends_at") @db.Timestamptz(3)
   /// Empty: every store.
-  storeIds   String[]        @default([]) @map("store_ids") @db.Uuid
-  priority   Int             @default(0)
-  status     PromotionStatus @default(ACTIVE)
-  archivedAt DateTime?       @map("archived_at") @db.Timestamptz(3)
-  createdAt  DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt  DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  storeIds       String[]         @default([]) @map("store_ids") @db.Uuid
+  priority       Int              @default(0)
+  status         PromotionStatus  @default(ACTIVE)
+  archivedAt     DateTime?        @map("archived_at") @db.Timestamptz(3)
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant    Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   discounts OrderDiscount[]
 
   @@unique([tenantId, id])
+  @@unique([tenantId, code])
   @@index([tenantId, status])
   @@map("promotion")
+  @@schema("tala")
+}
+
+enum PromotionTrigger {
+  AUTOMATIC
+  CODE
+
+  @@map("promotion_trigger")
   @@schema("tala")
 }
 
@@ -705,6 +719,8 @@ model OrderDiscount {
   lineId        String?        @map("line_id") @db.Uuid
   source        DiscountSource
   promotionId   String?        @map("promotion_id") @db.Uuid
+  /// The promo code as entered (in capitals).
+  code          String?
   /// The payment it depends on: removed if that payment fails, is canceled or expires.
   paymentId     String?        @map("payment_id") @db.Uuid
   /// The promotion's name when applied, or the reason for a manual discount.

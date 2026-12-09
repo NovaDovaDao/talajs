@@ -50,7 +50,9 @@ describe('planPromotions', () => {
   it('discounts an espresso already in the cart, but not its extras', () => {
     const espresso = line(ESPRESSO, 200, { quantity: 2, modifiersTotalMinor: 75 })
     const [plan] = planPromotions([usdcEspresso], order([line(CROISSANT, 350), espresso]), usdc)
-    expect(plan?.discounts).toEqual([{ lineId: espresso.id, discountMinor: 200 }])
+    expect(plan?.discounts).toEqual([
+      { lineId: espresso.id, kind: 'AMOUNT', value: 200, discountMinor: 200 },
+    ])
     expect(plan?.add).toBeNull()
   })
 
@@ -130,5 +132,77 @@ describe('planPromotions', () => {
     expect(
       planPromotions([usdcEspresso], order([line(CROISSANT, 350), discounted]), usdc)[0]?.add,
     ).toEqual({ variantId: ESPRESSO, quantity: 1 })
+  })
+})
+
+describe('codes and discount rewards', () => {
+  const PASTRY = '0193a000-0000-7000-8000-0000000000ca'
+  const code = (reward: unknown, conditions: unknown[] = []): PromotionRule => ({
+    ...usdcEspresso,
+    id: '0193a000-0000-7000-8000-00000000c0de',
+    name: 'WELCOME10',
+    trigger: 'CODE',
+    conditions,
+    reward,
+  })
+  const entered = (lines: PromotionOrderLine[], rule: PromotionRule) => ({
+    ...order(lines),
+    codePromotionIds: [rule.id],
+  })
+
+  it('only applies a code once it is entered', () => {
+    const rule = code({ kind: 'percent_off', bps: 1000, target: 'order' })
+    const reasons: string[] = []
+    const lines = [line(CROISSANT, 350)]
+    expect(
+      planPromotions([rule], order(lines), null, undefined, (_, r) => reasons.push(r)),
+    ).toEqual([])
+    expect(reasons).toEqual(['not_entered'])
+    const [plan] = planPromotions([rule], entered(lines, rule), null)
+    expect(plan?.discounts).toEqual([
+      { lineId: null, kind: 'PERCENT', value: 1000, discountMinor: 35 },
+    ])
+  })
+
+  it('takes a percentage off the target lines only', () => {
+    const rule = code({ kind: 'percent_off', bps: 5000, target: { categoryIds: [PASTRY] } })
+    const croissant = line(CROISSANT, 350, { categoryIds: [PASTRY] })
+    const [plan] = planPromotions([rule], entered([line(ESPRESSO, 200), croissant], rule), null)
+    expect(plan?.discounts).toEqual([
+      { lineId: croissant.id, kind: 'PERCENT', value: 5000, discountMinor: 175 },
+    ])
+  })
+
+  it('caps an amount off at the order', () => {
+    const rule = code({ kind: 'amount_off', minor: 1000, target: 'order' })
+    const [plan] = planPromotions([rule], entered([line(CROISSANT, 350)], rule), null)
+    expect(plan?.discounts[0]?.discountMinor).toBe(350)
+  })
+
+  it('needs what the order must contain, not counting the reward', () => {
+    const rule = code({ kind: 'free_item', variantId: ESPRESSO, quantity: 1 }, [
+      {
+        kind: 'contains',
+        target: { itemIds: ['0193a000-0000-7000-8000-0000000001c1'] },
+        quantity: 2,
+      },
+    ])
+    const reasons: string[] = []
+    const one = [line(CROISSANT, 350, { itemId: '0193a000-0000-7000-8000-0000000001c1' })]
+    planPromotions([rule], entered(one, rule), null, undefined, (_, r) => reasons.push(r))
+    expect(reasons).toEqual(['contains'])
+    const two = [
+      line(CROISSANT, 350, { itemId: '0193a000-0000-7000-8000-0000000001c1', quantity: 2 }),
+    ]
+    expect(planPromotions([rule], entered(two, rule), null)).toHaveLength(1)
+  })
+
+  it('says when there is nothing to discount', () => {
+    const rule = code({ kind: 'percent_off', bps: 1000, target: { variantIds: [PASTRY] } })
+    const reasons: string[] = []
+    planPromotions([rule], entered([line(ESPRESSO, 200)], rule), null, undefined, (_, r) =>
+      reasons.push(r),
+    )
+    expect(reasons).toEqual(['nothing_to_discount'])
   })
 })

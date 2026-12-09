@@ -158,6 +158,13 @@ export function useOnlineRegisterData(
           ),
         remove: (order, discountId) =>
           changed(api.del<Order>(path(`/orders/${order.id}/discounts/${discountId}`))),
+        applyCode: (order, code) =>
+          changed(
+            api.post<Order>(path(`/orders/${order.id}/codes`), {
+              code,
+              expectedVersion: order.version,
+            }),
+          ),
       },
       // Business invoices, when the business issues tax documents.
       ...(fiscal?.status === 'ACTIVE' && fiscal.forms.taxProfile.length > 0

@@ -1,4 +1,12 @@
-import type { Item, PaymentModule, Promotion, Tenant } from '@talajs/contracts'
+import type {
+  Category,
+  Item,
+  PaymentModule,
+  Promotion,
+  PromotionReward,
+  PromotionTarget,
+  Tenant,
+} from '@talajs/contracts'
 import { Badge } from '@talajs/ui/components/badge'
 import { Button } from '@talajs/ui/components/button'
 import {
@@ -72,46 +80,129 @@ const fromDay = (day: string, shift = 0) => {
   return new Date(y ?? 0, (m ?? 1) - 1, (d ?? 1) + shift).toISOString()
 }
 
+/** What a reward or condition is about, as one select value: `item:<id>`, `category:<id>`, … */
+interface TargetOption {
+  value: string
+  label: string
+}
+
+function targetOptions(items: Item[], categories: Category[]): TargetOption[] {
+  return [
+    ...items
+      .filter((i) => !i.archivedAt)
+      .map((i) => ({ value: `item:${i.id}`, label: i.name }))
+      .sort((a, b) => a.label.localeCompare(b.label)),
+    ...categories
+      .filter((c) => !c.archivedAt)
+      .map((c) => ({ value: `category:${c.id}`, label: `Everything in ${c.name}` }))
+      .sort((a, b) => a.label.localeCompare(b.label)),
+  ]
+}
+
+/** A select value for a target; `keep` when it was set up with more than one thing (API). */
+const targetKey = (t: PromotionTarget): string => {
+  const all = [
+    ...(t.itemIds ?? []).map((id) => `item:${id}`),
+    ...(t.categoryIds ?? []).map((id) => `category:${id}`),
+    ...(t.variantIds ?? []).map((id) => `variant:${id}`),
+  ]
+  return all.length === 1 ? (all[0] ?? 'keep') : 'keep'
+}
+const fromKey = (key: string, original: PromotionTarget | null): PromotionTarget | null => {
+  if (key === 'keep') return original
+  const [kind, id] = key.split(':')
+  if (!id) return null
+  if (kind === 'item') return { itemIds: [id] }
+  if (kind === 'category') return { categoryIds: [id] }
+  if (kind === 'variant') return { variantIds: [id] }
+  return null
+}
+
+type RewardKind = PromotionReward['kind']
+
 function PromotionDialog({
   promotion,
   modules,
   variants,
+  targets,
   trigger,
 }: {
   promotion?: Promotion
   modules: PaymentModule[]
   variants: VariantOption[]
+  targets: TargetOption[]
   trigger: React.ReactNode
 }) {
   const tenant = useTenant()
   const [name, setName] = useState('')
+  const [how, setHow] = useState<'AUTOMATIC' | 'CODE'>('AUTOMATIC')
+  const [code, setCode] = useState('')
+  const [uses, setUses] = useState('')
   const [provider, setProvider] = useState('')
+  const [rewardKind, setRewardKind] = useState<RewardKind>('free_item')
   const [variantId, setVariantId] = useState('')
   const [quantity, setQuantity] = useState('1')
+  const [percent, setPercent] = useState('10')
+  const [amount, setAmount] = useState<number | null>(null)
+  const [on, setOn] = useState('order')
   const [minimum, setMinimum] = useState<number | null>(null)
+  const [needs, setNeeds] = useState('')
+  const [needsQty, setNeedsQty] = useState('1')
   const [from, setFrom] = useState('')
   const [until, setUntil] = useState('')
 
+  const originalOn =
+    promotion?.reward.kind === 'percent_off' && promotion.reward.target !== 'order'
+      ? promotion.reward.target
+      : null
+  const originalContains = promotion?.conditions.find((c) => c.kind === 'contains')
   const module = modules.find((m) => m.provider === provider)
   const qty = Number(quantity)
+  const pct = Number(percent)
+  const maxUses = uses.trim() === '' ? null : Number(uses)
+  const nQty = Number(needsQty)
+  const rewardOk =
+    rewardKind === 'free_item'
+      ? variantId !== '' && Number.isInteger(qty) && qty >= 1 && qty <= 10
+      : rewardKind === 'percent_off'
+        ? pct > 0 && pct <= 100
+        : amount !== null && amount > 0
   const valid =
     name.trim() !== '' &&
-    module !== undefined &&
-    variantId !== '' &&
-    Number.isInteger(qty) &&
-    qty >= 1 &&
-    qty <= 10 &&
+    (how === 'AUTOMATIC'
+      ? module !== undefined
+      : /^[A-Za-z0-9][A-Za-z0-9_-]{2,31}$/.test(code.trim())) &&
+    (maxUses === null || (Number.isInteger(maxUses) && maxUses >= 1)) &&
+    rewardOk &&
+    (needs === '' || (Number.isInteger(nQty) && nQty >= 1 && nQty <= 99)) &&
     (!from || !until || until >= from)
+
+  const reward = (): PromotionReward | null => {
+    if (rewardKind === 'free_item') return { kind: 'free_item', variantId, quantity: qty }
+    if (rewardKind === 'amount_off')
+      return { kind: 'amount_off', minor: amount ?? 0, target: 'order' }
+    const target = on === 'order' ? 'order' : fromKey(on, originalOn)
+    return target ? { kind: 'percent_off', bps: Math.round(pct * 100), target } : null
+  }
 
   const save = useAction(
     (_: void, { api, tenant }) => {
+      const containsTarget = needs
+        ? fromKey(needs, originalContains?.kind === 'contains' ? originalContains.target : null)
+        : null
       const body = {
         name: name.trim(),
+        ...(promotion ? {} : { trigger: how }),
+        ...(how === 'CODE' ? { code: code.trim() } : {}),
+        maxRedemptions: maxUses,
         conditions: [
-          { kind: 'payment', method: module?.methods[0], provider },
+          ...(how === 'AUTOMATIC'
+            ? [{ kind: 'payment', method: module?.methods[0], provider }]
+            : []),
           ...(minimum ? [{ kind: 'min_subtotal', minor: minimum }] : []),
+          ...(containsTarget ? [{ kind: 'contains', target: containsTarget, quantity: nQty }] : []),
         ],
-        reward: { kind: 'free_item', variantId, quantity: qty },
+        reward: reward(),
         startsAt: fromDay(from),
         // The last day counts in full: the promotion ends when the next day starts.
         endsAt: fromDay(until, 1),
@@ -123,19 +214,51 @@ function PromotionDialog({
     { success: promotion ? 'Promotion updated' : 'Promotion added' },
   )
 
+  const targetSelect = (
+    id: string,
+    value: string,
+    onChange: (v: string) => void,
+    first: TargetOption | null,
+  ) => (
+    <Select value={value} onValueChange={onChange}>
+      <SelectTrigger id={id}>
+        <SelectValue placeholder="Choose" />
+      </SelectTrigger>
+      <SelectContent>
+        {first && <SelectItem value={first.value}>{first.label}</SelectItem>}
+        {value === 'keep' && <SelectItem value="keep">As set up (several items)</SelectItem>}
+        {targets.map((t) => (
+          <SelectItem key={t.value} value={t.value}>
+            {t.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+
   return (
     <FormDialog
       trigger={trigger}
       title={promotion ? 'Edit promotion' : 'New promotion'}
-      description="A free item for customers who pay the whole bill a certain way. The register shows it before they pay."
+      description="A reward for paying a certain way, or for a promo code entered at the register."
       onOpen={() => {
         const payment = promotion?.conditions.find((c) => c.kind === 'payment')
         const min = promotion?.conditions.find((c) => c.kind === 'min_subtotal')
+        const r = promotion?.reward
         setName(promotion?.name ?? '')
+        setHow(promotion?.trigger ?? (modules.length > 0 ? 'AUTOMATIC' : 'CODE'))
+        setCode(promotion?.code ?? '')
+        setUses(promotion?.maxRedemptions ? String(promotion.maxRedemptions) : '')
         setProvider(payment?.kind === 'payment' ? payment.provider : (modules[0]?.provider ?? ''))
-        setVariantId(promotion?.reward.variantId ?? '')
-        setQuantity(String(promotion?.reward.quantity ?? 1))
+        setRewardKind(r?.kind ?? 'free_item')
+        setVariantId(r?.kind === 'free_item' ? r.variantId : '')
+        setQuantity(String(r?.kind === 'free_item' ? r.quantity : 1))
+        setPercent(r?.kind === 'percent_off' ? String(r.bps / 100) : '10')
+        setAmount(r?.kind === 'amount_off' ? r.minor : null)
+        setOn(r?.kind === 'percent_off' && r.target !== 'order' ? targetKey(r.target) : 'order')
         setMinimum(min?.kind === 'min_subtotal' ? min.minor : null)
+        setNeeds(originalContains?.kind === 'contains' ? targetKey(originalContains.target) : '')
+        setNeedsQty(String(originalContains?.kind === 'contains' ? originalContains.quantity : 1))
         setFrom(toDay(promotion?.startsAt ?? null))
         setUntil(toDay(promotion?.endsAt ?? null, -1))
       }}
@@ -154,59 +277,156 @@ function PromotionDialog({
           id="promo-name"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="Free espresso with USDC"
+          placeholder={how === 'CODE' ? '10% off for new customers' : 'Free espresso with USDC'}
           maxLength={100}
         />
         <FieldDescription>Shown at the register and on receipts.</FieldDescription>
       </Field>
       <Field>
-        <FieldLabel>When paid with</FieldLabel>
-        <Select value={provider} onValueChange={setProvider}>
-          <SelectTrigger>
-            <SelectValue placeholder="Choose a payment module" />
+        <FieldLabel htmlFor="promo-how">Applies</FieldLabel>
+        <Select
+          value={how}
+          onValueChange={(v) => setHow(v as 'AUTOMATIC' | 'CODE')}
+          disabled={promotion !== undefined}
+        >
+          <SelectTrigger id="promo-how">
+            <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {modules.map((m) => (
-              <SelectItem key={m.provider} value={m.provider}>
-                {m.label}
-              </SelectItem>
-            ))}
+            <SelectItem value="AUTOMATIC" disabled={modules.length === 0}>
+              When paid a certain way
+            </SelectItem>
+            <SelectItem value="CODE">With a promo code</SelectItem>
           </SelectContent>
         </Select>
-        <FieldDescription>
-          In full, in one payment. Split payments and other ways of paying don't get it.
-        </FieldDescription>
       </Field>
-      <div className="grid grid-cols-[1fr_6rem] gap-3">
+      {how === 'AUTOMATIC' ? (
         <Field>
-          <FieldLabel>Free item</FieldLabel>
-          <Select value={variantId} onValueChange={setVariantId}>
+          <FieldLabel>When paid with</FieldLabel>
+          <Select value={provider} onValueChange={setProvider}>
             <SelectTrigger>
-              <SelectValue placeholder="Choose an item" />
+              <SelectValue placeholder="Choose a payment module" />
             </SelectTrigger>
             <SelectContent>
-              {variants.map((v) => (
-                <SelectItem key={v.id} value={v.id}>
-                  {v.label}
+              {modules.map((m) => (
+                <SelectItem key={m.provider} value={m.provider}>
+                  {m.label}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
+          <FieldDescription>
+            In full, in one payment. Split payments and other ways of paying don't get it.
+          </FieldDescription>
         </Field>
+      ) : (
+        <div className="grid grid-cols-[1fr_8rem] gap-3">
+          <Field>
+            <FieldLabel htmlFor="promo-code">Code</FieldLabel>
+            <Input
+              id="promo-code"
+              className="uppercase"
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              placeholder="WELCOME10"
+              maxLength={32}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="promo-uses">Uses (optional)</FieldLabel>
+            <Input
+              id="promo-uses"
+              inputMode="numeric"
+              value={uses}
+              onChange={(e) => setUses(e.target.value)}
+              placeholder="No limit"
+            />
+          </Field>
+          <FieldDescription className="col-span-2">
+            Letters, digits and dashes; case doesn't matter. Uses count open and completed orders; a
+            voided order gives its use back.
+          </FieldDescription>
+        </div>
+      )}
+      <Field>
+        <FieldLabel htmlFor="promo-reward">Reward</FieldLabel>
+        <Select value={rewardKind} onValueChange={(v) => setRewardKind(v as RewardKind)}>
+          <SelectTrigger id="promo-reward">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="free_item">A free item</SelectItem>
+            <SelectItem value="percent_off">A percentage off</SelectItem>
+            <SelectItem value="amount_off">An amount off the order</SelectItem>
+          </SelectContent>
+        </Select>
+      </Field>
+      {rewardKind === 'free_item' && (
+        <>
+          <div className="grid grid-cols-[1fr_6rem] gap-3">
+            <Field>
+              <FieldLabel>Free item</FieldLabel>
+              <Select value={variantId} onValueChange={setVariantId}>
+                <SelectTrigger>
+                  <SelectValue placeholder="Choose an item" />
+                </SelectTrigger>
+                <SelectContent>
+                  {variants.map((v) => (
+                    <SelectItem key={v.id} value={v.id}>
+                      {v.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="promo-qty">How many</FieldLabel>
+              <Input
+                id="promo-qty"
+                inputMode="numeric"
+                value={quantity}
+                onChange={(e) => setQuantity(e.target.value)}
+              />
+            </Field>
+          </div>
+          <FieldDescription>
+            One already in the cart becomes free (extras like oat milk are still charged); otherwise
+            it's added. Items that need a choice, like a size of shots, can't be given away.
+          </FieldDescription>
+        </>
+      )}
+      {rewardKind === 'percent_off' && (
+        <div className="grid grid-cols-[6rem_1fr] gap-3">
+          <Field>
+            <FieldLabel htmlFor="promo-pct">Percent</FieldLabel>
+            <Input
+              id="promo-pct"
+              type="number"
+              min={1}
+              max={100}
+              step="0.01"
+              value={percent}
+              onChange={(e) => setPercent(e.target.value)}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="promo-on">Off</FieldLabel>
+            {targetSelect('promo-on', on, setOn, { value: 'order', label: 'The whole order' })}
+          </Field>
+        </div>
+      )}
+      {rewardKind === 'amount_off' && (
         <Field>
-          <FieldLabel htmlFor="promo-qty">How many</FieldLabel>
-          <Input
-            id="promo-qty"
-            inputMode="numeric"
-            value={quantity}
-            onChange={(e) => setQuantity(e.target.value)}
+          <FieldLabel htmlFor="promo-amount">Amount</FieldLabel>
+          <MoneyInput
+            id="promo-amount"
+            value={amount}
+            onChange={setAmount}
+            currency={tenant.currency}
           />
+          <FieldDescription>Never more than the order.</FieldDescription>
         </Field>
-      </div>
-      <FieldDescription>
-        One already in the cart becomes free (extras like oat milk are still charged); otherwise
-        it's added. Items that need a choice, like a size of shots, can't be given away.
-      </FieldDescription>
+      )}
       <Field>
         <FieldLabel htmlFor="promo-min">Minimum spend (optional)</FieldLabel>
         <MoneyInput
@@ -216,10 +436,27 @@ function PromotionDialog({
           currency={tenant.currency}
           allowEmpty
         />
-        <FieldDescription>
-          On the rest of the order, before tax. The free item never counts towards it.
-        </FieldDescription>
+        <FieldDescription>Before tax. A free item never counts towards it.</FieldDescription>
       </Field>
+      <div className="grid grid-cols-[1fr_6rem] gap-3">
+        <Field>
+          <FieldLabel htmlFor="promo-needs">The order must include (optional)</FieldLabel>
+          {targetSelect('promo-needs', needs || 'none', (v) => setNeeds(v === 'none' ? '' : v), {
+            value: 'none',
+            label: 'Anything',
+          })}
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="promo-needs-qty">How many</FieldLabel>
+          <Input
+            id="promo-needs-qty"
+            inputMode="numeric"
+            value={needsQty}
+            disabled={needs === ''}
+            onChange={(e) => setNeedsQty(e.target.value)}
+          />
+        </Field>
+      </div>
       <div className="grid grid-cols-2 gap-3">
         <Field>
           <FieldLabel htmlFor="promo-from">From (optional)</FieldLabel>
@@ -248,19 +485,34 @@ function describe(
   p: Promotion,
   modules: PaymentModule[],
   variants: VariantOption[],
+  targets: TargetOption[],
   currency: string,
 ) {
   const payment = p.conditions.find((c) => c.kind === 'payment')
   const min = p.conditions.find((c) => c.kind === 'min_subtotal')
-  const via =
+  const contains = p.conditions.find((c) => c.kind === 'contains')
+  const targetLabel = (t: PromotionTarget) =>
+    targets.find((o) => o.value === targetKey(t))?.label ?? 'chosen items'
+  const r = p.reward
+  const reward =
+    r.kind === 'free_item'
+      ? `${r.quantity > 1 ? `${r.quantity} × ` : ''}${variants.find((v) => v.id === r.variantId)?.label ?? 'an item'} free`
+      : r.kind === 'percent_off'
+        ? `${r.bps / 100}% off ${r.target === 'order' ? 'the order' : targetLabel(r.target)}`
+        : `${money(r.minor, currency)} off`
+  const when = [
     payment?.kind === 'payment'
-      ? (modules.find((m) => m.provider === payment.provider)?.label ?? payment.provider)
-      : '—'
-  const item = variants.find((v) => v.id === p.reward.variantId)?.label ?? 'an item'
-  return {
-    reward: `${p.reward.quantity > 1 ? `${p.reward.quantity} × ` : ''}${item}`,
-    when: `Paid in full with ${via}${min?.kind === 'min_subtotal' && min.minor > 0 ? `, ${money(min.minor, currency)}+` : ''}`,
-  }
+      ? `Paid in full with ${modules.find((m) => m.provider === payment.provider)?.label ?? payment.provider}`
+      : `Code ${p.code ?? ''}`,
+    ...(min?.kind === 'min_subtotal' && min.minor > 0 ? [`${money(min.minor, currency)}+`] : []),
+    ...(contains?.kind === 'contains'
+      ? [
+          `with ${contains.quantity > 1 ? `${contains.quantity} × ` : ''}${targetLabel(contains.target)}`,
+        ]
+      : []),
+    ...(p.maxRedemptions ? [`up to ${p.maxRedemptions} uses`] : []),
+  ].join(', ')
+  return { reward, when }
 }
 
 function dates(p: Promotion) {
@@ -354,9 +606,11 @@ export function Promotions() {
   const promotions = useAll<Promotion>('/promotions', { includeArchived: showArchived })
   const settings = useResource<Tenant>('')
   const items = useAll<Item>('/items')
+  const categories = useAll<Category>('/categories')
   const modules = usePaymentModules()
   const canEdit = tenant.can('MANAGER')
   const variants = variantOptions(items.data ?? [])
+  const targets = targetOptions(items.data ?? [], categories.data ?? [])
   // Promotions are for payment modules the register shows first (USDC, …).
   const checkoutModules = (modules.data ?? []).filter((m) => m.status !== 'NOT_SET_UP')
   const toggle = useAction(
@@ -370,6 +624,7 @@ export function Promotions() {
       promotion={promotion}
       modules={checkoutModules}
       variants={variants}
+      targets={targets}
       trigger={trigger}
     />
   )
@@ -378,7 +633,7 @@ export function Promotions() {
     <>
       <PageHeader
         title="Promotions"
-        description="Rewards for paying a certain way, applied at the register before the customer pays."
+        description="Rewards for paying a certain way, or for a promo code entered at the register."
         actions={
           <>
             <label className="flex items-center gap-2 text-sm">
@@ -386,7 +641,7 @@ export function Promotions() {
             </label>
             {canEdit &&
               dialog(
-                <Button disabled={checkoutModules.length === 0}>
+                <Button>
                   <Plus /> New promotion
                 </Button>,
               )}
@@ -404,8 +659,8 @@ export function Promotions() {
             title="No promotions"
             description={
               checkoutModules.length === 0
-                ? 'Set up a payment module (such as USDC) in Payments first.'
-                : 'For example, a free espresso with any order paid in USDC.'
+                ? 'For example, the code WELCOME10 for 10% off. Set up a payment module (such as USDC) to reward paying with it.'
+                : 'For example, a free espresso with any order paid in USDC, or the code WELCOME10 for 10% off.'
             }
           />
         ) : (
@@ -422,7 +677,7 @@ export function Promotions() {
             </TableHeader>
             <TableBody>
               {promotions.data.map((p) => {
-                const d = describe(p, modules.data ?? [], variants, tenant.currency)
+                const d = describe(p, modules.data ?? [], variants, targets, tenant.currency)
                 return (
                   <TableRow key={p.id}>
                     <TableCell className="font-medium">

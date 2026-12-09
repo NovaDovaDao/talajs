@@ -250,6 +250,30 @@ describe('payment', () => {
     expect(fake.calls.some((c) => c.startsWith('remove-discount:'))).toBe(true)
   })
 
+  it('applies a promo code, and says why one does not work', async () => {
+    const fake = await mount(TABLET, {
+      discounts: { limitBps: 1000, managerPin: '2222', reasons: [], codes: { WELCOME10: 1000 } },
+    })
+    await userEvent.click(tile('Croissant'))
+    await userEvent.click(tile('Croissant'))
+    await userEvent.click(button(/^Charge$/))
+    await vi.waitFor(() => expect(button('Code')).toBeTruthy())
+    await userEvent.click(button('Code'))
+    await userEvent.fill(page.getByLabelText('Promo code'), 'nope')
+    await userEvent.click(button('Apply'))
+    await vi.waitFor(() => expect(byText('p', /NOPE isn't a promo code here/)).toBeTruthy())
+
+    await userEvent.fill(page.getByLabelText('Promo code'), 'welcome10')
+    await userEvent.click(button('Apply'))
+    // 10% of $6.00: $0.60 off, $5.94 to pay.
+    await vi.waitFor(() => expect(byText('span', '−$0.60')).toBeTruthy())
+    expect(fake.calls).toContain('code:WELCOME10')
+    await userEvent.click(
+      document.querySelector('[aria-label="Remove 10% off"]') as HTMLButtonElement,
+    )
+    await vi.waitFor(() => expect(byText('span', '$6.60')).toBeTruthy())
+  })
+
   it("offers the business's own payment types, and asks for a reference when required", async () => {
     const fake = await mount(TABLET, {
       paymentTypes: [{ name: 'Bank transfer', method: 'OTHER', requireReference: true }],

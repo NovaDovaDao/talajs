@@ -1,6 +1,7 @@
 import { createRoute } from '@hono/zod-openapi'
 import {
   AddDiscount,
+  ApplyCode,
   CreatePromotion,
   Order,
   OrderDiscountParams,
@@ -101,9 +102,9 @@ export function registerPromotionRoutes<E>(app: TalaApp<E>) {
       method: 'delete',
       path: tenantPath('/orders/{id}/discounts/{discountId}'),
       tags: ['Orders'],
-      summary: 'Remove a manual discount',
+      summary: 'Remove a manual discount or a promo code',
       description:
-        'Only on open orders. A promotion comes off with its payment (cancel the payment) instead.',
+        'Only on open orders. Removing any discount from a code takes the whole code off, with any free item it added. A payment promotion comes off with its payment (cancel the payment) instead.',
       request: { params: OrderDiscountParams },
       responses: { 200: json(Order, 'The order'), ...errorResponses },
     }),
@@ -111,6 +112,24 @@ export function registerPromotionRoutes<E>(app: TalaApp<E>) {
       requireRole(c, 'STAFF')
       const { id, discountId } = c.req.valid('param')
       return send(c, Order, await removeDiscount(tenantOf(c), id, discountId, {}))
+    },
+  )
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: tenantPath('/orders/{id}/codes'),
+      tags: ['Orders'],
+      summary: 'Apply a promo code',
+      description:
+        "Case doesn't matter. Entering a code that's already on the order changes nothing. 404 for an unknown code; 422 with `details.reason` when it doesn't apply (`min_subtotal`, `contains`, `ended`, …); 409 when it's used up.",
+      request: { params: TenantResourceParams, ...jsonBody(ApplyCode) },
+      responses: { 200: json(Order, 'The order with the code'), ...errorResponses },
+    }),
+    async (c) => {
+      requireRole(c, 'STAFF')
+      const { id } = c.req.valid('param')
+      return send(c, Order, await promotions.applyCode(tenantOf(c), id, c.req.valid('json')))
     },
   )
 }

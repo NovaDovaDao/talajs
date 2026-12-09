@@ -87,6 +87,8 @@ export const OrderDiscount = z
     lineId: Id.nullable(),
     source: DiscountSource,
     promotionId: Id.nullable(),
+    /** The promo code as entered (in capitals), for discounts from a code. */
+    code: z.string().nullable(),
     /** The payment it depends on: it comes off if that payment doesn't go through. */
     paymentId: Id.nullable(),
     /** The promotion's name when it was applied, or the reason for a manual discount. */
@@ -233,7 +235,7 @@ const LineNote = z.string().trim().min(1).max(500)
 const Reason = z.string().trim().min(1).max(500)
 const TabName = z.string().trim().min(1).max(100)
 /** Make the change only if the order is still at this version; otherwise 409 `version_conflict`. */
-const ExpectedVersion = z.number().int().min(1).optional()
+export const ExpectedVersion = z.number().int().min(1).optional()
 
 export const AddCatalogLine = z
   .strictObject({

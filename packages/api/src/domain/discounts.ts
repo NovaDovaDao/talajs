@@ -11,6 +11,7 @@ import { HttpError, notFound } from '../errors.js'
 import type { TenantContext } from '../types.js'
 import { audit } from './audit.js'
 import { committedMinor, loadOrder, lockOrder, reprice } from './orders.js'
+import { removePromotionDiscounts } from './promotions.js'
 
 /**
  * Discounts on orders (docs/design/promotions.md). Every reader works out what each discount
@@ -224,10 +225,36 @@ export async function removeDiscount(
     const locked = await lockOrder(ctx, tx, orderId, input.expectedVersion)
     const discount = await tx.orderDiscount.findUnique({
       where: { id: discountId },
-      select: { orderId: true, source: true, removedAt: true, label: true },
+      select: {
+        orderId: true,
+        source: true,
+        removedAt: true,
+        label: true,
+        code: true,
+        promotionId: true,
+        paymentId: true,
+      },
     })
     if (!discount || discount.orderId !== orderId) throw notFound('Discount')
     if (discount.removedAt) throw new HttpError(409, 'invalid_state', 'The discount was removed')
+    if (discount.code && discount.promotionId && !discount.paymentId) {
+      // A code comes off as a whole, with any free item it added.
+      await removePromotionDiscounts(
+        ctx,
+        tx,
+        locked,
+        { promotionId: discount.promotionId },
+        'Code removed',
+      )
+      await audit(tx, ctx.tenantId, {
+        actor: ctx.actor,
+        action: 'discount.removed',
+        subjectType: 'order',
+        subjectId: orderId,
+        details: { discountId, code: discount.code, reason: discount.label },
+      })
+      return loadOrder(ctx, tx, orderId)
+    }
     if (discount.source !== 'MANUAL') {
       throw new HttpError(
         409,

@@ -98,7 +98,13 @@ export interface RegisterDiscounts {
   /** Offered as one-tap reasons; any other can be typed. */
   reasons: string[]
   add(order: Order, input: DiscountInput): Promise<Order>
+  /** Takes a manual discount off, or a promo code (all of its discounts). */
   remove(order: Order, discountId: string): Promise<Order>
+  /**
+   * Apply a promo code (online). Rejects with an `Error` whose message says why it doesn't
+   * apply. Absent: no code button.
+   */
+  applyCode?(order: Order, code: string): Promise<Order>
 }
 
 /** Buyers' tax details for business invoices (the business's tax-document adapter's fields). */

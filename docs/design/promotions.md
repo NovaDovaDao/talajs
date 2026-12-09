@@ -255,3 +255,26 @@ Phase 1 wasn't released before phase 2 was done, so both ship in 0.9.0.
 - **Not yet:** the offline `order.add_discount` sync mutation and its review queue (waits for the
   POS app; online registers are covered), discount reports per staff member and reason (the audit
   log has the data), and adding discounts from the admin order page.
+
+## 14. Phase 3a as built: promo codes
+
+- `@talajs/contracts`: `Promotion` gains `trigger` (`AUTOMATIC` | `CODE`), `code` and
+  `maxRedemptions`. New condition `contains` (a target and a quantity, not counting units the
+  reward makes free); new rewards `percent_off` (the order or a target) and `amount_off` (the
+  order). A target lists variants, items and categories. `planPromotions()` plans discounts as
+  `kind` / `value` rules and calls `onSkip` with the reason a promotion didn't apply.
+  Automatic promotions still need exactly one payment condition; codes can't have one.
+- `@talajs/db`: migration `0016_promo_codes.sql`. Codes are stored in capitals, unique per
+  business (archived promotions keep theirs), and copied onto `order_discount.code`.
+- `@talajs/api`: `POST /orders/{id}/codes` (staff). Unknown codes are 404; codes that don't apply
+  are 422 with `details.reason`; used-up codes are 409. The limit counts open and completed
+  orders with the promotion on them, with the promotion row locked, so two registers can't both
+  take the last use. Entering a code twice changes nothing. Removing any of a code's discounts
+  takes the whole code off and voids any free line it added.
+- Register: a Code button and field on the pay screen, with the reason shown inline. Admin: the
+  promotion form covers both triggers, the new rewards, "must include" and the use limit.
+- **Not yet:** automatic promotions without a payment condition (happy hour, schedules,
+  "always 10% off pastries"). They need the engine to run on every reprice and promotions in
+  the sync feed, so registers price them offline. Also not yet: codes offline, giving a use back
+  on a full refund, open orders that are never closed holding a use, per-customer limits,
+  redemption reports and MCP tools.

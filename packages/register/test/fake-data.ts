@@ -1,4 +1,10 @@
-import { allocateDiscounts, type Order, priceOrder, type TaxProfile } from '@talajs/contracts'
+import {
+  allocateDiscounts,
+  type Order,
+  priceOrder,
+  type TaxProfile,
+  uuidv7,
+} from '@talajs/contracts'
 import type { Catalog, LineInput, RegisterData, Tender } from '../src/data'
 
 const now = () => new Date().toISOString()
@@ -107,7 +113,13 @@ export function fakeData(
     /** The business issues tax documents: business invoices at checkout. */
     invoices?: boolean
     /** Manual discounts: staff up to `limitBps`, more with the manager's PIN. */
-    discounts?: { limitBps: number; managerPin: string; reasons: string[] }
+    discounts?: {
+      limitBps: number
+      managerPin: string
+      reasons: string[]
+      /** Promo codes: percent off the whole order, in basis points. */
+      codes?: Record<string, number>
+    }
   } = {},
 ) {
   if (opts.pricesIncludeTax) catalog.store.pricesIncludeTax = true
@@ -346,7 +358,7 @@ export function fakeData(
     },
   }
   if (opts.discounts) {
-    const { limitBps, managerPin, reasons } = opts.discounts
+    const { limitBps, managerPin, reasons, codes } = opts.discounts
     data.discounts = {
       reasons,
       async add(order, input) {
@@ -370,6 +382,7 @@ export function fakeData(
           lineId: input.lineId ?? null,
           source: 'MANUAL' as const,
           promotionId: null,
+          code: null,
           paymentId: null,
           label: input.reason,
           kind: input.kind,
@@ -387,6 +400,33 @@ export function fakeData(
         const o = get(order.id)
         return save(reprice({ ...o, discounts: o.discounts.filter((d) => d.id !== discountId) }))
       },
+    }
+    if (codes) {
+      data.discounts.applyCode = async (order, entered) => {
+        const code = entered.toUpperCase()
+        const bps = codes[code]
+        if (bps === undefined)
+          throw new Error(`${code} isn't a promo code here. Check the spelling.`)
+        calls.push(`code:${code}`)
+        const o = get(order.id)
+        const discount = {
+          id: uuidv7(),
+          lineId: null,
+          source: 'PROMOTION' as const,
+          promotionId: uuidv7(),
+          code,
+          paymentId: null,
+          label: `${bps / 100}% off`,
+          kind: 'PERCENT' as const,
+          value: bps,
+          amountMinor: 0,
+          addedLine: false,
+          appliedBy: 'me',
+          approvedBy: null,
+          createdAt: now(),
+        }
+        return save(reprice({ ...o, discounts: [...o.discounts, discount] }))
+      }
     }
   }
   if (opts.invoices) {

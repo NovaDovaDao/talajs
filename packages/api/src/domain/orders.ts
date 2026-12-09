@@ -5,6 +5,7 @@ import {
   type CreateOrder,
   type CreatePayment,
   type CreateRefund,
+  type DiscountRule,
   EXTERNAL_PROVIDER,
   priceOrder,
   safeMul,
@@ -169,6 +170,7 @@ const discountSelect = {
   lineId: true,
   source: true,
   promotionId: true,
+  code: true,
   paymentId: true,
   label: true,
   kind: true,
@@ -620,11 +622,7 @@ export async function insertLines(
  * Price the order's lines and discounts with the shared pricing function. `extra` adds fixed
  * line discounts that aren't recorded yet (what a promotion would do), before the others.
  */
-export async function priceLines(
-  tx: TenantTx,
-  order: LockedOrder,
-  extra: ReadonlyMap<string, number> = new Map(),
-) {
+export async function priceLines(tx: TenantTx, order: LockedOrder, extra: DiscountRule[] = []) {
   const [lines, discounts] = await Promise.all([
     tx.orderLine.findMany({
       where: { orderId: order.id },
@@ -643,16 +641,7 @@ export async function priceLines(
       select: storedDiscountSelect,
     }),
   ])
-  const allocated = allocate(
-    lines,
-    discounts,
-    [...extra].map(([lineId, value], i) => ({
-      id: `extra-${i}`,
-      lineId,
-      kind: 'AMOUNT' as const,
-      value,
-    })),
-  )
+  const allocated = allocate(lines, discounts, extra)
   const byLine = allocated.byLine
   const priced = priceOrder({
     currency: order.currency,

@@ -2,7 +2,16 @@ import type { Order, PaymentType, TaxProfile } from '@talajs/contracts'
 import { uuidv7 } from '@talajs/contracts'
 import { Button } from '@talajs/ui/components/button'
 import { Input } from '@talajs/ui/components/input'
-import { ArrowLeft, Banknote, Building2, CreditCard, HandCoins, Percent, X } from 'lucide-react'
+import {
+  ArrowLeft,
+  Banknote,
+  Building2,
+  CreditCard,
+  HandCoins,
+  Percent,
+  Ticket,
+  X,
+} from 'lucide-react'
 import { useId, useState } from 'react'
 import type { ExtraTender, RegisterData, Tender } from '../data'
 import { cashSuggestions, money } from '../money'
@@ -53,6 +62,10 @@ export function TenderSheet({
   const [extra, setExtra] = useState<ExtraTender | null>(null)
   const [picking, setPicking] = useState(false)
   const [discounting, setDiscounting] = useState(false)
+  /** The promo code being typed; null when the field is closed. */
+  const [code, setCode] = useState<string | null>(null)
+  const [codeError, setCodeError] = useState<string | null>(null)
+  const codeId = useId()
   const due = order.balanceDueMinor
   const currency = order.currency
   const [amount, setAmount] = useState<number | null>(due)
@@ -92,6 +105,21 @@ export function TenderSheet({
       changed(await data.discounts.remove(order, discountId))
     } catch (error) {
       onError(error)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const applyCode = async () => {
+    const applyIt = data.discounts?.applyCode
+    if (!applyIt || !code?.trim()) return
+    setBusy(true)
+    setCodeError(null)
+    try {
+      changed(await applyIt(order, code.trim()))
+      setCode(null)
+    } catch (error) {
+      setCodeError(error instanceof Error ? error.message : "That code didn't work.")
     } finally {
       setBusy(false)
     }
@@ -272,6 +300,7 @@ export function TenderSheet({
               <div key={d.id} className="flex items-center justify-between gap-2 text-sm">
                 <span className="min-w-0 truncate">
                   {d.label}
+                  {d.code && <span className="text-muted-foreground"> · {d.code}</span>}
                   {d.lineId && (
                     <span className="text-muted-foreground">
                       {' '}
@@ -283,7 +312,7 @@ export function TenderSheet({
                   <span className="tabular-nums text-primary">
                     −{money(d.amountMinor, currency)}
                   </span>
-                  {d.source === 'MANUAL' && (
+                  {(d.source === 'MANUAL' || d.code) && (
                     <Button
                       size="icon-sm"
                       variant="ghost"
@@ -297,14 +326,71 @@ export function TenderSheet({
                 </span>
               </div>
             ))}
-            <Button
-              variant="outline"
-              className="h-11"
-              disabled={busy || due <= 0}
-              onClick={() => setDiscounting(true)}
-            >
-              <Percent /> Discount
-            </Button>
+            {code !== null && (
+              <form
+                className="flex flex-col gap-1"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  void applyCode()
+                }}
+              >
+                <label htmlFor={codeId} className="text-xs text-muted-foreground">
+                  Promo code
+                </label>
+                <div className="flex gap-2">
+                  <Input
+                    id={codeId}
+                    className="h-11 uppercase"
+                    autoFocus
+                    autoComplete="off"
+                    value={code}
+                    onChange={(e) => {
+                      setCode(e.target.value)
+                      setCodeError(null)
+                    }}
+                  />
+                  <Button type="submit" className="h-11" disabled={busy || !code.trim()}>
+                    Apply
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="h-11"
+                    onClick={() => {
+                      setCode(null)
+                      setCodeError(null)
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+                {codeError && (
+                  <p className="text-sm text-destructive" role="alert">
+                    {codeError}
+                  </p>
+                )}
+              </form>
+            )}
+            <div className="flex gap-2">
+              <Button
+                variant="outline"
+                className="h-11 flex-1"
+                disabled={busy || due <= 0}
+                onClick={() => setDiscounting(true)}
+              >
+                <Percent /> Discount
+              </Button>
+              {data.discounts.applyCode && code === null && (
+                <Button
+                  variant="outline"
+                  className="h-11 flex-1"
+                  disabled={busy || due <= 0}
+                  onClick={() => setCode('')}
+                >
+                  <Ticket /> Code
+                </Button>
+              )}
+            </div>
           </div>
         )}
 

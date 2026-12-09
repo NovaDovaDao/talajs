@@ -1,12 +1,18 @@
 import {
+  type ApplyCode,
   type CreatePromotion,
+  type DiscountRule,
   EXTERNAL_PROVIDER,
   type ListQuery,
   type PaymentPreviewRequest,
   type PlannedPromotion,
   type PromotionCondition,
+  type PromotionOrder,
   type PromotionReward,
+  type PromotionRule,
+  type PromotionSkipReason,
   planPromotions,
+  triggerError,
   type UpdatePromotion,
   uuidv7,
 } from '@talajs/contracts'
@@ -22,6 +28,7 @@ import {
   insertLines,
   type LockedOrder,
   loadOrder,
+  lockOrder,
   priceLines,
   reprice,
   restockLines,
@@ -38,6 +45,9 @@ const invalid = (message: string, details?: unknown) =>
 const select = {
   id: true,
   name: true,
+  trigger: true,
+  code: true,
+  maxRedemptions: true,
   conditions: true,
   reward: true,
   startsAt: true,
@@ -69,6 +79,7 @@ async function redemptions(tx: Pick<TenantTx, 'orderDiscount'>, ids: string[]) {
 const toPromotion = (row: Row, counts: Map<string, number>) => ({
   ...row,
   status: row.status as 'ACTIVE' | 'PAUSED',
+  trigger: row.trigger as 'AUTOMATIC' | 'CODE',
   conditions: row.conditions as PromotionCondition[],
   reward: row.reward as PromotionReward,
   storeIds: row.storeIds.length > 0 ? row.storeIds : null,
@@ -116,7 +127,7 @@ async function check(
       })
     }
   }
-  if (input.reward) {
+  if (input.reward?.kind === 'free_item') {
     const variant = await ctx.db.variant.findUnique({
       where: { id: input.reward.variantId },
       select: {
@@ -153,14 +164,34 @@ async function check(
   }
 }
 
+async function codeFree(tx: Pick<TenantTx, 'promotion'>, code: string, id: string) {
+  const taken = await tx.promotion.findFirst({
+    where: { code, id: { not: id } },
+    select: { name: true },
+  })
+  if (taken) {
+    throw new HttpError(
+      409,
+      'conflict',
+      `The code ${code} is already used by "${taken.name}". Choose another code.`,
+      { path: ['code'] },
+    )
+  }
+}
+
 export async function createPromotion(ctx: TenantContext, input: CreatePromotion) {
   await check(ctx, input)
+  const id = input.id ?? uuidv7()
   return ctx.db.$transaction(async (tx) => {
+    if (input.code) await codeFree(tx, input.code, id)
     const row = await tx.promotion.create({
       data: {
-        id: input.id ?? uuidv7(),
+        id,
         tenantId: ctx.tenantId,
         name: input.name,
+        trigger: input.trigger,
+        code: input.code,
+        maxRedemptions: input.maxRedemptions,
         conditions: input.conditions as Prisma.InputJsonValue,
         reward: input.reward as Prisma.InputJsonValue,
         startsAt: input.startsAt ? new Date(input.startsAt) : null,
@@ -187,9 +218,16 @@ export async function updatePromotion(ctx: TenantContext, id: string, input: Upd
   return ctx.db.$transaction(async (tx) => {
     const current = await tx.promotion.findUnique({
       where: { id },
-      select: { startsAt: true, endsAt: true },
+      select: { startsAt: true, endsAt: true, trigger: true, code: true, conditions: true },
     })
     if (!current) throw notFound('Promotion')
+    const error = triggerError(
+      current.trigger,
+      input.conditions ?? (current.conditions as PromotionCondition[]),
+      input.code ?? current.code,
+    )
+    if (error) throw invalid(error.message, { path: error.path })
+    if (input.code) await codeFree(tx, input.code, id)
     const startsAt =
       input.startsAt === undefined ? current.startsAt : input.startsAt && new Date(input.startsAt)
     const endsAt =
@@ -201,6 +239,8 @@ export async function updatePromotion(ctx: TenantContext, id: string, input: Upd
       where: { id },
       data: {
         name: input.name,
+        code: input.code,
+        maxRedemptions: input.maxRedemptions,
         conditions: input.conditions as Prisma.InputJsonValue | undefined,
         reward: input.reward as Prisma.InputJsonValue | undefined,
         startsAt,
@@ -293,21 +333,8 @@ async function sellablePrice(
   return storeItem?.priceOverrideMinor ?? variant.priceMinor
 }
 
-/**
- * What promotions would do if the whole balance were paid this way, without changing anything.
- * Null when none apply.
- */
-export async function planForPayment(
-  _ctx: TenantContext,
-  tx: TenantTx,
-  order: LockedOrder,
-  payment: { method: string; provider: string | null },
-): Promise<PaymentPlan | null> {
-  const rules = await tx.promotion.findMany({
-    where: { status: 'ACTIVE', archivedAt: null },
-    select,
-  })
-  if (rules.length === 0) return null
+/** The order as the promotion engine sees it, and the promotions already on it. */
+async function promotionOrder(tx: TenantTx, order: LockedOrder): Promise<PromotionOrder> {
   const [lines, discounts] = await Promise.all([
     tx.orderLine.findMany({
       where: { orderId: order.id },
@@ -319,6 +346,12 @@ export async function planForPayment(
         modifiersTotalMinor: true,
         quantity: true,
         voidedAt: true,
+        variant: {
+          select: {
+            itemId: true,
+            item: { select: { categories: { select: { categoryId: true } } } },
+          },
+        },
       },
     }),
     tx.orderDiscount.findMany({
@@ -335,43 +368,77 @@ export async function planForPayment(
     })),
     discounts.filter((d) => d.lineId !== null),
   ).byLine
-
-  const planned = planPromotions(
-    rules.map((r) => ({ ...r, storeIds: r.storeIds.length > 0 ? r.storeIds : null })) as Parameters<
-      typeof planPromotions
-    >[0],
-    {
-      storeId: order.storeId,
-      lines: lines.map((l) => ({
-        id: l.id,
-        variantId: l.variantId,
-        unitPriceMinor: l.unitPriceMinor,
-        modifiersTotalMinor: l.modifiersTotalMinor,
-        quantity: l.quantity,
-        voided: l.voidedAt !== null,
-        discountMinor: byLine.get(l.id) ?? 0,
-      })),
-      appliedPromotionIds: discounts.flatMap((d) => (d.promotionId ? [d.promotionId] : [])),
-    },
-    payment,
+  const promoted = new Set(
+    discounts.flatMap((d) => (d.source === 'PROMOTION' && d.lineId ? [d.lineId] : [])),
   )
+  return {
+    storeId: order.storeId,
+    lines: lines.map((l) => ({
+      id: l.id,
+      variantId: l.variantId,
+      itemId: l.variant?.itemId ?? null,
+      categoryIds: l.variant?.item.categories.map((c) => c.categoryId) ?? [],
+      unitPriceMinor: l.unitPriceMinor,
+      modifiersTotalMinor: l.modifiersTotalMinor,
+      quantity: l.quantity,
+      voided: l.voidedAt !== null,
+      discountMinor: byLine.get(l.id) ?? 0,
+      promoted: promoted.has(l.id),
+    })),
+    appliedPromotionIds: discounts.flatMap((d) => (d.promotionId ? [d.promotionId] : [])),
+  }
+}
 
-  // A free item that can't be sold here right now (out of stock, not on this store's menu)
-  // means the promotion doesn't apply, rather than the payment failing.
+const toRule = (r: Row): PromotionRule => ({
+  ...r,
+  conditions: Array.isArray(r.conditions) ? r.conditions : [],
+  storeIds: r.storeIds.length > 0 ? r.storeIds : null,
+})
+
+/** Free items priced, dropping plans whose free item can't be sold here right now. */
+async function priced(tx: TenantTx, order: LockedOrder, planned: PlannedPromotion[]) {
   const plans: Planned[] = []
   for (const plan of planned) {
     const addPriceMinor = plan.add ? await sellablePrice(tx, order, plan.add) : 0
     if (addPriceMinor !== null) plans.push({ ...plan, addPriceMinor })
   }
-  if (plans.length === 0) return null
+  return plans
+}
 
-  // Added lines come in fully discounted, so only discounts on existing lines move the total.
-  const extra = new Map<string, number>()
-  for (const d of plans.flatMap((p) => p.discounts)) {
-    extra.set(d.lineId, (extra.get(d.lineId) ?? 0) + d.discountMinor)
-  }
-  const priced = await priceLines(tx, order, extra)
-  return { plans, totalMinor: priced.totalMinor }
+/** The plans' discounts as rules, for pricing before they're recorded. */
+const planRules = (plans: Planned[]): DiscountRule[] =>
+  plans.flatMap((p, i) =>
+    p.discounts.map((d, j) => ({
+      id: `plan-${i}-${j}`,
+      lineId: d.lineId,
+      kind: d.kind,
+      value: d.value,
+    })),
+  )
+
+/**
+ * What promotions would do if the whole balance were paid this way, without changing anything.
+ * Null when none apply.
+ */
+export async function planForPayment(
+  _ctx: TenantContext,
+  tx: TenantTx,
+  order: LockedOrder,
+  payment: { method: string; provider: string | null },
+): Promise<PaymentPlan | null> {
+  const rules = await tx.promotion.findMany({
+    where: { status: 'ACTIVE', archivedAt: null, trigger: 'AUTOMATIC' },
+    select,
+  })
+  if (rules.length === 0) return null
+  const planned = planPromotions(rules.map(toRule), await promotionOrder(tx, order), payment)
+  // A free item that can't be sold here right now (out of stock, not on this store's menu)
+  // means the promotion doesn't apply, rather than the payment failing.
+  const plans = await priced(tx, order, planned)
+  if (plans.length === 0) return null
+  // Added lines come in fully discounted, so only the other discounts move the total.
+  const total = await priceLines(tx, order, planRules(plans))
+  return { plans, totalMinor: total.totalMinor }
 }
 
 /** Record a plan's discounts (and free lines) against the payment they depend on. */
@@ -379,8 +446,9 @@ export async function applyPlan(
   ctx: TenantContext,
   tx: TenantTx,
   order: LockedOrder,
-  plan: PaymentPlan,
-  paymentId: string,
+  plan: Pick<PaymentPlan, 'plans'>,
+  paymentId: string | null,
+  code: string | null = null,
 ) {
   const rows: Prisma.OrderDiscountCreateManyInput[] = []
   for (const p of plan.plans) {
@@ -390,6 +458,7 @@ export async function applyPlan(
       source: 'PROMOTION' as const,
       promotionId: p.promotion.id,
       paymentId,
+      code,
       label: p.promotion.name,
       appliedBy: ctx.actor,
     }
@@ -398,7 +467,8 @@ export async function applyPlan(
         ...base,
         id: uuidv7(),
         lineId: d.lineId,
-        value: d.discountMinor,
+        kind: d.kind,
+        value: d.value,
         amountMinor: d.discountMinor,
       })
     }
@@ -433,8 +503,19 @@ export async function removePaymentDiscounts(
   paymentId: string,
   reason: string,
 ) {
+  await removePromotionDiscounts(ctx, tx, order, { paymentId }, reason)
+}
+
+/** Take a promotion's discounts off an order, voiding the lines it added. */
+export async function removePromotionDiscounts(
+  ctx: TenantContext,
+  tx: TenantTx,
+  order: LockedOrder,
+  where: { paymentId: string } | { promotionId: string },
+  reason: string,
+) {
   const discounts = await tx.orderDiscount.findMany({
-    where: { paymentId, removedAt: null },
+    where: { ...where, orderId: order.id, removedAt: null },
     select: { id: true, lineId: true, addedLine: true },
   })
   if (discounts.length === 0) return
@@ -497,5 +578,101 @@ export async function previewPayment(
       totalMinor: plan.totalMinor,
       balanceDueMinor: plan.totalMinor,
     }
+  })
+}
+
+// ── codes ───────────────────────────────────────────────────────────────────
+
+const codeError = (reason: PromotionSkipReason | 'unavailable') => {
+  const messages: Record<PromotionSkipReason | 'unavailable', string> = {
+    inactive: 'This code is paused right now.',
+    not_entered: "That code doesn't apply to this order.",
+    already_applied: 'This code is already on the order.',
+    store: "This code isn't valid at this store.",
+    not_started: "This code isn't valid yet.",
+    ended: 'This code has expired.',
+    unknown_kind: 'This code needs a newer version of Tala. Ask the owner to update.',
+    payment: "That code doesn't apply to this order.",
+    contains: "The order doesn't have what this code needs yet.",
+    min_subtotal: "The order doesn't reach this code's minimum spend yet.",
+    nothing_to_discount: 'There is nothing in the order this code takes off.',
+    unavailable: "This code's free item isn't available here right now.",
+  }
+  return invalid(messages[reason], { reason })
+}
+
+/** Orders, open or completed, a promotion is on (not counting `exceptOrderId`). */
+async function inUse(tx: TenantTx, promotionId: string, exceptOrderId: string) {
+  const rows = await tx.orderDiscount.findMany({
+    where: {
+      promotionId,
+      removedAt: null,
+      orderId: { not: exceptOrderId },
+      order: { status: { in: ['OPEN', 'COMPLETED'] } },
+    },
+    distinct: ['orderId'],
+    select: { orderId: true },
+  })
+  return rows.length
+}
+
+/**
+ * Apply a promo code to an open order. Entering the same code again changes nothing. Codes are
+ * checked online: the redemption limit counts open and completed orders.
+ */
+export async function applyCode(ctx: TenantContext, orderId: string, input: ApplyCode) {
+  const code = input.code.trim().toUpperCase()
+  return ctx.db.$transaction(async (tx) => {
+    const order = await lockOrder(ctx, tx, orderId, input.expectedVersion)
+    const promotion = await tx.promotion.findFirst({
+      where: { code, trigger: 'CODE', archivedAt: null },
+      select,
+    })
+    if (!promotion) {
+      throw new HttpError(404, 'not_found', `${code} isn't a promo code here. Check the spelling.`)
+    }
+    // Two registers taking the last redemption at once: one waits for the other.
+    await tx.$queryRaw`SELECT id FROM tala.promotion WHERE tenant_id = ${ctx.tenantId}::uuid AND id = ${promotion.id}::uuid FOR UPDATE`
+
+    const current = await promotionOrder(tx, order)
+    if (current.appliedPromotionIds.includes(promotion.id)) return loadOrder(ctx, tx, orderId)
+    if (
+      promotion.maxRedemptions !== null &&
+      (await inUse(tx, promotion.id, orderId)) >= promotion.maxRedemptions
+    ) {
+      throw new HttpError(409, 'invalid_state', 'This code has been used up.')
+    }
+
+    let skipped: PromotionSkipReason = 'not_entered'
+    const planned = planPromotions(
+      [toRule(promotion)],
+      { ...current, codePromotionIds: [promotion.id] },
+      null,
+      new Date(),
+      (_, reason) => {
+        skipped = reason
+      },
+    )
+    if (planned.length === 0) throw codeError(skipped)
+    const plans = await priced(tx, order, planned)
+    if (plans.length === 0) throw codeError('unavailable')
+
+    await applyPlan(ctx, tx, order, { plans }, null, code)
+    const result = await loadOrder(ctx, tx, orderId)
+    if ((await committedMinor(tx, orderId)) > result.totalMinor) {
+      throw new HttpError(
+        409,
+        'invalid_state',
+        'This code would leave the order overpaid; refund a payment first',
+      )
+    }
+    await audit(tx, ctx.tenantId, {
+      actor: ctx.actor,
+      action: 'discount.added',
+      subjectType: 'order',
+      subjectId: orderId,
+      details: { promotionId: promotion.id, code, reason: promotion.name },
+    })
+    return result
   })
 }
