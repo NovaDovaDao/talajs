@@ -1,6 +1,13 @@
-import type { Item, PaymentModule, Promotion } from '@talajs/contracts'
+import type { Item, PaymentModule, Promotion, Tenant } from '@talajs/contracts'
 import { Badge } from '@talajs/ui/components/badge'
 import { Button } from '@talajs/ui/components/button'
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@talajs/ui/components/card'
 import { Field, FieldDescription, FieldLabel } from '@talajs/ui/components/field'
 import { Input } from '@talajs/ui/components/input'
 import {
@@ -19,6 +26,7 @@ import {
   TableHeader,
   TableRow,
 } from '@talajs/ui/components/table'
+import { Textarea } from '@talajs/ui/components/textarea'
 import { Gift, Pause, Pencil, Play, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { ArchiveButton, ArchivedBadge } from '@/components/archive'
@@ -28,7 +36,7 @@ import { PageBody, PageHeader } from '@/components/page'
 import { EmptyState, ErrorState, Loading } from '@/components/states'
 import { money } from '@/lib/format'
 import { usePaymentModules } from '@/lib/payments'
-import { useAction, useAll } from '@/lib/queries'
+import { useAction, useAll, useResource } from '@/lib/queries'
 import { useTenant } from '@/lib/session'
 
 interface VariantOption {
@@ -265,10 +273,86 @@ function dates(p: Promotion) {
   return `Until ${new Date(`${last}T12:00`).toLocaleDateString()}`
 }
 
+/** Owners: how much staff can take off without a manager, and the reasons they pick from. */
+function DiscountSettings({ settings }: { settings: Tenant }) {
+  const [limit, setLimit] = useState(String(settings.staffDiscountLimitBps / 100))
+  const [reasons, setReasons] = useState(settings.discountReasons.join('\n'))
+  const parsedLimit = Number(limit)
+  const reasonList = reasons
+    .split('\n')
+    .map((r) => r.trim())
+    .filter((r) => r !== '')
+  const valid =
+    limit.trim() !== '' &&
+    Number.isFinite(parsedLimit) &&
+    parsedLimit >= 0 &&
+    parsedLimit <= 100 &&
+    reasonList.length <= 20 &&
+    reasonList.every((r) => r.length <= 60)
+  const save = useAction(
+    (_: void, { api, tenant }) =>
+      api.patch(tenant.path(''), {
+        staffDiscountLimitBps: Math.round(parsedLimit * 100),
+        discountReasons: reasonList,
+      }),
+    { success: 'Settings saved' },
+  )
+  return (
+    <Card className="mt-6">
+      <CardHeader>
+        <CardTitle>Discounts at the register</CardTitle>
+        <CardDescription>
+          Staff can take up to this much off an order or a line on their own. Above it, a manager
+          enters their PIN to approve.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <form
+          className="flex flex-wrap items-start gap-4"
+          onSubmit={(e) => {
+            e.preventDefault()
+            save.mutate()
+          }}
+        >
+          <Field className="w-44">
+            <FieldLabel htmlFor="ds-limit">Staff limit (%)</FieldLabel>
+            <Input
+              id="ds-limit"
+              type="number"
+              min={0}
+              max={100}
+              step="0.01"
+              value={limit}
+              onChange={(e) => setLimit(e.target.value)}
+            />
+            <FieldDescription>0 means every discount needs a manager.</FieldDescription>
+          </Field>
+          <Field className="w-72">
+            <FieldLabel htmlFor="ds-reasons">Reasons, one per line</FieldLabel>
+            <Textarea
+              id="ds-reasons"
+              rows={5}
+              value={reasons}
+              onChange={(e) => setReasons(e.target.value)}
+            />
+            <FieldDescription>
+              Up to 20, each up to 60 characters. Staff can also type their own.
+            </FieldDescription>
+          </Field>
+          <Button type="submit" className="mt-6" disabled={!valid || save.isPending}>
+            Save
+          </Button>
+        </form>
+      </CardContent>
+    </Card>
+  )
+}
+
 export function Promotions() {
   const tenant = useTenant()
   const [showArchived, setShowArchived] = useState(false)
   const promotions = useAll<Promotion>('/promotions', { includeArchived: showArchived })
+  const settings = useResource<Tenant>('')
   const items = useAll<Item>('/items')
   const modules = usePaymentModules()
   const canEdit = tenant.can('MANAGER')
@@ -394,6 +478,9 @@ export function Promotions() {
               })}
             </TableBody>
           </Table>
+        )}
+        {tenant.role === 'OWNER' && settings.data && (
+          <DiscountSettings key={settings.data.updatedAt} settings={settings.data} />
         )}
       </PageBody>
     </>

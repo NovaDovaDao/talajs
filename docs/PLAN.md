@@ -330,7 +330,8 @@ Verified, in `examples/worker/test/spike-db.test.ts` (inside workerd, through a 
     - **One engine,** `planPromotions()` in `@talajs/contracts`, pure, shared by the API and registers. Conditions and rewards are typed JSON: new kinds need no migration, and a register that doesn't know one skips the promotion.
     - **Payment promotions apply when the payment is created**, if that one payment covers the whole balance, and the payment is for the reduced balance. They come off if it's canceled, fails or expires. v1 conditions name a payment module (USDC, Wompi), whose checkout shows the reward first.
     - **The reward never counts towards qualifying.** A free item is the variant at its price with a 100% discount (extras still charged), added if it isn't in the cart.
-    - **Phases:** 0.9.0 the foundation and the USDC promotion; 0.10.0 manual discounts (limits, manager approval, review queue offline); 0.11.0 codes and more rules.
+    - **Manual discounts** (line or order, amount or percent, with a reason) are limited per business; above the limit a manager's PIN approves them, checked online. Order-wide discounts are shared over the lines so tax stays per line.
+    - **Phases:** 0.9.0 the foundation, the USDC promotion and manual discounts (the offline review queue waits for the POS app); then codes and more rules.
 11. **MCP server for merchants (2026-11-29).** A new, optional `@talajs/mcp` lets people manage their business from Claude (custom connectors) and other MCP clients, as themselves. Design: [`docs/design/mcp.md`](design/mcp.md).
     - **Sign-in:** OAuth 2.1 through `@talajs/auth`, on `@better-auth/oauth-provider`. No API keys.
     - **Scope of a connection:** each one is bound to one business and to the person's current role. Tools call the REST API in-process as the person, so there's no second permission system.
@@ -619,7 +620,8 @@ Things only the maintainer can do. Updated at each milestone; tick them off here
 - [ ] Rotate the npm token in `~/.npmrc`: it was printed into a Claude session on 2026-12-03.
 
 **Promotions (0.9.0)**
-- [ ] After deploying: `tala-db migrate` (migration `0014`).
+- [ ] After deploying: `tala-db migrate` (migrations `0014` and `0015`).
+- [ ] Promotions → "Discounts at the register": set the staff limit (10% by default) and the reasons your staff pick from.
 - [ ] Ask the accountant to confirm how a free item is invoiced: the line at its price with a 100% `montoDescu` (consumer and tax-credit invoices). Then sell one in Hacienda's test environment and check it in the public lookup.
 - [ ] Promotions → New promotion: "Free espresso with USDC", paid with USDC, free item Espresso. Check the item has no required choices (it can't be given away otherwise).
 - [ ] Try it at the register: an order with a croissant, pay with USDC; the dialog shows the free espresso before the QR code.

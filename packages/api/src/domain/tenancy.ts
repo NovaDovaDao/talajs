@@ -162,6 +162,8 @@ export async function updateTenant(ctx: TenantContext, input: UpdateTenant) {
         pay_period_anchor = COALESCE(${input.payPeriodAnchor ?? null}::date, pay_period_anchor),
         max_shift_hours = COALESCE(${input.maxShiftHours ?? null}::smallint, max_shift_hours),
         managers_see_pay = COALESCE(${input.managersSeePay ?? null}::boolean, managers_see_pay),
+        staff_discount_limit_bps = COALESCE(${input.staffDiscountLimitBps ?? null}::smallint, staff_discount_limit_bps),
+        discount_reasons = COALESCE(${input.discountReasons ?? null}::text[], discount_reasons),
         updated_at = now()
       WHERE id = ${ctx.tenantId}::uuid`
     await audit(tx, ctx.tenantId, {

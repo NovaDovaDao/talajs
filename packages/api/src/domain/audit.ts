@@ -19,6 +19,7 @@ export interface AuditRecord {
     | 'timecard'
     | 'fiscal_document'
     | 'promotion'
+    | 'order'
   subjectId: string
   details?: Record<string, unknown>
 }

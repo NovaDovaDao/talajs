@@ -5,9 +5,11 @@ export type { Paid } from './components/tender'
 export type {
   BusinessInvoices,
   Catalog,
+  DiscountInput,
   ExtraTender,
   LineInput,
   RegisterData,
+  RegisterDiscounts,
   Tender,
 } from './data'
 export { useMedia, WIDE } from './hooks/use-media'

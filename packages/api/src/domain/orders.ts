@@ -27,6 +27,7 @@ import {
 import type { TenantContext, TenantTx } from '../types.js'
 import { assertStoreAccess } from './access.js'
 import { audit } from './audit.js'
+import { allocate, storedDiscountSelect } from './discounts.js'
 import { issueForOrder, orderDocument } from './fiscal.js'
 import { accountFor, moduleOf } from './payment-modules.js'
 import { paymentTypeFor } from './payment-types.js'
@@ -170,9 +171,12 @@ const discountSelect = {
   promotionId: true,
   paymentId: true,
   label: true,
+  kind: true,
+  value: true,
   amountMinor: true,
   addedLine: true,
   appliedBy: true,
+  approvedBy: true,
   createdAt: true,
 } satisfies Prisma.OrderDiscountSelect
 
@@ -223,16 +227,14 @@ export async function loadOrder(
   if (!row) throw notFound('Order')
   assertStoreAccess(ctx, row.storeId)
   const order = withBalance(row)
-  const discounted = new Map<string, number>()
-  for (const d of row.discounts) {
-    discounted.set(d.lineId, (discounted.get(d.lineId) ?? 0) + d.amountMinor)
-  }
+  const allocated = allocate(row.lines, row.discounts)
   return {
     fiscal: row.status === 'COMPLETED' ? await orderDocument(ctx, tx, id) : null,
     ...order,
-    lines: order.lines.map((l) => ({
-      ...l,
-      discountMinor: l.voidedAt ? 0 : Math.min(discounted.get(l.id) ?? 0, l.lineTotalMinor),
+    lines: order.lines.map((l) => ({ ...l, discountMinor: allocated.byLine.get(l.id) ?? 0 })),
+    discounts: order.discounts.map((d) => ({
+      ...d,
+      amountMinor: allocated.amounts.get(d.id) ?? 0,
     })),
     payments: order.payments.map(({ refunds, paymentType, ...p }) => ({
       ...p,
@@ -615,8 +617,8 @@ export async function insertLines(
 }
 
 /**
- * Price the order's lines and discounts with the shared pricing function. `extra` adds discounts
- * by line id that aren't recorded yet (what a promotion would do).
+ * Price the order's lines and discounts with the shared pricing function. `extra` adds fixed
+ * line discounts that aren't recorded yet (what a promotion would do), before the others.
  */
 export async function priceLines(
   tx: TenantTx,
@@ -632,17 +634,27 @@ export async function priceLines(
         modifiersTotalMinor: true,
         quantity: true,
         taxRateBps: true,
+        lineTotalMinor: true,
         voidedAt: true,
       },
     }),
     tx.orderDiscount.findMany({
       where: { orderId: order.id, removedAt: null },
-      select: { lineId: true, amountMinor: true },
+      select: storedDiscountSelect,
     }),
   ])
-  const byLine = new Map(extra)
-  for (const d of discounts) byLine.set(d.lineId, (byLine.get(d.lineId) ?? 0) + d.amountMinor)
-  return priceOrder({
+  const allocated = allocate(
+    lines,
+    discounts,
+    [...extra].map(([lineId, value], i) => ({
+      id: `extra-${i}`,
+      lineId,
+      kind: 'AMOUNT' as const,
+      value,
+    })),
+  )
+  const byLine = allocated.byLine
+  const priced = priceOrder({
     currency: order.currency,
     pricesIncludeTax: order.pricesIncludeTax,
     lines: lines.map((l) => ({
@@ -654,11 +666,19 @@ export async function priceLines(
       discountMinor: byLine.get(l.id) ?? 0,
     })),
   })
+  return { ...priced, discounts: allocated.amounts, stored: discounts }
 }
 
 /** Recompute the order's totals from its lines and discounts. */
 export async function reprice(tx: TenantTx, order: LockedOrder) {
   const priced = await priceLines(tx, order)
+  // Percentages and order-wide discounts follow the lines; keep what each comes to current.
+  for (const d of priced.stored) {
+    const amountMinor = priced.discounts.get(d.id) ?? 0
+    if (amountMinor !== d.amountMinor) {
+      await tx.orderDiscount.update({ where: { id: d.id }, data: { amountMinor } })
+    }
+  }
   await tx.order.update({
     where: { id: order.id },
     data: {

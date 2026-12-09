@@ -11,12 +11,13 @@ import type {
   StoreItem,
   TaxProfile,
   TaxRate,
+  Tenant,
 } from '@talajs/contracts'
 import type { RegisterData } from '@talajs/register'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import type { Api, Query } from './api'
-import type { Page } from './queries'
+import { type Page, useResource } from './queries'
 import { useApp, useTenant } from './session'
 
 /** Days of sales the favourites row looks at. */
@@ -48,6 +49,7 @@ export function useOnlineRegisterData(
   const tenant = useTenant()
   const client = useQueryClient()
   const fiscal = useFiscalAccount()
+  const reasons = useResource<Tenant>('').data?.discountReasons
   return useMemo(() => {
     if (!store) return null
     const path = tenant.path
@@ -145,6 +147,18 @@ export function useOnlineRegisterData(
             ...(options?.taxProfileId ? { taxProfileId: options.taxProfileId } : {}),
           }),
         ),
+      discounts: {
+        reasons: reasons ?? [],
+        add: (order, input) =>
+          changed(
+            api.post<Order>(path(`/orders/${order.id}/discounts`), {
+              ...input,
+              expectedVersion: order.version,
+            }),
+          ),
+        remove: (order, discountId) =>
+          changed(api.del<Order>(path(`/orders/${order.id}/discounts/${discountId}`))),
+      },
       // Business invoices, when the business issues tax documents.
       ...(fiscal?.status === 'ACTIVE' && fiscal.forms.taxProfile.length > 0
         ? {
@@ -158,7 +172,7 @@ export function useOnlineRegisterData(
           }
         : {}),
     } satisfies RegisterData
-  }, [api, tenant, client, store, staffProfileId, fiscal])
+  }, [api, tenant, client, store, staffProfileId, fiscal, reasons])
 }
 
 /**

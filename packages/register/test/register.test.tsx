@@ -215,6 +215,41 @@ describe('payment', () => {
     await vi.waitFor(() => expect(total().textContent).toBe('$0.00'))
   })
 
+  it("discounts the order, asking for a manager's PIN over the limit", async () => {
+    const fake = await mount(TABLET, {
+      discounts: {
+        limitBps: 1000,
+        managerPin: '2222',
+        reasons: ['Staff meal', 'Regular customer'],
+      },
+    })
+    await userEvent.click(tile('Croissant'))
+    await userEvent.click(tile('Croissant'))
+    await vi.waitFor(() => expect(total().textContent).toBe('$6.60'))
+    await userEvent.click(button(/^Charge$/))
+
+    await vi.waitFor(() => expect(button('Discount')).toBeTruthy())
+    await userEvent.click(button('Discount'))
+    await vi.waitFor(() => expect(button('20%')).toBeTruthy())
+    await userEvent.click(button('20%'))
+    await userEvent.click(button('Apply discount'))
+    // Over the 10% limit: a manager's PIN, then the same discount again.
+    await vi.waitFor(() => expect(byText('label', /manager's approval/)).toBeTruthy())
+    await userEvent.type(document.querySelector('input[type=password]') as HTMLElement, '2222')
+    await userEvent.click(button('Approve and apply'))
+
+    // 20% of $6.00 before tax: $1.20 off, $5.28 to pay.
+    await vi.waitFor(() => expect(byText('span', '$5.28')).toBeTruthy())
+    expect(byText('span', '−$1.20')).toBeTruthy()
+    expect(fake.calls).toContain('discount:order:PERCENT:2000:Staff meal:approved')
+
+    await userEvent.click(
+      document.querySelector('[aria-label="Remove Staff meal"]') as HTMLButtonElement,
+    )
+    await vi.waitFor(() => expect(byText('span', '$6.60')).toBeTruthy())
+    expect(fake.calls.some((c) => c.startsWith('remove-discount:'))).toBe(true)
+  })
+
   it("offers the business's own payment types, and asks for a reference when required", async () => {
     const fake = await mount(TABLET, {
       paymentTypes: [{ name: 'Bank transfer', method: 'OTHER', requireReference: true }],

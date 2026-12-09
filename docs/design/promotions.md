@@ -230,3 +230,28 @@ Each phase ends green in CI and can be released on its own.
   code; discounts on the order page. Register: discounts on the receipt.
 - **Not yet:** promotions in the sync feed (a terminal can't take USDC offline anyway), the
   customer display, manual discounts (phase 2), codes and the other rules (phase 3).
+
+## 13. Phase 2 as built
+
+Phase 1 wasn't released before phase 2 was done, so both ship in 0.9.0.
+
+- `@talajs/contracts`: `allocateDiscounts()` turns discount rules into amounts. Line discounts
+  are applied first (promotions, then manual ones by time), then order-wide ones, which are shared
+  over what's left on each line by largest remainder. Percentages are basis points, rounded half
+  up. `lineDiscountLabel()` labels a line on receipts. `AddDiscount`; `OrderDiscount` gains
+  `lineId`, `kind`, `value`, `approvedBy`; `Tenant` gains `staffDiscountLimitBps` (default 10%)
+  and `discountReasons`.
+- `@talajs/db`: migration `0015_manual_discounts.sql`. `order_discount.line_id` is nullable (null
+  is the whole order) and amounts are recomputed from `kind` / `value` whenever the order changes.
+- `@talajs/api`: `POST /orders/{id}/discounts` (staff; idempotent by id) and
+  `DELETE /orders/{id}/discounts/{discountId}` (manual ones only). The limit applies to the
+  total of manual discounts on the target, measured before promotions. Over it, the API answers
+  403 `approval_required` and the request needs `approvalPin`, a manager's or owner's PIN,
+  checked online and recorded in `approvedBy`. A discount that would leave the order overpaid is
+  refused. Both actions are audit-logged.
+- Register: a Discount sheet on the pay screen (target, percent or amount, reasons, and the PIN
+  step), and each discount listed with a remove button. Admin: the staff limit and reasons, on the
+  Promotions page (owners).
+- **Not yet:** the offline `order.add_discount` sync mutation and its review queue (waits for the
+  POS app; online registers are covered), discount reports per staff member and reason (the audit
+  log has the data), and adding discounts from the admin order page.

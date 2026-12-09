@@ -38,24 +38,28 @@ datasource db {
 // ───────────────────────────── tenancy & access ─────────────────────────────
 
 model Tenant {
-  id              String        @id @db.Uuid
-  name            String
-  slug            String        @unique
-  defaultCurrency String        @map("default_currency") @db.Char(3)
+  id                    String        @id @db.Uuid
+  name                  String
+  slug                  String        @unique
+  defaultCurrency       String        @map("default_currency") @db.Char(3)
   /// Digits in a staff PIN (4–6).
-  pinLength       Int           @default(4) @map("pin_length") @db.SmallInt
+  pinLength             Int           @default(4) @map("pin_length") @db.SmallInt
   /// How changes proposed by an AI assistant (MCP) are confirmed.
-  writeApproval   WriteApproval @default(CHAT) @map("write_approval")
+  writeApproval         WriteApproval @default(CHAT) @map("write_approval")
   /// Pay periods for timecards, counted from `payPeriodAnchor` (a business day).
-  payPeriod       PayPeriod     @default(WEEKLY) @map("pay_period")
-  payPeriodAnchor DateTime      @default(dbgenerated("'2026-01-05'::date")) @map("pay_period_anchor") @db.Date
+  payPeriod             PayPeriod     @default(WEEKLY) @map("pay_period")
+  payPeriodAnchor       DateTime      @default(dbgenerated("'2026-01-05'::date")) @map("pay_period_anchor") @db.Date
   /// Shifts longer than this are flagged.
-  maxShiftHours   Int           @default(16) @map("max_shift_hours") @db.SmallInt
+  maxShiftHours         Int           @default(16) @map("max_shift_hours") @db.SmallInt
   /// Managers may see pay rates and gross pay (owners always can).
-  managersSeePay  Boolean       @default(false) @map("managers_see_pay")
-  disabledAt      DateTime?     @map("disabled_at") @db.Timestamptz(3)
-  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt       DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  managersSeePay        Boolean       @default(false) @map("managers_see_pay")
+  /// The most staff can discount without a manager's approval, in basis points (1000 = 10%).
+  staffDiscountLimitBps Int           @default(1000) @map("staff_discount_limit_bps") @db.SmallInt
+  /// Reasons offered for manual discounts.
+  discountReasons       String[]      @default(["Staff meal", "Regular customer", "Made wrong", "Manager's call"]) @map("discount_reasons")
+  disabledAt            DateTime?     @map("disabled_at") @db.Timestamptz(3)
+  createdAt             DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   stores          Store[]
   memberships     Membership[]
@@ -676,6 +680,14 @@ model Promotion {
   @@schema("tala")
 }
 
+enum DiscountKind {
+  AMOUNT
+  PERCENT
+
+  @@map("discount_kind")
+  @@schema("tala")
+}
+
 enum DiscountSource {
   PROMOTION
   MANUAL
@@ -689,17 +701,24 @@ model OrderDiscount {
   id            String         @id @db.Uuid
   tenantId      String         @map("tenant_id") @db.Uuid
   orderId       String         @map("order_id") @db.Uuid
-  lineId        String         @map("line_id") @db.Uuid
+  /// Null for the whole order.
+  lineId        String?        @map("line_id") @db.Uuid
   source        DiscountSource
   promotionId   String?        @map("promotion_id") @db.Uuid
   /// The payment it depends on: removed if that payment fails, is canceled or expires.
   paymentId     String?        @map("payment_id") @db.Uuid
   /// The promotion's name when applied, or the reason for a manual discount.
   label         String
+  kind          DiscountKind   @default(AMOUNT)
+  /// Minor units for AMOUNT; basis points for PERCENT.
+  value         Int            @default(0)
+  /// What it comes to now; kept up to date when the order is repriced.
   amountMinor   Int            @map("amount_minor")
   /// The line was added by this discount (a free item) and is voided with it.
   addedLine     Boolean        @default(false) @map("added_line")
   appliedBy     String         @map("applied_by")
+  /// A manager's approval, for discounts over the staff limit (`staff:<id>`).
+  approvedBy    String?        @map("approved_by")
   createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
   removedAt     DateTime?      @map("removed_at") @db.Timestamptz(3)
   removedBy     String?        @map("removed_by")
@@ -707,7 +726,7 @@ model OrderDiscount {
 
   tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   order     Order      @relation(fields: [tenantId, orderId], references: [tenantId, id], onDelete: Cascade)
-  line      OrderLine  @relation(fields: [tenantId, lineId], references: [tenantId, id], onDelete: Cascade)
+  line      OrderLine? @relation(fields: [tenantId, lineId], references: [tenantId, id], onDelete: Cascade)
   promotion Promotion? @relation(fields: [tenantId, promotionId], references: [tenantId, id], onDelete: Restrict)
   payment   Payment?   @relation(fields: [tenantId, paymentId], references: [tenantId, id], onDelete: Restrict)
 

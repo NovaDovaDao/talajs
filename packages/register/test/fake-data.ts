@@ -1,4 +1,4 @@
-import { type Order, priceOrder, type TaxProfile } from '@talajs/contracts'
+import { allocateDiscounts, type Order, priceOrder, type TaxProfile } from '@talajs/contracts'
 import type { Catalog, LineInput, RegisterData, Tender } from '../src/data'
 
 const now = () => new Date().toISOString()
@@ -106,6 +106,8 @@ export function fakeData(
     pricesIncludeTax?: boolean
     /** The business issues tax documents: business invoices at checkout. */
     invoices?: boolean
+    /** Manual discounts: staff up to `limitBps`, more with the manager's PIN. */
+    discounts?: { limitBps: number; managerPin: string; reasons: string[] }
   } = {},
 ) {
   if (opts.pricesIncludeTax) catalog.store.pricesIncludeTax = true
@@ -133,6 +135,15 @@ export function fakeData(
     catalog.taxRates.find((r) => r.id === taxRateId)?.rateBps ?? 0
 
   const reprice = (o: Order): Order => {
+    const gross = o.lines.map(
+      (l) =>
+        (l.unitPriceMinor + l.modifiers.reduce((s, m) => s + m.priceDeltaMinor, 0)) * l.quantity,
+    )
+    const discounts = o.discounts ?? []
+    const allocated = allocateDiscounts(
+      o.lines.map((l, i) => ({ id: l.id, totalMinor: gross[i] ?? 0 })),
+      discounts.map((d) => ({ id: d.id, lineId: d.lineId, kind: d.kind, value: d.value })),
+    )
     const p = priceOrder({
       currency: o.currency,
       pricesIncludeTax: catalog.store.pricesIncludeTax,
@@ -141,13 +152,20 @@ export function fakeData(
         quantity: l.quantity,
         modifierDeltasMinor: l.modifiers.map((m) => m.priceDeltaMinor),
         taxRateBps: l.taxRateBps,
+        discountMinor: allocated.byLine.get(l.id) ?? 0,
       })),
     })
     const paid = o.payments.reduce((s, x) => s + x.amountMinor, 0)
     const tips = o.payments.reduce((s, x) => s + x.tipMinor, 0)
     return {
       ...o,
-      lines: o.lines.map((l, i) => ({ ...l, lineTotalMinor: p.lines[i]?.lineTotalMinor ?? 0 })),
+      lines: o.lines.map((l, i) => ({
+        ...l,
+        lineTotalMinor: p.lines[i]?.lineTotalMinor ?? 0,
+        discountMinor: p.lines[i]?.discountMinor ?? 0,
+      })),
+      discounts: discounts.map((d) => ({ ...d, amountMinor: allocated.amounts.get(d.id) ?? 0 })),
+      discountMinor: p.discountMinor,
       subtotalMinor: p.subtotalMinor,
       taxMinor: p.taxMinor,
       totalMinor: p.totalMinor,
@@ -326,6 +344,50 @@ export function fakeData(
         fiscal,
       } as Order)
     },
+  }
+  if (opts.discounts) {
+    const { limitBps, managerPin, reasons } = opts.discounts
+    data.discounts = {
+      reasons,
+      async add(order, input) {
+        const o = get(order.id)
+        const approved = input.approvalPin === managerPin
+        if (input.approvalPin && !approved) {
+          throw Object.assign(new Error("That PIN isn't a manager's"), {
+            code: 'approval_required',
+          })
+        }
+        if (input.kind === 'PERCENT' && input.value > limitBps && !approved) {
+          throw Object.assign(new Error("Over 10% needs a manager's approval"), {
+            code: 'approval_required',
+          })
+        }
+        calls.push(
+          `discount:${input.lineId ?? 'order'}:${input.kind}:${input.value}:${input.reason}${approved ? ':approved' : ''}`,
+        )
+        const discount = {
+          id: input.id,
+          lineId: input.lineId ?? null,
+          source: 'MANUAL' as const,
+          promotionId: null,
+          paymentId: null,
+          label: input.reason,
+          kind: input.kind,
+          value: input.value,
+          amountMinor: 0,
+          addedLine: false,
+          appliedBy: 'me',
+          approvedBy: approved ? 'staff:manager' : null,
+          createdAt: now(),
+        }
+        return save(reprice({ ...o, discounts: [...o.discounts, discount] }))
+      },
+      async remove(order, discountId) {
+        calls.push(`remove-discount:${discountId}`)
+        const o = get(order.id)
+        return save(reprice({ ...o, discounts: o.discounts.filter((d) => d.id !== discountId) }))
+      },
+    }
   }
   if (opts.invoices) {
     const profiles: TaxProfile[] = []

@@ -16,6 +16,7 @@ import { toPage, withCursor } from '../lib/pagination.js'
 import type { TenantContext, TenantTx } from '../types.js'
 import { archivedFilter } from './archive.js'
 import { audit } from './audit.js'
+import { allocate, storedDiscountSelect } from './discounts.js'
 import {
   committedMinor,
   insertLines,
@@ -109,7 +110,7 @@ async function check(
   for (const c of input.conditions ?? []) {
     if (c.kind !== 'payment') continue
     const adapter = ctx.payments.find((a) => a.id === c.provider)
-    if (!adapter || !adapter.methods.includes(c.method)) {
+    if (!adapter?.methods.includes(c.method)) {
       throw invalid(`"${c.provider}" isn't a payment module for ${c.method} payments here`, {
         path: ['conditions'],
       })
@@ -322,11 +323,18 @@ export async function planForPayment(
     }),
     tx.orderDiscount.findMany({
       where: { orderId: order.id, removedAt: null },
-      select: { lineId: true, amountMinor: true, promotionId: true },
+      select: { ...storedDiscountSelect, promotionId: true },
     }),
   ])
-  const byLine = new Map<string, number>()
-  for (const d of discounts) byLine.set(d.lineId, (byLine.get(d.lineId) ?? 0) + d.amountMinor)
+  // Promotions see line discounts only: discounts on the whole order apply after them.
+  const byLine = allocate(
+    lines.map((l) => ({
+      id: l.id,
+      voidedAt: l.voidedAt,
+      lineTotalMinor: (l.unitPriceMinor + l.modifiersTotalMinor) * l.quantity,
+    })),
+    discounts.filter((d) => d.lineId !== null),
+  ).byLine
 
   const planned = planPromotions(
     rules.map((r) => ({ ...r, storeIds: r.storeIds.length > 0 ? r.storeIds : null })) as Parameters<
@@ -386,7 +394,13 @@ export async function applyPlan(
       appliedBy: ctx.actor,
     }
     for (const d of p.discounts) {
-      rows.push({ ...base, id: uuidv7(), lineId: d.lineId, amountMinor: d.discountMinor })
+      rows.push({
+        ...base,
+        id: uuidv7(),
+        lineId: d.lineId,
+        value: d.discountMinor,
+        amountMinor: d.discountMinor,
+      })
     }
     if (p.add) {
       const lineId = uuidv7()
@@ -401,6 +415,7 @@ export async function applyPlan(
         ...base,
         id: uuidv7(),
         lineId,
+        value: line.lineTotalMinor,
         amountMinor: line.lineTotalMinor,
         addedLine: true,
       })
@@ -428,7 +443,7 @@ export async function removePaymentDiscounts(
     where: { id: { in: discounts.map((d) => d.id) } },
     data: { removedAt: now, removedBy: ctx.actor, removedReason: reason },
   })
-  const added = discounts.filter((d) => d.addedLine).map((d) => d.lineId)
+  const added = discounts.flatMap((d) => (d.addedLine && d.lineId ? [d.lineId] : []))
   if (added.length > 0) {
     await tx.orderLine.updateMany({
       where: { id: { in: added }, voidedAt: null },

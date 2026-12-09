@@ -1,6 +1,7 @@
 import { EventMessage, type TalaEvent } from '@talajs/contracts'
 import type { TalaDb } from '@talajs/db'
 import { checkoutContext } from '../domain/checkout.js'
+import { allocate, storedDiscountSelect } from '../domain/discounts.js'
 import {
   type FiscalServices,
   invalidateIfRefunded,
@@ -168,20 +169,21 @@ async function sendReceipt<E>(
       customer: { select: { email: true } },
       tenant: { select: { name: true } },
       store: { select: { name: true, timezone: true } },
+      discounts: {
+        where: { removedAt: null },
+        select: { ...storedDiscountSelect, label: true },
+      },
       lines: {
         where: { voidedAt: null },
         orderBy: { id: 'asc' },
         select: {
+          id: true,
           itemName: true,
           variantName: true,
           quantity: true,
           lineTotalMinor: true,
+          voidedAt: true,
           modifiers: { select: { name: true }, orderBy: { id: 'asc' } },
-          discounts: {
-            where: { removedAt: null },
-            select: { label: true, amountMinor: true },
-            orderBy: { id: 'asc' },
-          },
         },
       },
       payments: {
@@ -202,7 +204,8 @@ async function sendReceipt<E>(
   const mailer = resolveConfig(receipts.mailer, env)
   if (!to || !mailer) return
 
-  const { tenant, store, customer, receiptSentAt, tenantId: _, ...rest } = order
+  const { tenant, store, customer, receiptSentAt, tenantId: _, discounts, ...rest } = order
+  const allocated = allocate(rest.lines, discounts)
   const document = fiscal ? await orderDocument({ fiscal }, db.forTenant(tenantId), orderId) : null
   const email = (receipts.render ?? renderReceipt)({
     fiscal: document
@@ -213,13 +216,14 @@ async function sendReceipt<E>(
     timezone: store.timezone,
     order: {
       ...rest,
-      lines: rest.lines.map(({ discounts, ...l }) => {
-        const discountMinor = Math.min(
-          discounts.reduce((sum, d) => sum + d.amountMinor, 0),
-          l.lineTotalMinor,
-        )
+      lines: rest.lines.map(({ id, voidedAt: _v, ...l }) => {
+        const discountMinor = allocated.byLine.get(id) ?? 0
+        const labels = discounts
+          .filter((d) => d.lineId === id || d.lineId === null)
+          .filter((d) => (allocated.amounts.get(d.id) ?? 0) > 0)
+          .map((d) => d.label)
         return discountMinor > 0
-          ? { ...l, discountMinor, discountLabel: discounts.map((d) => d.label).join(', ') }
+          ? { ...l, discountMinor, discountLabel: [...new Set(labels)].join(', ') }
           : l
       }),
       payments: rest.payments.map(({ provider, paymentType, ...p }) => ({

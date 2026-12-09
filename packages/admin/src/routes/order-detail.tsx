@@ -1,4 +1,5 @@
 import type { Customer, Order, PaymentModule } from '@talajs/contracts'
+import { lineDiscountLabel } from '@talajs/contracts'
 import { Badge } from '@talajs/ui/components/badge'
 import { Button } from '@talajs/ui/components/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@talajs/ui/components/card'
@@ -439,10 +440,7 @@ export function OrderDetail() {
                       )}
                       {l.discountMinor > 0 && (
                         <div className="text-xs text-primary">
-                          {order.discounts
-                            .filter((d) => d.lineId === l.id)
-                            .map((d) => d.label)
-                            .join(', ')}
+                          {lineDiscountLabel(order.discounts, l.id)}
                         </div>
                       )}
                     </TableCell>

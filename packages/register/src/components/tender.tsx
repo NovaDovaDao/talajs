@@ -2,11 +2,12 @@ import type { Order, PaymentType, TaxProfile } from '@talajs/contracts'
 import { uuidv7 } from '@talajs/contracts'
 import { Button } from '@talajs/ui/components/button'
 import { Input } from '@talajs/ui/components/input'
-import { ArrowLeft, Banknote, Building2, CreditCard, HandCoins } from 'lucide-react'
+import { ArrowLeft, Banknote, Building2, CreditCard, HandCoins, Percent, X } from 'lucide-react'
 import { useId, useState } from 'react'
 import type { ExtraTender, RegisterData, Tender } from '../data'
 import { cashSuggestions, money } from '../money'
 import { BuyerSheet, buyerLabel } from './buyer'
+import { DiscountSheet } from './discount'
 import { MoneyField } from './money-field'
 import { Panel } from './panel'
 
@@ -51,6 +52,7 @@ export function TenderSheet({
   const [step, setStep] = useState<Step>('choose')
   const [extra, setExtra] = useState<ExtraTender | null>(null)
   const [picking, setPicking] = useState(false)
+  const [discounting, setDiscounting] = useState(false)
   const due = order.balanceDueMinor
   const currency = order.currency
   const [amount, setAmount] = useState<number | null>(due)
@@ -75,6 +77,24 @@ export function TenderSheet({
     setTendered(null)
     setReference('')
     setStep('choose')
+  }
+
+  /** The order changed (a discount): the amount follows the new balance. */
+  const changed = (next: Order) => {
+    setOrder(next)
+    setAmount(next.balanceDueMinor)
+    setTendered(null)
+  }
+  const removeDiscount = async (discountId: string) => {
+    if (!data.discounts) return
+    setBusy(true)
+    try {
+      changed(await data.discounts.remove(order, discountId))
+    } catch (error) {
+      onError(error)
+    } finally {
+      setBusy(false)
+    }
   }
 
   const type = typeof step === 'object' ? step : null
@@ -117,6 +137,21 @@ export function TenderSheet({
           setPicking(false)
         }}
         onClose={() => setPicking(false)}
+        onError={onError}
+      />
+    )
+  }
+
+  if (discounting && data.discounts) {
+    return (
+      <DiscountSheet
+        order={order}
+        discounts={data.discounts}
+        onDone={(next) => {
+          changed(next)
+          setDiscounting(false)
+        }}
+        onClose={() => setDiscounting(false)}
         onError={onError}
       />
     )
@@ -229,6 +264,48 @@ export function TenderSheet({
           <p className="rounded-lg bg-muted p-3 text-center text-sm" role="status">
             {lastPaid}
           </p>
+        )}
+
+        {step === 'choose' && data.discounts && (
+          <div className="flex flex-col gap-2 rounded-lg border p-3">
+            {order.discounts.map((d) => (
+              <div key={d.id} className="flex items-center justify-between gap-2 text-sm">
+                <span className="min-w-0 truncate">
+                  {d.label}
+                  {d.lineId && (
+                    <span className="text-muted-foreground">
+                      {' '}
+                      · {order.lines.find((l) => l.id === d.lineId)?.itemName}
+                    </span>
+                  )}
+                </span>
+                <span className="flex items-center gap-1">
+                  <span className="tabular-nums text-primary">
+                    −{money(d.amountMinor, currency)}
+                  </span>
+                  {d.source === 'MANUAL' && (
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label={`Remove ${d.label}`}
+                      disabled={busy}
+                      onClick={() => removeDiscount(d.id)}
+                    >
+                      <X />
+                    </Button>
+                  )}
+                </span>
+              </div>
+            ))}
+            <Button
+              variant="outline"
+              className="h-11"
+              disabled={busy || due <= 0}
+              onClick={() => setDiscounting(true)}
+            >
+              <Percent /> Discount
+            </Button>
+          </div>
         )}
 
         {step === 'choose' && data.invoices && onBuyer && (

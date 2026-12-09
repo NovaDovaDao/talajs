@@ -18,6 +18,7 @@ import { decryptSecret, encryptSecret } from '../lib/crypto.js'
 import { zip } from '../lib/zip.js'
 import type { TenantContext, TenantTx } from '../types.js'
 import { audit } from './audit.js'
+import { allocate, storedDiscountSelect } from './discounts.js'
 
 /** What the fiscal flow needs outside a request (the queue consumer, the sweep). */
 export interface FiscalServices {
@@ -397,11 +398,12 @@ async function saleOf(tx: Db, orderId: string, taxProfileId: string | null): Pro
       store: { select: { id: true, name: true, fiscal: true } },
       terminal: { select: { id: true, code: true, fiscal: true } },
       customer: { select: { name: true, email: true, phone: true } },
-      discounts: { where: { removedAt: null }, select: { lineId: true, amountMinor: true } },
+      discounts: { where: { removedAt: null }, select: storedDiscountSelect },
       lines: {
         orderBy: [{ addedAt: 'asc' }, { id: 'asc' }],
         select: {
           id: true,
+          lineTotalMinor: true,
           itemName: true,
           variantName: true,
           quantity: true,
@@ -425,10 +427,7 @@ async function saleOf(tx: Db, orderId: string, taxProfileId: string | null): Pro
       },
     },
   })
-  const discounted = new Map<string, number>()
-  for (const d of order.discounts) {
-    discounted.set(d.lineId, (discounted.get(d.lineId) ?? 0) + d.amountMinor)
-  }
+  const discounted = allocate(order.lines, order.discounts).byLine
   const priced = priceOrder({
     currency: order.currency,
     pricesIncludeTax: order.pricesIncludeTax,
