@@ -40,6 +40,7 @@ import {
   Coffee,
   FileCheck2,
   Gauge,
+  Gift,
   History,
   IdCard,
   LayoutGrid,
@@ -118,6 +119,7 @@ const NAV: { label: string; items: NavItem[] }[] = [
       { to: 'proposals', label: 'Assistant changes', icon: Sparkles, role: 'STAFF' },
       { to: 'activity', label: 'Activity', icon: History, role: 'MANAGER' },
       { to: 'payments', label: 'Payments', icon: Wallet, role: 'MANAGER' },
+      { to: 'promotions', label: 'Promotions', icon: Gift, role: 'STAFF' },
       {
         to: 'tax-documents',
         label: 'Tax documents',

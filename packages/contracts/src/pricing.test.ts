@@ -10,7 +10,13 @@ describe('priceOrder (tax added on top)', () => {
       pricesIncludeTax: false,
       lines: [{ ...latte, quantity: 2, modifierDeltasMinor: [75, 50] }], // oat + extra shot
     })
-    expect(r.lines[0]).toEqual({ unitTotalMinor: 575, lineTotalMinor: 1150, taxMinor: 95 })
+    expect(r.lines[0]).toEqual({
+      unitTotalMinor: 575,
+      lineTotalMinor: 1150,
+      discountMinor: 0,
+      amountMinor: 1150,
+      taxMinor: 95,
+    })
     expect(r.subtotalMinor).toBe(1150)
     expect(r.taxMinor).toBe(95) // 94.875 → 95
     expect(r.totalMinor).toBe(1245)
@@ -93,6 +99,45 @@ describe('priceOrder (tax-inclusive prices)', () => {
   })
 })
 
+describe('discounts', () => {
+  it('takes discounts off before tax, capped at the line', () => {
+    const r = priceOrder({
+      currency: 'USD',
+      pricesIncludeTax: false,
+      lines: [
+        { ...latte, quantity: 2, discountMinor: 450 }, // one latte free
+        { unitPriceMinor: 300, quantity: 1, taxRateBps: 825, discountMinor: 999 }, // capped
+        { ...latte, voided: true, discountMinor: 450 }, // voided: nothing to discount
+      ],
+    })
+    expect(r.lines.map((l) => [l.discountMinor, l.amountMinor])).toEqual([
+      [450, 450],
+      [300, 0],
+      [0, 0],
+    ])
+    expect(r.discountMinor).toBe(750)
+    expect(r.subtotalMinor).toBe(450)
+    expect(r.taxMinor).toBe(37)
+    expect(r.lines.map((l) => l.taxMinor)).toEqual([37, 0, 0])
+    expect(r.totalMinor).toBe(487)
+  })
+
+  it('reduces the tax inside gross prices', () => {
+    // Espresso $2.00 free, croissant $3.00, 13% IVA included: tax only on the $3.00.
+    const r = priceOrder({
+      currency: 'USD',
+      pricesIncludeTax: true,
+      lines: [
+        { unitPriceMinor: 200, quantity: 1, taxRateBps: 1300, discountMinor: 200 },
+        { unitPriceMinor: 300, quantity: 1, taxRateBps: 1300 },
+      ],
+    })
+    expect(r.totalMinor).toBe(300)
+    expect(r.taxMinor).toBe(35) // 300 × 13/113 = 34.51
+    expect(r.lines.map((l) => l.taxMinor)).toEqual([0, 35])
+  })
+})
+
 describe('invariants', () => {
   it('subtotal + tax === total for many random orders', () => {
     let seed = 42
@@ -110,6 +155,7 @@ describe('invariants', () => {
           modifierDeltasMinor: [rand(200)],
           taxRateBps: [0, 500, 825, 1000, 2000][rand(5)] ?? 0,
           voided: rand(10) === 0,
+          discountMinor: rand(4) === 0 ? rand(3000) : 0,
         })),
       }
       const r = priceOrder(input)
@@ -120,8 +166,13 @@ describe('invariants', () => {
         if (input.lines[i]?.voided) expect(l.taxMinor).toBe(0)
         expect(l.taxMinor).toBeGreaterThanOrEqual(0)
       }
+      for (const l of r.lines) {
+        expect(l.discountMinor).toBeLessThanOrEqual(l.lineTotalMinor)
+        expect(l.amountMinor).toBe(l.lineTotalMinor - l.discountMinor)
+      }
+      expect(r.discountMinor).toBe(r.lines.reduce((s, l) => s + l.discountMinor, 0))
       if (input.pricesIncludeTax) {
-        expect(r.totalMinor).toBe(r.lines.reduce((s, l) => s + l.lineTotalMinor, 0))
+        expect(r.totalMinor).toBe(r.lines.reduce((s, l) => s + l.amountMinor, 0))
       }
     }
   })

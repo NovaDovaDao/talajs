@@ -60,6 +60,8 @@ export const OrderLine = z
     modifiersTotalMinor: z.number().int(),
     /** `(unitPrice + modifiers) × quantity`. Kept on voided lines, which count as zero. */
     lineTotalMinor: z.number().int(),
+    /** Discounts on the line (see the order's `discounts`); 0 on voided lines. */
+    discountMinor: z.number().int(),
     note: z.string().nullable(),
     modifiers: z.array(OrderLineModifier),
     addedAt: Timestamp,
@@ -70,6 +72,29 @@ export const OrderLine = z
   })
   .meta({ id: 'OrderLine' })
 export type OrderLine = z.infer<typeof OrderLine>
+
+export const DiscountSource = z.enum(['PROMOTION', 'MANUAL'])
+export type DiscountSource = z.infer<typeof DiscountSource>
+
+/** A discount applied to an order line (docs/design/promotions.md). */
+export const OrderDiscount = z
+  .object({
+    id: Id,
+    lineId: Id,
+    source: DiscountSource,
+    promotionId: Id.nullable(),
+    /** The payment it depends on: it comes off if that payment doesn't go through. */
+    paymentId: Id.nullable(),
+    /** The promotion's name when it was applied, or the reason for a manual discount. */
+    label: z.string(),
+    amountMinor: z.number().int(),
+    /** The line was added by this discount (a free item), and goes with it. */
+    addedLine: z.boolean(),
+    appliedBy: z.string(),
+    createdAt: Timestamp,
+  })
+  .meta({ id: 'OrderDiscount' })
+export type OrderDiscount = z.infer<typeof OrderDiscount>
 
 export const Payment = z
   .object({
@@ -147,8 +172,9 @@ const orderFields = {
   pricesIncludeTax: z.boolean(),
   /** A business invoice's buyer (tax details); null for a consumer sale. */
   taxProfileId: Id.nullable(),
-  /** Net of tax; `subtotalMinor + taxMinor === totalMinor`. */
+  /** Net of tax, after discounts; `subtotalMinor + taxMinor === totalMinor`. */
   subtotalMinor: z.number().int(),
+  /** Discounts on the lines, in the same terms as prices; already taken off the total. */
   discountMinor: z.number().int(),
   taxMinor: z.number().int(),
   totalMinor: z.number().int(),
@@ -182,6 +208,8 @@ export const Order = z
     lines: z.array(OrderLine),
     payments: z.array(Payment),
     refunds: z.array(Refund),
+    /** Discounts in effect, by line. */
+    discounts: z.array(OrderDiscount),
     /** The sale's current tax document, when the business issues them. */
     fiscal: FiscalDocument.nullable(),
   })

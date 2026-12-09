@@ -177,6 +177,11 @@ async function sendReceipt<E>(
           quantity: true,
           lineTotalMinor: true,
           modifiers: { select: { name: true }, orderBy: { id: 'asc' } },
+          discounts: {
+            where: { removedAt: null },
+            select: { label: true, amountMinor: true },
+            orderBy: { id: 'asc' },
+          },
         },
       },
       payments: {
@@ -208,6 +213,15 @@ async function sendReceipt<E>(
     timezone: store.timezone,
     order: {
       ...rest,
+      lines: rest.lines.map(({ discounts, ...l }) => {
+        const discountMinor = Math.min(
+          discounts.reduce((sum, d) => sum + d.amountMinor, 0),
+          l.lineTotalMinor,
+        )
+        return discountMinor > 0
+          ? { ...l, discountMinor, discountLabel: discounts.map((d) => d.label).join(', ') }
+          : l
+      }),
       payments: rest.payments.map(({ provider, paymentType, ...p }) => ({
         ...p,
         label: receiptLabel(p.method, provider, paymentType?.name ?? null),

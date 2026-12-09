@@ -16,6 +16,7 @@ import {
   numberInWords,
   readCertificate,
   type Sale,
+  type SaleLine,
   signDocument,
   taxCreditInvoice,
   verifyDocument,
@@ -271,6 +272,94 @@ describe('tax-credit invoice (03)', () => {
     })
     // Hacienda checks IVA against 13% of the taxed sales within a cent.
     expect(Math.abs(doc.resumen.totalGravada * 0.13 - 0.35)).toBeLessThanOrEqual(0.01)
+  })
+})
+
+describe('discounts', () => {
+  // A free espresso ($2.00, a promotion) and a $3.00 croissant, IVA inside: tax only on $3.00.
+  const discounted: Sale = {
+    ...sale,
+    lines: [
+      {
+        description: 'Espresso',
+        quantity: 1,
+        grossMinor: 0,
+        discountMinor: 200,
+        taxMinor: 0,
+        taxRateBps: 1300,
+        itemType: 1,
+        unit: 59,
+      },
+      {
+        description: 'Croissant',
+        quantity: 1,
+        grossMinor: 300,
+        taxMinor: 35,
+        taxRateBps: 1300,
+        itemType: 1,
+        unit: 59,
+      },
+    ],
+    payments: [{ code: '01', amountMinor: 300 }],
+  }
+
+  it('shows the price before the discount and the discount per line (01)', () => {
+    const doc = consumerInvoice(header('01'), discounted)
+    expect(valid(feSchema, doc)).toEqual([])
+    expect(doc.cuerpoDocumento[0]).toMatchObject({
+      precioUni: 2,
+      montoDescu: 2,
+      ventaGravada: 0,
+      ivaItem: 0,
+    })
+    expect(doc.cuerpoDocumento[1]).toMatchObject({ precioUni: 3, montoDescu: 0, ventaGravada: 3 })
+    expect(doc.resumen).toMatchObject({
+      totalGravada: 3,
+      totalDescu: 2,
+      descuGravada: 0,
+      subTotal: 3,
+      totalIva: 0.35,
+      totalPagar: 3,
+    })
+  })
+
+  it('takes IVA out of the price and the discount alike (03)', () => {
+    const doc = taxCreditInvoice(header('03'), discounted, {
+      nit: '06140101001010',
+      nrc: '7654321',
+      nombre: 'EMPRESA COMPRADORA, S.A.',
+      nombreComercial: null,
+      codActividad: '62010',
+      descActividad: 'Programación informática',
+      direccion: { departamento: '06', municipio: '23', distrito: '14', complemento: 'Centro' },
+      telefono: null,
+      correo: null,
+    })
+    expect(valid(ccfV4, doc)).toEqual([])
+    const [espresso] = doc.cuerpoDocumento
+    expect(espresso?.precioUni).toBeCloseTo(2 / 1.13, 8)
+    expect(espresso?.ventaGravada).toBe(0)
+    expect(espresso?.montoDescu).toBe(espresso?.precioUni)
+    expect(doc.resumen).toMatchObject({ totalGravada: 2.65, totalPagar: 3 })
+    expect(doc.resumen.totalDescu).toBeCloseTo(1.77, 2)
+  })
+
+  it('splits a partial discount the same way', () => {
+    // Two coffees at $1.00, one free: $1.00 paid.
+    const doc = consumerInvoice(header('01'), {
+      ...sale,
+      lines: [
+        { ...(sale.lines[0] as SaleLine), grossMinor: 100, discountMinor: 100, taxMinor: 12 },
+      ],
+      payments: [{ code: '01', amountMinor: 100 }],
+    })
+    expect(valid(feSchema, doc)).toEqual([])
+    expect(doc.cuerpoDocumento[0]).toMatchObject({
+      cantidad: 2,
+      precioUni: 1,
+      montoDescu: 1,
+      ventaGravada: 1,
+    })
   })
 })
 

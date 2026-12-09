@@ -1,4 +1,4 @@
-import type { Order, PaymentModule } from '@talajs/contracts'
+import type { Order, PaymentModule, PaymentPreview } from '@talajs/contracts'
 import { uuidv7 } from '@talajs/contracts'
 import { Button } from '@talajs/ui/components/button'
 import {
@@ -13,7 +13,7 @@ import { Field, FieldDescription, FieldLabel } from '@talajs/ui/components/field
 import { Input } from '@talajs/ui/components/input'
 import { QrCode } from '@talajs/ui/components/qr-code'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { CheckCircle2, Copy, Loader2 } from 'lucide-react'
+import { CheckCircle2, Copy, Gift, Loader2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { MoneyInput } from '@/components/money-input'
@@ -60,6 +60,25 @@ export function CheckoutDialog({
     refetchIntervalInBackground: true,
   })
   const payment = live.data?.payments.find((p) => p.id === paymentId)
+
+  // Promotions for paying this way ("a free espresso with USDC"), shown before the customer pays.
+  // They apply when the whole balance is paid this way; the server takes the reduced balance.
+  const preview = useQuery({
+    queryKey: ['t', tenant.tenantId, 'payment-preview', order.id, order.version, module.provider],
+    queryFn: () =>
+      api.post<PaymentPreview>(tenant.path(`/orders/${order.id}/payment-preview`), {
+        method: module.methods[0],
+        provider: module.provider,
+      }),
+    enabled: paymentId === null,
+  })
+  const offers = preview.data?.promotions ?? []
+  const withOffers = offers.length > 0 ? (preview.data?.balanceDueMinor ?? due) : due
+  const edited = useRef(false)
+  useEffect(() => {
+    if (!edited.current && offers.length > 0) setAmount(withOffers)
+  }, [offers.length, withOffers])
+  const applied = live.data?.discounts.filter((d) => d.paymentId === paymentId) ?? []
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
     if (!paymentId) return
@@ -135,20 +154,46 @@ export function CheckoutDialog({
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{module.label}</DialogTitle>
-          <DialogDescription>Balance due {money(due, order.currency)}</DialogDescription>
+          <DialogDescription>Balance due {money(withOffers, order.currency)}</DialogDescription>
         </DialogHeader>
 
         {!paymentId ? (
           <div className="flex flex-col gap-4">
+            {offers.length > 0 && (
+              <div className="flex gap-3 rounded-md border border-primary/30 bg-primary/5 p-3 text-sm">
+                <Gift className="mt-0.5 size-4 shrink-0 text-primary" />
+                <div>
+                  {offers.map((o) => (
+                    <p key={o.id} className="font-medium">
+                      {o.name}
+                      <span className="text-muted-foreground">
+                        {' '}
+                        · −{money(o.discountMinor, order.currency)}
+                      </span>
+                    </p>
+                  ))}
+                  <p className="text-muted-foreground">
+                    When the whole balance is paid with {module.label}.
+                    {withOffers < due && ` Was ${money(due, order.currency)}.`}
+                  </p>
+                </div>
+              </div>
+            )}
             <Field>
               <FieldLabel htmlFor="co-amount">Towards the bill</FieldLabel>
               <MoneyInput
                 id="co-amount"
                 value={amount}
-                onChange={setAmount}
+                onChange={(v) => {
+                  edited.current = true
+                  setAmount(v)
+                }}
                 currency={order.currency}
               />
-              <FieldDescription>Less than the balance for a split payment.</FieldDescription>
+              <FieldDescription>
+                Less than the balance for a split payment
+                {offers.length > 0 ? ', without the promotion' : ''}.
+              </FieldDescription>
             </Field>
             <Field>
               <FieldLabel htmlFor="co-tip">Tip</FieldLabel>
@@ -169,8 +214,17 @@ export function CheckoutDialog({
         ) : url ? (
           <div className="flex flex-col items-center gap-3">
             <p className="font-heading text-2xl font-semibold">
-              {money((amount ?? 0) + (tip ?? 0), order.currency)}
+              {money(
+                payment ? payment.amountMinor + payment.tipMinor : (amount ?? 0) + (tip ?? 0),
+                order.currency,
+              )}
             </p>
+            {applied.length > 0 && (
+              <p className="flex items-center gap-1.5 text-sm text-primary">
+                <Gift className="size-4" />
+                Includes {[...new Set(applied.map((d) => d.label))].join(', ')}
+              </p>
+            )}
             <QrCode value={url} />
             <p className="text-center text-sm text-muted-foreground">
               {module.checkoutHint ?? 'Ask the customer to scan this with their phone.'}

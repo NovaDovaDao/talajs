@@ -437,6 +437,14 @@ export function OrderDetail() {
                       {l.voidedAt && (
                         <div className="text-xs no-underline">Voided: {l.voidReason}</div>
                       )}
+                      {l.discountMinor > 0 && (
+                        <div className="text-xs text-primary">
+                          {order.discounts
+                            .filter((d) => d.lineId === l.id)
+                            .map((d) => d.label)
+                            .join(', ')}
+                        </div>
+                      )}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">{l.quantity}</TableCell>
                     <TableCell className="text-right tabular-nums">
@@ -444,6 +452,9 @@ export function OrderDetail() {
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
                       {money(l.lineTotalMinor, cur)}
+                      {l.discountMinor > 0 && (
+                        <div className="text-xs text-primary">−{money(l.discountMinor, cur)}</div>
+                      )}
                     </TableCell>
                     <TableCell className="text-right">
                       {open && !l.voidedAt && (
@@ -472,6 +483,15 @@ export function OrderDetail() {
                 ))}
               </TableBody>
               <TableFooter>
+                {order.discountMinor > 0 && (
+                  <TableRow>
+                    <TableCell colSpan={3}>Discounts</TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      −{money(order.discountMinor, cur)}
+                    </TableCell>
+                    <TableCell />
+                  </TableRow>
+                )}
                 <TableRow>
                   <TableCell colSpan={3}>
                     Subtotal{order.pricesIncludeTax && ' (before tax)'}

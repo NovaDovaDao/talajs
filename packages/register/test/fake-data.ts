@@ -172,6 +172,7 @@ export function fakeData(
         taxRateBps: rate(found.item.taxRateId),
         modifiersTotalMinor: 0,
         lineTotalMinor: 0,
+        discountMinor: 0,
         note: l.note ?? null,
         modifiers: l.modifierIds.map((mid) => {
           const m = modifiers.get(mid)
@@ -252,6 +253,7 @@ export function fakeData(
         lines: toLines(input.lines),
         payments: [],
         refunds: [],
+        discounts: [],
         fiscal: null,
       } as unknown as Order
       return save(reprice(o))

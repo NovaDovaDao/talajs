@@ -42,6 +42,7 @@ interface Dte {
     cantidad: number
     descripcion: string
     precioUni: number
+    montoDescu?: number
     ventaExenta: number
     ventaGravada: number
   }[]
@@ -50,6 +51,7 @@ interface Dte {
     totalGravada: number
     subTotal?: number
     subTotalVentas?: number
+    totalDescu?: number
     totalIva?: number
     tributos?: { codigo: string; valor: number }[] | null
     totalPagar: number
@@ -104,8 +106,14 @@ export async function representation(
 
   const text = (s: string, x: number, size = 9, font = regular, color = rgb(0, 0, 0)) =>
     page.drawText(safe(s), { x, y, size, font, color })
-  const right = (s: string, xRight: number, size = 9, font = regular) =>
-    page.drawText(safe(s), { x: xRight - font.widthOfTextAtSize(safe(s), size), y, size, font })
+  const right = (s: string, xRight: number, size = 9, font = regular, color = rgb(0, 0, 0)) =>
+    page.drawText(safe(s), {
+      x: xRight - font.widthOfTextAtSize(safe(s), size),
+      y,
+      size,
+      font,
+      color,
+    })
 
   // Heading and identity, QR code on the right.
   text('DOCUMENTO TRIBUTARIO ELECTRÓNICO', margin, 10, bold, grey)
@@ -216,6 +224,11 @@ export async function representation(
       text(part, cols.desc, 8.5)
       if (i < desc.length - 1) y -= 10.5
     }
+    if (line.montoDescu) {
+      y -= 10.5
+      text('Descuento', cols.desc, 8, regular, grey)
+      right(`-${money(line.montoDescu)}`, cols.price + 60, 8, regular, grey)
+    }
     y -= 13
     if (y < 140) break // one page: very long sales are summarised by their totals
   }
@@ -235,6 +248,7 @@ export async function representation(
     right(money(value), margin + width, 9, strong ? bold : regular)
     y -= 13
   }
+  if (s.totalDescu) total('Descuentos (ya restados)', s.totalDescu)
   if (s.totalExenta) total('Ventas exentas', s.totalExenta)
   total(id.tipoDte === '01' ? 'Ventas gravadas (IVA incluido)' : 'Ventas gravadas', s.totalGravada)
   if (iva) total(id.tipoDte === '01' ? 'IVA incluido' : 'IVA 13%', iva)

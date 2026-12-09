@@ -86,8 +86,10 @@ export interface Consumer {
 export interface SaleLine {
   description: string
   quantity: number
-  /** What the customer pays for the line, tax included. */
+  /** What the customer pays for the line, tax included, after its discount. */
   grossMinor: number
+  /** The line's discount, tax included: its price before it is `grossMinor + discountMinor`. */
+  discountMinor?: number
   /** The line's share of the order's tax. */
   taxMinor: number
   /** 1300 for IVA 13%; 0 for exempt. */
@@ -210,6 +212,26 @@ function issuerSection(issuer: Issuer, pos: PointOfSale) {
   }
 }
 
+/**
+ * A line's unit price before its discount, what it sells for after it (`venta`), and the
+ * discount (`montoDescu`), so that `precioUni × cantidad − montoDescu = venta`. `net`: the
+ * document's prices exclude IVA (tax-credit invoices, notes). Without a discount it's exactly
+ * the price × quantity, as before discounts existed.
+ */
+function lineAmounts(l: SaleLine, net: boolean) {
+  const discount = l.discountMinor ?? 0
+  const sold = usd(net ? l.grossMinor - l.taxMinor : l.grossMinor)
+  if (discount <= 0) {
+    const precioUni = r8(sold / l.quantity)
+    return { precioUni, venta: r8(precioUni * l.quantity), montoDescu: 0 }
+  }
+  const listGross = usd(l.grossMinor + discount)
+  const list = net && l.taxRateBps === IVA_BPS ? listGross / (1 + IVA_BPS / 10_000) : listGross
+  const precioUni = r8(list / l.quantity)
+  const venta = r8(sold)
+  return { precioUni, venta, montoDescu: Math.max(0, r8(precioUni * l.quantity - venta)) }
+}
+
 function checkLines(lines: SaleLine[]) {
   if (lines.length === 0) throw new DocumentError('A document needs at least one line')
   if (lines.length > 2000) throw new DocumentError('A document can have at most 2000 lines')
@@ -221,6 +243,7 @@ function checkLines(lines: SaleLine[]) {
     }
     if (l.taxRateBps === 0 && l.taxMinor !== 0) throw new DocumentError('Exempt lines carry no tax')
     if (!(l.quantity > 0)) throw new DocumentError('Line quantities must be positive')
+    if ((l.discountMinor ?? 0) < 0) throw new DocumentError('Discounts cannot be negative')
   }
 }
 
@@ -243,8 +266,7 @@ function payments(sale: Sale, totalPagar: number) {
 export function consumerInvoice(header: Header, sale: Sale, consumer: Consumer | null = null) {
   checkLines(sale.lines)
   const body = sale.lines.map((l, i) => {
-    const precioUni = r8(usd(l.grossMinor) / l.quantity)
-    const amount = r8(precioUni * l.quantity)
+    const { precioUni, venta: amount, montoDescu } = lineAmounts(l, false)
     const taxed = l.taxRateBps === IVA_BPS
     return {
       numItem: i + 1,
@@ -256,7 +278,7 @@ export function consumerInvoice(header: Header, sale: Sale, consumer: Consumer |
       uniMedida: l.unit,
       descripcion: l.description.slice(0, 1500),
       precioUni,
-      montoDescu: 0,
+      montoDescu,
       ventaNoSuj: 0,
       ventaExenta: taxed ? 0 : amount,
       ventaGravada: taxed ? amount : 0,
@@ -302,7 +324,7 @@ export function consumerInvoice(header: Header, sale: Sale, consumer: Consumer |
       descuExenta: 0,
       descuGravada: 0,
       porcentajeDescuento: 0,
-      totalDescu: 0,
+      totalDescu: r2(body.reduce((s, l) => s + l.montoDescu, 0)),
       tributos: null,
       subTotal,
       ivaRete: 0,
@@ -326,8 +348,7 @@ export function taxCreditInvoice(header: Header, sale: Sale, buyer: Taxpayer) {
   checkLines(sale.lines)
   const body = sale.lines.map((l, i) => {
     const taxed = l.taxRateBps === IVA_BPS
-    const precioUni = r8(usd(l.grossMinor - l.taxMinor) / l.quantity)
-    const amount = r8(precioUni * l.quantity)
+    const { precioUni, venta: amount, montoDescu } = lineAmounts(l, true)
     return {
       numItem: i + 1,
       tipoItem: l.itemType,
@@ -338,7 +359,7 @@ export function taxCreditInvoice(header: Header, sale: Sale, buyer: Taxpayer) {
       cantidad: r8(l.quantity),
       uniMedida: l.unit,
       precioUni,
-      montoDescu: 0,
+      montoDescu,
       ventaNoSuj: 0,
       ventaExenta: taxed ? 0 : amount,
       ventaGravada: taxed ? amount : 0,
@@ -379,7 +400,7 @@ export function taxCreditInvoice(header: Header, sale: Sale, buyer: Taxpayer) {
       descuExenta: 0,
       descuGravada: 0,
       porcentajeDescuento: 0,
-      totalDescu: 0,
+      totalDescu: r2(body.reduce((s, l) => s + l.montoDescu, 0)),
       tributos: totalGravada > 0 ? [{ codigo: '20', descripcion: IVA_NAME, valor: iva }] : null,
       subTotal,
       ivaPerci: 0,
