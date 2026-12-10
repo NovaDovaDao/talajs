@@ -86,3 +86,108 @@ export const ModifierUsage = z
   })
   .meta({ id: 'ModifierUsage' })
 export type ModifierUsage = z.infer<typeof ModifierUsage>
+
+// ── closing the day ─────────────────────────────────────────────────────────
+
+export const CloseOutQuery = z.object({
+  storeId: Id,
+  /** The business day (the store's day cut-off applies), `YYYY-MM-DD`. */
+  date: LocalDate,
+})
+export type CloseOutQuery = z.infer<typeof CloseOutQuery>
+
+const ByActor = z.array(
+  z.object({
+    /** `user:…`, `staff:<id>`, `terminal:<id>`, … (the admin shows names). */
+    actor: z.string(),
+    count: z.number().int(),
+    amountMinor: z.number().int(),
+  }),
+)
+
+/**
+ * Everything for closing a business day at a store: what was sold and how it was paid, the cash
+ * that should be in the drawer, discounts and voids (by reason and by person), refunds, and tabs
+ * still open. Closing records the cash counted against what was expected.
+ */
+export const CloseOut = z
+  .object({
+    storeId: Id,
+    date: z.string(),
+    currency: z.string(),
+    /** The day's start and end (instants). */
+    startsAt: z.string(),
+    endsAt: z.string(),
+    /** The day is over (its end has passed). */
+    over: z.boolean(),
+    sales: z.object({
+      orders: z.number().int(),
+      /** Before discounts. */
+      grossMinor: z.number().int(),
+      discountMinor: z.number().int(),
+      taxMinor: z.number().int(),
+      totalMinor: z.number().int(),
+      tipMinor: z.number().int(),
+      /** Refunds made during the day, on any order from this store. */
+      refundedMinor: z.number().int(),
+    }),
+    payments: z.array(
+      z.object({
+        key: z.string(),
+        label: z.string(),
+        count: z.number().int(),
+        amountMinor: z.number().int(),
+        tipMinor: z.number().int(),
+      }),
+    ),
+    cash: z.object({
+      /** Cash taken for completed orders, tips included. */
+      takenMinor: z.number().int(),
+      /** Cash handed back as refunds. */
+      refundedMinor: z.number().int(),
+      /** What the day added to the drawer (not counting the float it started with). */
+      expectedMinor: z.number().int(),
+    }),
+    discounts: z.array(
+      z.object({
+        label: z.string(),
+        source: z.enum(['PROMOTION', 'MANUAL']),
+        count: z.number().int(),
+        amountMinor: z.number().int(),
+      }),
+    ),
+    /** Manual discounts by who gave them. */
+    discountsByStaff: ByActor,
+    voids: z.object({
+      orders: z.number().int(),
+      ordersMinor: z.number().int(),
+      lines: z.number().int(),
+      linesMinor: z.number().int(),
+      byStaff: ByActor,
+    }),
+    openTabs: z.object({ count: z.number().int(), balanceMinor: z.number().int() }),
+    /** Set once someone has closed the day. */
+    closed: z
+      .object({
+        at: z.string(),
+        by: z.string(),
+        countedCashMinor: z.number().int(),
+        /** Counted minus expected: negative is short. */
+        differenceMinor: z.number().int(),
+        note: z.string().nullable(),
+      })
+      .nullable(),
+  })
+  .meta({ id: 'CloseOut' })
+export type CloseOut = z.infer<typeof CloseOut>
+
+export const CloseDay = z
+  .object({
+    storeId: Id,
+    date: LocalDate,
+    /** The cash the day added to the drawer, as counted (the float taken out). */
+    countedCashMinor: z.number().int(),
+    note: z.string().trim().max(500).optional(),
+  })
+  .meta({ id: 'CloseDay' })
+export type CloseDay = z.infer<typeof CloseDay>

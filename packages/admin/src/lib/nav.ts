@@ -20,6 +20,7 @@ import {
   TriangleAlert,
   Users,
   UsersRound,
+  Vault,
   Wallet,
 } from 'lucide-react'
 import type { TenantSession } from './session'
@@ -132,6 +133,14 @@ export const NAV: NavGroup[] = [
   {
     label: 'Operate',
     items: [
+      {
+        to: 'close-out',
+        label: 'Close out',
+        icon: Vault,
+        role: 'MANAGER',
+        key: 'e',
+        keywords: 'end of day eod z report cash drawer count till reconcile',
+      },
       {
         to: 'inventory',
         label: 'Inventory',

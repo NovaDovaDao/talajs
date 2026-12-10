@@ -45,6 +45,7 @@ const ACTION: Record<string, string> = {
   'price_change.created': 'Set new prices',
   'price_change.applied': 'Prices changed',
   'price_change.canceled': 'Canceled a price change',
+  'day.closed': 'Closed the day',
 }
 
 const when = (iso: string) =>
