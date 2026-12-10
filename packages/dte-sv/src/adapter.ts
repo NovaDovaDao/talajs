@@ -456,6 +456,7 @@ export function dteSv(options: DteSvOptions = {}): FiscalAdapter {
         description: l.description,
         quantity: l.quantity,
         grossMinor: l.grossMinor,
+        discountMinor: l.discountMinor,
         taxMinor: l.taxMinor,
         taxRateBps: l.taxRateBps,
         itemType: c.itemType,

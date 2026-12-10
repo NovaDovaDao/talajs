@@ -21,6 +21,9 @@ export interface ReceiptData {
       quantity: number
       lineTotalMinor: number
       modifiers: { name: string }[]
+      /** Taken off the line (a promotion), and what to call it. */
+      discountMinor?: number
+      discountLabel?: string
     }[]
     /** `label`: how to name it, e.g. "Cash", "Card", "Wompi". */
     payments: { method: string; label?: string; amountMinor: number; tipMinor: number }[]
@@ -63,13 +66,19 @@ export function renderReceipt({
         timeZone: timezone,
       }).format(order.completedAt)
     : ''
-  const lines = order.lines.map((l) => {
+  const lines = order.lines.flatMap((l) => {
     const name = [l.itemName, l.variantName].filter(Boolean).join(' ')
     const mods = l.modifiers.map((m) => m.name).join(', ')
-    return {
+    const line = {
       label: `${l.quantity} × ${name}${mods ? ` (${mods})` : ''}`,
       amount: money(l.lineTotalMinor),
     }
+    return l.discountMinor
+      ? [
+          line,
+          { label: `  ${l.discountLabel ?? 'Discount'}`, amount: `−${money(l.discountMinor)}` },
+        ]
+      : [line]
   })
   const totals: [string, string][] = order.pricesIncludeTax
     ? [

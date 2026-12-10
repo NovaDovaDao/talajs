@@ -1,4 +1,5 @@
 import type { Order } from '@talajs/contracts'
+import { lineDiscountLabel } from '@talajs/contracts'
 import { Button } from '@talajs/ui/components/button'
 import { QrCode } from '@talajs/ui/components/qr-code'
 import { CheckCircle2 } from 'lucide-react'
@@ -49,7 +50,7 @@ export function ReceiptSheet({
           {order.lines
             .filter((l) => !l.voidedAt)
             .map((l) => (
-              <li key={l.id} className="flex gap-2">
+              <li key={l.id} className="flex flex-wrap gap-x-2">
                 <span className="w-6 text-right tabular-nums">{l.quantity}×</span>
                 <span className="min-w-0 flex-1">
                   {l.itemName}
@@ -62,6 +63,14 @@ export function ReceiptSheet({
                   )}
                 </span>
                 <span className="tabular-nums">{money(l.lineTotalMinor, c)}</span>
+                {l.discountMinor > 0 && (
+                  <span className="basis-full pl-8 text-primary">
+                    <span className="flex justify-between gap-2">
+                      <span>{lineDiscountLabel(order.discounts, l.id)}</span>
+                      <span className="tabular-nums">−{money(l.discountMinor, c)}</span>
+                    </span>
+                  </span>
+                )}
               </li>
             ))}
         </ul>

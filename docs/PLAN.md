@@ -325,6 +325,14 @@ Verified, in `examples/worker/test/spike-db.test.ts` (inside workerd, through a 
     - **Card payments on an external terminal** are recorded with `external: true` (provider `external`, an optional `reference`); refunds of them are recorded the same way. Card processors that Tala drives stay payment adapters.
     - **Phase 2:** `@talajs/pos`, a Tauri 2 app for Android tablets first, offline-first over the sync protocol. Its platform choices are researched and written down before building.
 15. **Customer display and Wompi (2026-12-01).** In three steps: (A) `@talajs/wompi`, a payment module, usable from the admin's register now; (B) a customer-facing display in `@talajs/register` behind a small channel interface (a second window over `BroadcastChannel` in the admin); (C) the POS app's LAN display server. Kept generic: card terminals are `CARD` (external), QR payments are checkouts with a provider; Wompi credentials are per business, encrypted; confirming a QR payment by hand is for managers, recorded as external and logged; a bank's static QR without an API is an uploaded image with cashier confirmation; the display URL carries a pairing key.
+16. **Promotions and discounts (2026-12-09).** Design: [`docs/design/promotions.md`](design/promotions.md). First promotion: a free espresso with any order paid in full in USDC.
+    - **One model for automatic promotions, codes and manual discounts.** Every discount is recorded per order line (`order_discount`), and tax is computed on what's left, so refunds, credit notes, DTE documents and reports work from lines.
+    - **One engine,** `planPromotions()` in `@talajs/contracts`, pure, shared by the API and registers. Conditions and rewards are typed JSON: new kinds need no migration, and a register that doesn't know one skips the promotion.
+    - **Payment promotions apply when the payment is created**, if that one payment covers the whole balance, and the payment is for the reduced balance. They come off if it's canceled, fails or expires. v1 conditions name a payment module (USDC, Wompi), whose checkout shows the reward first.
+    - **The reward never counts towards qualifying.** A free item is the variant at its price with a 100% discount (extras still charged), added if it isn't in the cart.
+    - **Manual discounts** (line or order, amount or percent, with a reason) are limited per business; above the limit a manager's PIN approves them, checked online. Order-wide discounts are shared over the lines so tax stays per line.
+    - **Promo codes** are entered online and stay on the order until removed. Their use limit counts open and completed orders, so a code can't be oversold.
+    - **Phases:** 0.9.0 the foundation, the USDC promotion, manual discounts and promo codes (the offline review queue waits for the POS app); next, automatic promotions that run on every reprice (happy hour, schedules) with promotions in the sync feed.
 11. **MCP server for merchants (2026-11-29).** A new, optional `@talajs/mcp` lets people manage their business from Claude (custom connectors) and other MCP clients, as themselves. Design: [`docs/design/mcp.md`](design/mcp.md).
     - **Sign-in:** OAuth 2.1 through `@talajs/auth`, on `@better-auth/oauth-provider`. No API keys.
     - **Scope of a connection:** each one is bound to one business and to the person's current role. Tools call the REST API in-process as the person, so there's no second permission system.
@@ -611,6 +619,13 @@ Things only the maintainer can do. Updated at each milestone; tick them off here
 - [ ] Hacienda asks for infrastructure in jurisdictions with extradition and legal-assistance treaties with El Salvador: check the database's region.
 - [ ] `@talajs/dte-sv` is a new package: first publish by hand, then its trusted publisher (RELEASING.md, "Adding a package").
 - [ ] Rotate the npm token in `~/.npmrc`: it was printed into a Claude session on 2026-12-03.
+
+**Promotions (0.9.0)**
+- [ ] After deploying: `tala-db migrate` (migrations `0014`, `0015` and `0016`).
+- [ ] Promotions → "Discounts at the register": set the staff limit (10% by default) and the reasons your staff pick from.
+- [ ] Ask the accountant to confirm how a free item is invoiced: the line at its price with a 100% `montoDescu` (consumer and tax-credit invoices). Then sell one in Hacienda's test environment and check it in the public lookup.
+- [ ] Promotions → New promotion: "Free espresso with USDC", paid with USDC, free item Espresso. Check the item has no required choices (it can't be given away otherwise).
+- [ ] Try it at the register: an order with a croissant, pay with USDC; the dialog shows the free espresso before the QR code.
 
 **Payment types (0.6.0)**
 - [ ] After deploying: `tala-db migrate` (migration `0008`). Every business gets "Card"; past card-terminal payments are filed under it.

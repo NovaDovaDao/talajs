@@ -239,8 +239,13 @@ export interface FiscalSale {
   lines: {
     description: string
     quantity: number
-    /** What the customer pays for the line, tax included. */
+    /** What the customer pays for the line, tax included, after its discount. */
     grossMinor: number
+    /**
+     * The line's discount (promotions), tax included like `grossMinor`: the line's price before
+     * the discount is `grossMinor + discountMinor`. 0 without one.
+     */
+    discountMinor: number
     /** The line's share of the order's tax. */
     taxMinor: number
     taxRateBps: number

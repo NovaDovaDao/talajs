@@ -5,6 +5,7 @@ import {
   type CreateOrder,
   type CreatePayment,
   type CreateRefund,
+  type DiscountRule,
   EXTERNAL_PROVIDER,
   priceOrder,
   safeMul,
@@ -27,9 +28,11 @@ import {
 import type { TenantContext, TenantTx } from '../types.js'
 import { assertStoreAccess } from './access.js'
 import { audit } from './audit.js'
+import { allocate, storedDiscountSelect } from './discounts.js'
 import { issueForOrder, orderDocument } from './fiscal.js'
 import { accountFor, moduleOf } from './payment-modules.js'
 import { paymentTypeFor } from './payment-types.js'
+import { applyPlan, planForPayment, removePaymentDiscounts } from './promotions.js'
 
 // ── errors ──────────────────────────────────────────────────────────────────
 
@@ -162,8 +165,30 @@ const refundSelect = {
   updatedAt: true,
 } satisfies Prisma.RefundSelect
 
+const discountSelect = {
+  id: true,
+  lineId: true,
+  source: true,
+  promotionId: true,
+  code: true,
+  paymentId: true,
+  label: true,
+  kind: true,
+  value: true,
+  amountMinor: true,
+  addedLine: true,
+  appliedBy: true,
+  approvedBy: true,
+  createdAt: true,
+} satisfies Prisma.OrderDiscountSelect
+
 const orderSelect = {
   ...headerSelect,
+  discounts: {
+    where: { removedAt: null },
+    select: discountSelect,
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+  },
   // In the order things happened: client ids aren't necessarily time-ordered.
   lines: { select: lineSelect, orderBy: [{ addedAt: 'asc' }, { id: 'asc' }] },
   payments: {
@@ -204,9 +229,15 @@ export async function loadOrder(
   if (!row) throw notFound('Order')
   assertStoreAccess(ctx, row.storeId)
   const order = withBalance(row)
+  const allocated = allocate(row.lines, row.discounts)
   return {
     fiscal: row.status === 'COMPLETED' ? await orderDocument(ctx, tx, id) : null,
     ...order,
+    lines: order.lines.map((l) => ({ ...l, discountMinor: allocated.byLine.get(l.id) ?? 0 })),
+    discounts: order.discounts.map((d) => ({
+      ...d,
+      amountMinor: allocated.amounts.get(d.id) ?? 0,
+    })),
     payments: order.payments.map(({ refunds, paymentType, ...p }) => ({
       ...p,
       label: paymentLabel(ctx, { ...p, paymentType }),
@@ -441,7 +472,12 @@ const modifierForSale = {
  * modifier choice must satisfy each group's min/max. A variant's or modifier's stock level is
  * only drawn down when it belongs to the order's store.
  */
-async function insertLines(ctx: TenantContext, tx: TenantTx, order: LockedOrder, lines: AddLine[]) {
+export async function insertLines(
+  ctx: TenantContext,
+  tx: TenantTx,
+  order: LockedOrder,
+  lines: AddLine[],
+) {
   const ids = lines.map((l) => l.id ?? uuidv7())
   if (new Set(ids).size !== ids.length) throw invalid('Line ids must be unique')
 
@@ -582,18 +618,31 @@ async function insertLines(ctx: TenantContext, tx: TenantTx, order: LockedOrder,
   await takeStock(ctx, tx, takes)
 }
 
-/** Recompute the order's totals from its lines with the shared pricing function. */
-export async function reprice(tx: TenantTx, order: LockedOrder) {
-  const lines = await tx.orderLine.findMany({
-    where: { orderId: order.id },
-    select: {
-      unitPriceMinor: true,
-      modifiersTotalMinor: true,
-      quantity: true,
-      taxRateBps: true,
-      voidedAt: true,
-    },
-  })
+/**
+ * Price the order's lines and discounts with the shared pricing function. `extra` adds fixed
+ * line discounts that aren't recorded yet (what a promotion would do), before the others.
+ */
+export async function priceLines(tx: TenantTx, order: LockedOrder, extra: DiscountRule[] = []) {
+  const [lines, discounts] = await Promise.all([
+    tx.orderLine.findMany({
+      where: { orderId: order.id },
+      select: {
+        id: true,
+        unitPriceMinor: true,
+        modifiersTotalMinor: true,
+        quantity: true,
+        taxRateBps: true,
+        lineTotalMinor: true,
+        voidedAt: true,
+      },
+    }),
+    tx.orderDiscount.findMany({
+      where: { orderId: order.id, removedAt: null },
+      select: storedDiscountSelect,
+    }),
+  ])
+  const allocated = allocate(lines, discounts, extra)
+  const byLine = allocated.byLine
   const priced = priceOrder({
     currency: order.currency,
     pricesIncludeTax: order.pricesIncludeTax,
@@ -603,12 +652,27 @@ export async function reprice(tx: TenantTx, order: LockedOrder) {
       quantity: l.quantity,
       taxRateBps: l.taxRateBps,
       voided: l.voidedAt !== null,
+      discountMinor: byLine.get(l.id) ?? 0,
     })),
   })
+  return { ...priced, discounts: allocated.amounts, stored: discounts }
+}
+
+/** Recompute the order's totals from its lines and discounts. */
+export async function reprice(tx: TenantTx, order: LockedOrder) {
+  const priced = await priceLines(tx, order)
+  // Percentages and order-wide discounts follow the lines; keep what each comes to current.
+  for (const d of priced.stored) {
+    const amountMinor = priced.discounts.get(d.id) ?? 0
+    if (amountMinor !== d.amountMinor) {
+      await tx.orderDiscount.update({ where: { id: d.id }, data: { amountMinor } })
+    }
+  }
   await tx.order.update({
     where: { id: order.id },
     data: {
       subtotalMinor: priced.subtotalMinor,
+      discountMinor: priced.discountMinor,
       taxMinor: priced.taxMinor,
       totalMinor: priced.totalMinor,
     },
@@ -991,16 +1055,19 @@ export async function recordByHand(
   }
   const paid = await closeAtProvider(ctx, paymentId)
   if (paid) return settlePayment(ctx, orderId, paymentId, paid)
+  // Promotions for paying this way stay: the customer did pay this way.
   await settlePayment(ctx, orderId, paymentId, {
     status: 'FAILED',
     failureReason: 'Confirmed by hand',
     canceled: true,
+    keepDiscounts: true,
   })
-  const { order } = await createPayment(
+  const recordedId = uuidv7()
+  await createPayment(
     ctx,
     orderId,
     {
-      id: uuidv7(),
+      id: recordedId,
       method: found.row.method,
       amountMinor: found.row.amountMinor,
       tipMinor: found.row.tipMinor,
@@ -1010,8 +1077,12 @@ export async function recordByHand(
     // Not the business's card terminal: it stays "Card (outside Tala)", with the reference.
     { defaultType: false },
   )
-  await ctx.db.$transaction((tx) =>
-    audit(tx, ctx.tenantId, {
+  await ctx.db.$transaction(async (tx) => {
+    await tx.orderDiscount.updateMany({
+      where: { paymentId, removedAt: null },
+      data: { paymentId: recordedId },
+    })
+    await audit(tx, ctx.tenantId, {
       actor: ctx.actor,
       action: 'payment.confirmed_by_hand',
       subjectType: 'payment',
@@ -1023,9 +1094,9 @@ export async function recordByHand(
         tipMinor: found.row.tipMinor,
         reference,
       },
-    }),
-  )
-  return order
+    })
+  })
+  return loadOrder(ctx, ctx.db, orderId)
 }
 
 /**
@@ -1036,10 +1107,10 @@ export async function settlePayment(
   ctx: TenantContext,
   orderId: string,
   paymentId: string,
-  result: ChargeResult & { canceled?: boolean },
+  result: ChargeResult & { canceled?: boolean; keepDiscounts?: boolean },
 ) {
   return ctx.db.$transaction(async (tx) => {
-    await lockOrder(ctx, tx, orderId, undefined, { requireOpen: false })
+    const locked = await lockOrder(ctx, tx, orderId, undefined, { requireOpen: false })
     const status = result.status === 'SUCCESS' ? 'SUCCESS' : result.canceled ? 'CANCELED' : 'FAILED'
     const changed = await tx.payment.updateMany({
       where: { id: paymentId, status: 'PENDING' },
@@ -1062,6 +1133,16 @@ export async function settlePayment(
           where: { id: orderId },
           data: { tipMinor: { increment: payment.tipMinor } },
         })
+      }
+      // Promotions for paying this way come off if it didn't go through.
+      if (status !== 'SUCCESS' && !result.keepDiscounts) {
+        await removePaymentDiscounts(
+          ctx,
+          tx,
+          locked,
+          paymentId,
+          status === 'CANCELED' ? 'Payment canceled' : 'Payment failed',
+        )
       }
       await emit(ctx, tx, status === 'SUCCESS' ? 'payment.succeeded' : 'payment.failed', orderId, {
         paymentId,
@@ -1161,11 +1242,21 @@ export async function createPayment(
     }
   }
 
+  const provider = adapter?.id ?? (external ? EXTERNAL_PROVIDER : null)
   const pending = await ctx.db.$transaction(async (tx) => {
     const locked = await lockOrder(ctx, tx, id, input.expectedVersion)
-    const { totalMinor } = await loadOrder(ctx, tx, id)
-    const dueMinor = Math.max(totalMinor - (await committedMinor(tx, id)), 0)
-    if (input.amountMinor > dueMinor) {
+    const committed = await committedMinor(tx, id)
+    // Promotions for paying this way apply when this one payment covers the whole balance; it's
+    // then for the reduced balance.
+    let plan =
+      committed === 0
+        ? await planForPayment(ctx, tx, locked, { method: input.method, provider })
+        : null
+    if (plan && input.amountMinor < plan.totalMinor) plan = null
+    const totalMinor = plan ? plan.totalMinor : (await loadOrder(ctx, tx, id)).totalMinor
+    const amountMinor = plan ? plan.totalMinor : input.amountMinor
+    const dueMinor = Math.max(totalMinor - committed, 0)
+    if (amountMinor > dueMinor) {
       throw invalid('The payment is more than the balance due', { balanceDueMinor: dueMinor })
     }
     await tx.payment.create({
@@ -1174,10 +1265,10 @@ export async function createPayment(
         tenantId: ctx.tenantId,
         orderId: id,
         method: input.method,
-        provider: adapter?.id ?? (external ? EXTERNAL_PROVIDER : null),
+        provider,
         terminalId: ctx.terminal?.id ?? null,
         status: adapter ? 'PENDING' : 'SUCCESS',
-        amountMinor: input.amountMinor,
+        amountMinor,
         tipMinor: input.tipMinor,
         currency: locked.currency,
         checkoutToken: checkout?.token ?? null,
@@ -1186,7 +1277,8 @@ export async function createPayment(
         paymentTypeId: type?.id ?? null,
       },
     })
-    if (adapter) return locked
+    if (plan) await applyPlan(ctx, tx, locked, plan, paymentId)
+    if (adapter) return { ...locked, amountMinor }
     if (input.tipMinor > 0) {
       await tx.order.update({ where: { id }, data: { tipMinor: { increment: input.tipMinor } } })
     }
@@ -1207,7 +1299,7 @@ export async function createPayment(
     orderId: id,
     paymentId,
     method: input.method,
-    amountMinor: input.amountMinor,
+    amountMinor: pending.amountMinor,
     tipMinor: input.tipMinor,
     currency: pending.currency,
     description: `Order ${described.number} · ${described.store.name}`,

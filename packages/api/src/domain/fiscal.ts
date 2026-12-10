@@ -1,4 +1,4 @@
-import { priceOrder, uuidv7 } from '@talajs/contracts'
+import { divRoundHalfUp, priceOrder, safeMul, uuidv7 } from '@talajs/contracts'
 import type { Prisma, TalaDb, TenantDb } from '@talajs/db'
 import { HttpError, notFound } from '../errors.js'
 import type {
@@ -18,6 +18,7 @@ import { decryptSecret, encryptSecret } from '../lib/crypto.js'
 import { zip } from '../lib/zip.js'
 import type { TenantContext, TenantTx } from '../types.js'
 import { audit } from './audit.js'
+import { allocate, storedDiscountSelect } from './discounts.js'
 
 /** What the fiscal flow needs outside a request (the queue consumer, the sweep). */
 export interface FiscalServices {
@@ -397,9 +398,12 @@ async function saleOf(tx: Db, orderId: string, taxProfileId: string | null): Pro
       store: { select: { id: true, name: true, fiscal: true } },
       terminal: { select: { id: true, code: true, fiscal: true } },
       customer: { select: { name: true, email: true, phone: true } },
+      discounts: { where: { removedAt: null }, select: storedDiscountSelect },
       lines: {
         orderBy: [{ addedAt: 'asc' }, { id: 'asc' }],
         select: {
+          id: true,
+          lineTotalMinor: true,
           itemName: true,
           variantName: true,
           quantity: true,
@@ -423,6 +427,7 @@ async function saleOf(tx: Db, orderId: string, taxProfileId: string | null): Pro
       },
     },
   })
+  const discounted = allocate(order.lines, order.discounts).byLine
   const priced = priceOrder({
     currency: order.currency,
     pricesIncludeTax: order.pricesIncludeTax,
@@ -432,6 +437,7 @@ async function saleOf(tx: Db, orderId: string, taxProfileId: string | null): Pro
       quantity: l.quantity,
       taxRateBps: l.taxRateBps,
       voided: l.voidedAt !== null,
+      discountMinor: discounted.get(l.id) ?? 0,
     })),
   })
   const profileId = taxProfileId ?? order.taxProfileId
@@ -470,7 +476,11 @@ async function saleOf(tx: Db, orderId: string, taxProfileId: string | null): Pro
         {
           description: mods ? `${name} (${mods})` : name,
           quantity: l.quantity,
-          grossMinor: order.pricesIncludeTax ? p.lineTotalMinor : p.lineTotalMinor + p.taxMinor,
+          grossMinor: order.pricesIncludeTax ? p.amountMinor : p.amountMinor + p.taxMinor,
+          // Tax included, like `grossMinor`: with net prices, the tax the discount saved is added.
+          discountMinor: order.pricesIncludeTax
+            ? p.discountMinor
+            : p.discountMinor + divRoundHalfUp(safeMul(p.discountMinor, l.taxRateBps), 10_000),
           taxMinor: p.taxMinor,
           taxRateBps: l.taxRateBps,
           sku: l.variant?.sku ?? null,

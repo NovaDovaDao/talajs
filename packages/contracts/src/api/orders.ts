@@ -60,6 +60,8 @@ export const OrderLine = z
     modifiersTotalMinor: z.number().int(),
     /** `(unitPrice + modifiers) × quantity`. Kept on voided lines, which count as zero. */
     lineTotalMinor: z.number().int(),
+    /** Discounts on the line (see the order's `discounts`); 0 on voided lines. */
+    discountMinor: z.number().int(),
     note: z.string().nullable(),
     modifiers: z.array(OrderLineModifier),
     addedAt: Timestamp,
@@ -70,6 +72,41 @@ export const OrderLine = z
   })
   .meta({ id: 'OrderLine' })
 export type OrderLine = z.infer<typeof OrderLine>
+
+export const DiscountSource = z.enum(['PROMOTION', 'MANUAL'])
+export type DiscountSource = z.infer<typeof DiscountSource>
+
+export const DiscountKind = z.enum(['AMOUNT', 'PERCENT'])
+export type DiscountKind = z.infer<typeof DiscountKind>
+
+/** A discount on an order line, or on the whole order (docs/design/promotions.md). */
+export const OrderDiscount = z
+  .object({
+    id: Id,
+    /** Null for the whole order: it's shared over the lines in proportion to their amounts. */
+    lineId: Id.nullable(),
+    source: DiscountSource,
+    promotionId: Id.nullable(),
+    /** The promo code as entered (in capitals), for discounts from a code. */
+    code: z.string().nullable(),
+    /** The payment it depends on: it comes off if that payment doesn't go through. */
+    paymentId: Id.nullable(),
+    /** The promotion's name when it was applied, or the reason for a manual discount. */
+    label: z.string(),
+    kind: DiscountKind,
+    /** Minor units for `AMOUNT`; basis points (1000 = 10%) for `PERCENT`. */
+    value: z.number().int(),
+    /** What it comes to now. */
+    amountMinor: z.number().int(),
+    /** The line was added by this discount (a free item), and goes with it. */
+    addedLine: z.boolean(),
+    appliedBy: z.string(),
+    /** Who approved it, when it was over the staff limit: `staff:<id>` of a manager. */
+    approvedBy: z.string().nullable(),
+    createdAt: Timestamp,
+  })
+  .meta({ id: 'OrderDiscount' })
+export type OrderDiscount = z.infer<typeof OrderDiscount>
 
 export const Payment = z
   .object({
@@ -147,8 +184,9 @@ const orderFields = {
   pricesIncludeTax: z.boolean(),
   /** A business invoice's buyer (tax details); null for a consumer sale. */
   taxProfileId: Id.nullable(),
-  /** Net of tax; `subtotalMinor + taxMinor === totalMinor`. */
+  /** Net of tax, after discounts; `subtotalMinor + taxMinor === totalMinor`. */
   subtotalMinor: z.number().int(),
+  /** Discounts on the lines, in the same terms as prices; already taken off the total. */
   discountMinor: z.number().int(),
   taxMinor: z.number().int(),
   totalMinor: z.number().int(),
@@ -182,6 +220,8 @@ export const Order = z
     lines: z.array(OrderLine),
     payments: z.array(Payment),
     refunds: z.array(Refund),
+    /** Discounts in effect, by line. */
+    discounts: z.array(OrderDiscount),
     /** The sale's current tax document, when the business issues them. */
     fiscal: FiscalDocument.nullable(),
   })
@@ -195,7 +235,7 @@ const LineNote = z.string().trim().min(1).max(500)
 const Reason = z.string().trim().min(1).max(500)
 const TabName = z.string().trim().min(1).max(100)
 /** Make the change only if the order is still at this version; otherwise 409 `version_conflict`. */
-const ExpectedVersion = z.number().int().min(1).optional()
+export const ExpectedVersion = z.number().int().min(1).optional()
 
 export const AddCatalogLine = z
   .strictObject({
@@ -344,6 +384,41 @@ export const CreateRefund = z
   })
   .meta({ id: 'CreateRefund' })
 export type CreateRefund = z.infer<typeof CreateRefund>
+
+/**
+ * Take an amount or a percentage off a line or the whole order, with a reason. Staff can go up to
+ * the business's limit (`staffDiscountLimitBps`); above it, a manager approves by entering their
+ * PIN at the register (`approvalPin`), or a manager or owner applies it themselves. Without
+ * approval the answer is 403 `approval_required`.
+ */
+export const AddDiscount = z
+  .object({
+    id: ClientId.optional(),
+    expectedVersion: ExpectedVersion,
+    /** A line on the order; omit for the whole order. */
+    lineId: Id.optional(),
+    kind: DiscountKind,
+    value: z.number().int().min(1),
+    reason: z.string().trim().min(1).max(100),
+    /** A manager's register PIN, when the discount is over the staff limit. */
+    approvalPin: z
+      .string()
+      .regex(/^\d{4,6}$/)
+      .optional(),
+  })
+  .refine((d) => d.kind !== 'PERCENT' || d.value <= 10_000, {
+    path: ['value'],
+    message: 'At most 100%',
+  })
+  .meta({ id: 'AddDiscount' })
+export type AddDiscount = z.infer<typeof AddDiscount>
+
+export const RemoveDiscount = z
+  .object({ expectedVersion: ExpectedVersion })
+  .meta({ id: 'RemoveDiscount' })
+export type RemoveDiscount = z.infer<typeof RemoveDiscount>
+
+export const OrderDiscountParams = z.object({ tenantId: Id, id: Id, discountId: Id })
 
 /** `number` sorts like `opened`: numbers are given in the order orders are opened. */
 export const OrderSort = z.enum(['opened', 'closed', 'number', 'total'])

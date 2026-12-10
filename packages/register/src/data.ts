@@ -73,6 +73,38 @@ export interface RegisterData {
   complete(order: Order, options?: { taxProfileId?: string }): Promise<Order>
   /** Present when the business issues tax documents: business invoices at checkout. */
   invoices?: BusinessInvoices
+  /** Present when the register can discount orders (online: the limit is checked there). */
+  discounts?: RegisterDiscounts
+}
+
+/** A manual discount as the register sends it. */
+export interface DiscountInput {
+  id: string
+  /** A line; omit for the whole order. */
+  lineId?: string
+  kind: 'AMOUNT' | 'PERCENT'
+  /** Minor units, or basis points (1000 = 10%). */
+  value: number
+  reason: string
+  /** A manager's PIN, when the discount is over the staff limit. */
+  approvalPin?: string
+}
+
+/**
+ * Manual discounts. Over the staff limit, `add` rejects with an error whose `code` is
+ * `approval_required`; the register then asks for a manager's PIN and tries again.
+ */
+export interface RegisterDiscounts {
+  /** Offered as one-tap reasons; any other can be typed. */
+  reasons: string[]
+  add(order: Order, input: DiscountInput): Promise<Order>
+  /** Takes a manual discount off, or a promo code (all of its discounts). */
+  remove(order: Order, discountId: string): Promise<Order>
+  /**
+   * Apply a promo code (online). Rejects with an `Error` whose message says why it doesn't
+   * apply. Absent: no code button.
+   */
+  applyCode?(order: Order, code: string): Promise<Order>
 }
 
 /** Buyers' tax details for business invoices (the business's tax-document adapter's fields). */

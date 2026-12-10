@@ -7,7 +7,9 @@ import { Currency, divRoundHalfUp, MinorUnits, NonNegativeMinorUnits, safeMul } 
  *
  * Rules:
  * - Amounts are integer minor units; one currency per order.
- * - A line's amount is `(unitPrice + Σ modifier deltas) × quantity`. Voided lines count as zero.
+ * - A line's total is `(unitPrice + Σ modifier deltas) × quantity`. Voided lines count as zero.
+ * - A line's discount (promotions, manual discounts) comes off its total, never below zero. Tax
+ *   is computed on what's left: the line's `amountMinor`.
  * - Tax is computed **per tax rate, per order**: line amounts are grouped by `taxRateBps`
  *   and each group is rounded once (half away from zero). This avoids per-line rounding drift.
  * - `pricesIncludeTax = false` (US-style): prices are net; tax is added on top.
@@ -27,6 +29,8 @@ export const PricingLineInput = z.object({
   modifierDeltasMinor: z.array(MinorUnits).default([]),
   taxRateBps: TaxRateBps.default(0),
   voided: z.boolean().default(false),
+  /** Taken off the line's total (capped at it), in the same terms as prices (gross or net). */
+  discountMinor: NonNegativeMinorUnits.default(0),
 })
 export type PricingLineInput = z.input<typeof PricingLineInput>
 
@@ -42,6 +46,10 @@ export interface PricedLine {
   unitTotalMinor: number
   /** `unitTotalMinor × quantity`, or 0 if voided. Gross when prices include tax, net otherwise. */
   lineTotalMinor: number
+  /** What's taken off the line, at most `lineTotalMinor`. */
+  discountMinor: number
+  /** `lineTotalMinor - discountMinor`: what the line is charged, and what its tax is on. */
+  amountMinor: number
   /** The line's share of the order's tax. Included in `lineTotalMinor` when prices include tax. */
   taxMinor: number
 }
@@ -58,7 +66,9 @@ export interface PricingResult {
   /** As given: tax is inside the total (show "includes tax") rather than added to it. */
   pricesIncludeTax: boolean
   lines: PricedLine[]
-  /** Net of tax. */
+  /** Σ line discounts, in the same terms as prices. Already taken off the subtotal and total. */
+  discountMinor: number
+  /** Net of tax, after discounts. */
   subtotalMinor: number
   taxMinor: number
   /** What the customer pays (before tips). */
@@ -74,9 +84,13 @@ export function priceOrder(input: PricingInput): PricingResult {
   const pricedLines: PricedLine[] = lines.map((line) => {
     const unitTotalMinor = line.modifierDeltasMinor.reduce((sum, d) => sum + d, line.unitPriceMinor)
     if (unitTotalMinor < 0) throw new RangeError('A line cannot have a negative unit total')
+    const lineTotalMinor = line.voided ? 0 : safeMul(unitTotalMinor, line.quantity)
+    const discountMinor = Math.min(line.discountMinor, lineTotalMinor)
     return {
       unitTotalMinor,
-      lineTotalMinor: line.voided ? 0 : safeMul(unitTotalMinor, line.quantity),
+      lineTotalMinor,
+      discountMinor,
+      amountMinor: lineTotalMinor - discountMinor,
       taxMinor: 0,
     }
   })
@@ -84,7 +98,7 @@ export function priceOrder(input: PricingInput): PricingResult {
   // Group line amounts by tax rate (stable order: ascending rate).
   const byRate = new Map<number, number>()
   lines.forEach((line, i) => {
-    const amount = pricedLines[i]?.lineTotalMinor ?? 0
+    const amount = pricedLines[i]?.amountMinor ?? 0
     byRate.set(line.taxRateBps, (byRate.get(line.taxRateBps) ?? 0) + amount)
   })
 
@@ -109,6 +123,7 @@ export function priceOrder(input: PricingInput): PricingResult {
     currency,
     pricesIncludeTax,
     lines: pricedLines,
+    discountMinor: pricedLines.reduce((s, l) => s + l.discountMinor, 0),
     subtotalMinor,
     taxMinor,
     totalMinor: subtotalMinor + taxMinor,
@@ -120,7 +135,7 @@ export function priceOrder(input: PricingInput): PricingResult {
 function spread(group: PricedLine[], taxMinor: number, base: number) {
   if (base === 0 || taxMinor === 0) return
   const shares = group.map((line, index) => {
-    const exact = safeMul(line.lineTotalMinor, taxMinor)
+    const exact = safeMul(line.amountMinor, taxMinor)
     const floor = Math.floor(exact / base)
     return { line, index, floor, remainder: exact - floor * base }
   })

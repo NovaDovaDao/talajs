@@ -92,8 +92,10 @@ Details: `packages/db/README.md`.
 
 - TypeScript strict with `noUncheckedIndexedAccess`. No `any`, no non-null `!` (Biome errors).
 - Biome formats: 2 spaces, single quotes, no semicolons, 100 columns. Don't hand-format.
-- Workspace imports resolve to source through the `@talajs/source` export condition; no build
-  needed between packages during development.
+- Tests (Vitest) resolve workspace imports to source through the `@talajs/source` export
+  condition. The Workers-facing packages (`api`, `auth`, `mcp`, `usdc`, `wompi`, `dte-sv`,
+  `examples/worker`) typecheck against their dependencies' built `dist/` instead, so after changing
+  `contracts`, `db` or `api`, run `pnpm build` (or build those packages) before typechecking.
 - User-facing copy is plain, short English sentences. Error messages tell the person what to do
   next (see `packages/usdc/src/index.ts` for the tone).
 - Tests next to the behaviour: API tests go through HTTP in `packages/api/test/*.test.ts`, using

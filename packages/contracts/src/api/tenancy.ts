@@ -24,6 +24,13 @@ export const Tenant = z
     maxShiftHours: z.number().int(),
     /** Managers may see pay rates and gross pay. */
     managersSeePay: z.boolean(),
+    /**
+     * The most a staff member can take off an order or line without a manager's approval, in
+     * basis points (1000 = 10%). Managers and owners have no limit.
+     */
+    staffDiscountLimitBps: z.number().int(),
+    /** Reasons offered for manual discounts ("Staff meal"); any other reason can be typed. */
+    discountReasons: z.array(z.string()),
     disabledAt: Timestamp.nullable(),
     createdAt: Timestamp,
     updatedAt: Timestamp,
@@ -58,6 +65,8 @@ export const UpdateTenant = z
     payPeriodAnchor: z.iso.date().optional(),
     maxShiftHours: z.number().int().min(1).max(48).optional(),
     managersSeePay: z.boolean().optional(),
+    staffDiscountLimitBps: z.number().int().min(0).max(10_000).optional(),
+    discountReasons: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
   })
   .meta({ id: 'UpdateTenant' })
 export type UpdateTenant = z.infer<typeof UpdateTenant>
@@ -292,6 +301,11 @@ export const AuditAction = z.enum([
   'fiscal_document.reissued',
   'fiscal_document.recorded',
   'fiscal_document.adjusted',
+  'promotion.created',
+  'promotion.updated',
+  'promotion.archived',
+  'discount.added',
+  'discount.removed',
 ])
 export type AuditAction = z.infer<typeof AuditAction>
 
