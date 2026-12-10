@@ -1,4 +1,3 @@
-import type { MemberRole } from '@talajs/contracts'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -22,6 +21,7 @@ import {
   SidebarGroupContent,
   SidebarGroupLabel,
   SidebarHeader,
+  SidebarInput,
   SidebarInset,
   SidebarMenu,
   SidebarMenuButton,
@@ -30,106 +30,34 @@ import {
   SidebarRail,
 } from '@talajs/ui/components/sidebar'
 import { useTheme } from '@talajs/ui/theme-provider'
+import { useQuery } from '@tanstack/react-query'
 import {
-  Boxes,
   Building2,
   Check,
+  ChevronRight,
   ChevronsUpDown,
   ClipboardList,
-  Clock,
-  Coffee,
-  FileCheck2,
-  Gauge,
-  Gift,
-  History,
-  IdCard,
-  LayoutGrid,
-  ListTree,
+  Keyboard,
   LogOut,
   Monitor,
   Moon,
-  Percent,
-  ReceiptText,
+  Search,
   ShieldCheck,
-  SlidersHorizontal,
-  Sparkles,
-  Store,
   Sun,
-  TriangleAlert,
   UserRound,
-  Users,
-  UsersRound,
-  Wallet,
 } from 'lucide-react'
 import { useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { useCounterMode } from '@/lib/counter-mode'
+import { type NavGroup, navMatches, visibleNav } from '@/lib/nav'
+import type { Page } from '@/lib/queries'
+import { useTenantKey } from '@/lib/queries'
 import { useFiscalAccount } from '@/lib/register-data'
 import { useApp, useTenant } from '@/lib/session'
-
-interface NavItem {
-  to: string
-  label: string
-  icon: typeof Gauge
-  role: MemberRole
-  /** Only for members with access to every store. */
-  allStores?: boolean
-  /** Only for people with a staff profile linked to their sign-in. */
-  linked?: boolean
-  /** Only where the deployment issues tax documents. */
-  fiscal?: boolean
-}
-
-const NAV: { label: string; items: NavItem[] }[] = [
-  {
-    label: 'Sell',
-    items: [
-      { to: '', label: 'Overview', icon: Gauge, role: 'STAFF' },
-      { to: 'register', label: 'Register', icon: Coffee, role: 'STAFF' },
-      { to: 'orders', label: 'Orders & tabs', icon: ReceiptText, role: 'STAFF' },
-      { to: 'customers', label: 'Customers', icon: UsersRound, role: 'STAFF' },
-      { to: 'my-hours', label: 'My hours', icon: Clock, role: 'STAFF', linked: true },
-    ],
-  },
-  {
-    label: 'Menu',
-    items: [
-      { to: 'items', label: 'Items', icon: LayoutGrid, role: 'STAFF' },
-      { to: 'categories', label: 'Categories', icon: ListTree, role: 'STAFF' },
-      { to: 'modifier-groups', label: 'Modifiers', icon: SlidersHorizontal, role: 'STAFF' },
-      { to: 'tax-rates', label: 'Tax rates', icon: Percent, role: 'STAFF' },
-    ],
-  },
-  {
-    label: 'Operate',
-    items: [
-      { to: 'inventory', label: 'Inventory', icon: Boxes, role: 'STAFF' },
-      { to: 'stores', label: 'Stores', icon: Store, role: 'STAFF' },
-      { to: 'terminals', label: 'Registers', icon: Monitor, role: 'MANAGER' },
-      {
-        to: 'review',
-        label: 'Review queue',
-        icon: TriangleAlert,
-        role: 'MANAGER',
-        allStores: true,
-      },
-      { to: 'members', label: 'Team', icon: Users, role: 'MANAGER' },
-      { to: 'staff', label: 'Staff', icon: IdCard, role: 'MANAGER' },
-      { to: 'timecards', label: 'Timecards', icon: ClipboardList, role: 'MANAGER' },
-      { to: 'proposals', label: 'Assistant changes', icon: Sparkles, role: 'STAFF' },
-      { to: 'activity', label: 'Activity', icon: History, role: 'MANAGER' },
-      { to: 'payments', label: 'Payments', icon: Wallet, role: 'MANAGER' },
-      { to: 'promotions', label: 'Promotions', icon: Gift, role: 'STAFF' },
-      {
-        to: 'tax-documents',
-        label: 'Tax documents',
-        icon: FileCheck2,
-        role: 'MANAGER',
-        fiscal: true,
-      },
-    ],
-  },
-]
+import { MOD, useShortcuts } from '@/lib/shortcuts'
+import { CommandPalette } from './command-palette'
+import { Kbd } from './kbd'
+import { ShortcutsDialog } from './shortcuts-dialog'
 
 function StoreSwitcher() {
   const { stores, storeId, setStoreId } = useTenant()
@@ -150,7 +78,7 @@ function StoreSwitcher() {
   )
 }
 
-function UserMenu() {
+function UserMenu({ onHelp }: { onHelp: () => void }) {
   const { auth } = useApp()
   const { displayName, role, tenantName, tenantId, memberships } = useTenant()
   const { setTheme } = useTheme()
@@ -170,6 +98,12 @@ function UserMenu() {
       <DropdownMenuContent side="top" align="start" className="w-56">
         <DropdownMenuItem onSelect={() => navigate(`/t/${tenantId}/account`)}>
           <UserRound /> Your account
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={onHelp}>
+          <Keyboard /> Keyboard shortcuts
+          <span className="ml-auto">
+            <Kbd>?</Kbd>
+          </span>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuLabel>Businesses</DropdownMenuLabel>
@@ -212,16 +146,165 @@ function UserMenu() {
   )
 }
 
+/** How many of a list there are, up to 99 ("99+"), refreshed every minute. */
+function useCount(path: string, query: Record<string, string | undefined>, enabled: boolean) {
+  const { api } = useApp()
+  const tenant = useTenant()
+  const key = useTenantKey()
+  const count = useQuery({
+    queryKey: key(path, 'count', query),
+    queryFn: () => api.get<Page<unknown>>(tenant.path(path), { ...query, limit: 99 }),
+    enabled,
+    refetchInterval: 60_000,
+  })
+  const n = count.data?.data.length ?? 0
+  if (n === 0) return null
+  return count.data?.nextCursor ? '99+' : String(n)
+}
+
+const COLLAPSED_KEY = 'tala-admin:nav-collapsed'
+
+/** Sidebar sections people closed, kept on this device. */
+function useCollapsed() {
+  const [collapsed, setCollapsed] = useState<string[]>(() => {
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '[]')
+      return Array.isArray(saved) ? saved.filter((x): x is string => typeof x === 'string') : []
+    } catch {
+      return []
+    }
+  })
+  const toggle = (label: string) => {
+    const next = collapsed.includes(label)
+      ? collapsed.filter((l) => l !== label)
+      : [...collapsed, label]
+    setCollapsed(next)
+    localStorage.setItem(COLLAPSED_KEY, JSON.stringify(next))
+  }
+  return [collapsed, toggle] as const
+}
+
+function SidebarNav({ nav }: { nav: NavGroup[] }) {
+  const tenant = useTenant()
+  const [filter, setFilter] = useState('')
+  const [collapsed, toggle] = useCollapsed()
+  const filtering = filter.trim() !== ''
+  const hasReview = nav.some((g) => g.items.some((i) => i.to === 'review'))
+  const badges: Record<string, string | null> = {
+    orders: useCount(
+      '/orders',
+      { status: 'OPEN', isTab: 'true', storeId: tenant.storeId ?? undefined },
+      true,
+    ),
+    review: useCount('/review-items', { status: 'OPEN' }, hasReview),
+  }
+  const groups = nav
+    .map((g) => ({ ...g, items: g.items.filter((i) => navMatches(i, filter)) }))
+    .filter((g) => g.items.length > 0)
+
+  return (
+    <>
+      <div className="px-2 group-data-[collapsible=icon]:hidden">
+        <SidebarInput
+          aria-label="Filter the menu"
+          placeholder="Filter the menu"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setFilter('')
+          }}
+        />
+      </div>
+      {groups.length === 0 && (
+        <p className="px-4 py-2 text-sm text-muted-foreground group-data-[collapsible=icon]:hidden">
+          No page called "{filter.trim()}".
+        </p>
+      )}
+      {groups.map((group) => {
+        // A filter opens every section; so does the icon-only sidebar, which has no headings.
+        const closed = !filtering && collapsed.includes(group.label)
+        return (
+          <SidebarGroup key={group.label} className="py-1">
+            <SidebarGroupLabel asChild>
+              <button
+                type="button"
+                aria-expanded={!closed}
+                className="flex w-full items-center gap-1 hover:text-sidebar-foreground"
+                onClick={() => toggle(group.label)}
+              >
+                {group.label}
+                <ChevronRight
+                  className={`ml-auto size-3.5 transition-transform ${closed ? '' : 'rotate-90'}`}
+                />
+              </button>
+            </SidebarGroupLabel>
+            <SidebarGroupContent
+              className={closed ? 'hidden group-data-[collapsible=icon]:block' : undefined}
+            >
+              <SidebarMenu>
+                {group.items.map((item) => (
+                  <SidebarMenuItem key={item.to}>
+                    <NavLink to={item.to} end={item.to === ''}>
+                      {({ isActive }) => (
+                        <SidebarMenuButton isActive={isActive} tooltip={item.label}>
+                          <item.icon />
+                          <span>{item.label}</span>
+                          {badges[item.to] && (
+                            <span
+                              className="ml-auto rounded-full bg-sidebar-accent px-1.5 text-xs font-medium tabular-nums"
+                              title={
+                                item.to === 'orders'
+                                  ? `${badges[item.to]} open tabs`
+                                  : `${badges[item.to]} to review`
+                              }
+                            >
+                              {badges[item.to]}
+                            </span>
+                          )}
+                        </SidebarMenuButton>
+                      )}
+                    </NavLink>
+                  </SidebarMenuItem>
+                ))}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        )
+      })}
+    </>
+  )
+}
+
 export function AppShell() {
   const tenant = useTenant()
   const fiscal = useFiscalAccount()
   const location = useLocation()
+  const navigate = useNavigate()
   const onRegister = /\/register\/?$/.test(location.pathname)
   const [counter] = useCounterMode()
   // The register opens with the sidebar collapsed, to give the items and the cart the room.
   const [open, setOpen] = useState(true)
   const [registerOpen, setRegisterOpen] = useState(false)
-  if (onRegister && counter) {
+  const [palette, setPalette] = useState(false)
+  const [help, setHelp] = useState(false)
+  const nav = visibleNav(tenant, fiscal !== null)
+  const locked = onRegister && counter
+
+  useShortcuts({
+    onPalette: () => !locked && setPalette((o) => !o),
+    onHelp: () => !locked && setHelp(true),
+    // Counter mode keeps the register on screen: no jumping away from it by keyboard.
+    goTo: locked
+      ? null
+      : (key) => {
+          const item = nav.flatMap((g) => g.items).find((i) => i.key === key)
+          if (!item) return false
+          navigate(`/t/${tenant.tenantId}/${item.to}`)
+          return true
+        },
+  })
+
+  if (locked) {
     return (
       <div className="h-svh bg-background">
         <Outlet />
@@ -244,45 +327,26 @@ export function AppShell() {
           <div className="group-data-[collapsible=icon]:hidden">
             <StoreSwitcher />
           </div>
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton tooltip={`Search (${MOD} K)`} onClick={() => setPalette(true)}>
+                <Search />
+                <span>Search</span>
+                <span className="ml-auto flex gap-0.5">
+                  <Kbd>{MOD}</Kbd>
+                  <Kbd>K</Kbd>
+                </span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
         </SidebarHeader>
         <SidebarContent>
-          {NAV.map((group) => {
-            const items = group.items.filter(
-              (i) =>
-                tenant.can(i.role) &&
-                (!i.allStores || tenant.storeIds.length === 0) &&
-                (!i.linked || tenant.staffProfileId !== null) &&
-                // Only where the deployment has a tax-document adapter (GET /fiscal isn't 404).
-                (!i.fiscal || fiscal !== null),
-            )
-            if (items.length === 0) return null
-            return (
-              <SidebarGroup key={group.label}>
-                <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
-                <SidebarGroupContent>
-                  <SidebarMenu>
-                    {items.map((item) => (
-                      <SidebarMenuItem key={item.to}>
-                        <NavLink to={item.to} end={item.to === ''}>
-                          {({ isActive }) => (
-                            <SidebarMenuButton isActive={isActive} tooltip={item.label}>
-                              <item.icon />
-                              <span>{item.label}</span>
-                            </SidebarMenuButton>
-                          )}
-                        </NavLink>
-                      </SidebarMenuItem>
-                    ))}
-                  </SidebarMenu>
-                </SidebarGroupContent>
-              </SidebarGroup>
-            )
-          })}
+          <SidebarNav nav={nav} />
         </SidebarContent>
         <SidebarFooter>
           <SidebarMenu>
             <SidebarMenuItem>
-              <UserMenu />
+              <UserMenu onHelp={() => setHelp(true)} />
             </SidebarMenuItem>
           </SidebarMenu>
         </SidebarFooter>
@@ -291,6 +355,13 @@ export function AppShell() {
       <SidebarInset>
         <Outlet />
       </SidebarInset>
+      <CommandPalette
+        open={palette}
+        onOpenChange={setPalette}
+        nav={nav}
+        onHelp={() => setHelp(true)}
+      />
+      <ShortcutsDialog open={help} onOpenChange={setHelp} nav={nav} />
     </SidebarProvider>
   )
 }

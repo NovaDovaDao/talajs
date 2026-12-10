@@ -1,6 +1,7 @@
-import type { Category, Item, TaxRate } from '@talajs/contracts'
+import type { Category, Item, StoreItem, TaxRate } from '@talajs/contracts'
 import { Badge } from '@talajs/ui/components/badge'
 import { Button } from '@talajs/ui/components/button'
+import { InputGroup, InputGroupAddon, InputGroupInput } from '@talajs/ui/components/input-group'
 import {
   Select,
   SelectContent,
@@ -17,14 +18,14 @@ import {
   TableHeader,
   TableRow,
 } from '@talajs/ui/components/table'
-import { LayoutGrid, Plus } from 'lucide-react'
-import { useState } from 'react'
+import { LayoutGrid, Plus, Search } from 'lucide-react'
+import { useDeferredValue, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { ArchivedBadge } from '@/components/archive'
 import { PageBody, PageHeader } from '@/components/page'
 import { EmptyState, ErrorState, Loading, LoadMore } from '@/components/states'
 import { money } from '@/lib/format'
-import { useAll, useList } from '@/lib/queries'
+import { useAction, useAll, useList, useResource } from '@/lib/queries'
 import { useTenant } from '@/lib/session'
 import { bpsToPercent } from './tax-rates'
 
@@ -39,15 +40,67 @@ export function priceRange(item: Item) {
   return min === max ? money(min, currency) : `${money(min, currency)} – ${money(max, currency)}`
 }
 
+/**
+ * Sold out at the current store, in one click: the register stops offering it until it's back.
+ * Managers switch it; others see it. The price override is kept as it was.
+ */
+function SellingSwitch({
+  item,
+  storeId,
+  storeName,
+  setting,
+  canEdit,
+}: {
+  item: Item
+  storeId: string
+  storeName: string
+  setting: StoreItem | undefined
+  canEdit: boolean
+}) {
+  const available = setting?.available ?? true
+  const put = useAction(
+    (next: boolean, { api, tenant }) =>
+      api
+        .put(tenant.path(`/stores/${storeId}/items/${item.id}`), {
+          available: next,
+          priceOverrideMinor: setting?.priceOverrideMinor ?? null,
+        })
+        .then(() => next),
+    { success: (next: boolean) => (next ? `${item.name} is back on` : `${item.name} is sold out`) },
+  )
+  if (!canEdit) {
+    return available ? null : <Badge variant="destructive">Sold out</Badge>
+  }
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: stops the row's click, not a control
+    // biome-ignore lint/a11y/useKeyWithClickEvents: the switch inside handles the keyboard
+    <span className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+      <Switch
+        checked={available}
+        disabled={put.isPending}
+        aria-label={`${item.name} on sale at ${storeName}`}
+        onCheckedChange={(v) => put.mutate(v)}
+      />
+      {!available && <span className="text-sm text-destructive">Sold out</span>}
+    </span>
+  )
+}
+
 export function Items() {
   const tenant = useTenant()
   const navigate = useNavigate()
   const [categoryId, setCategoryId] = useState(ALL)
   const [showArchived, setShowArchived] = useState(false)
+  const [q, setQ] = useState('')
+  const search = useDeferredValue(q.trim())
   const items = useList<Item>('/items', {
     includeArchived: showArchived,
     categoryId: categoryId === ALL ? undefined : categoryId,
+    q: search || undefined,
   })
+  const store = tenant.stores.find((s) => s.id === tenant.storeId)
+  const storeItems = useResource<{ data: StoreItem[] }>(store ? `/stores/${store.id}/items` : null)
+  const setting = new Map((storeItems.data?.data ?? []).map((s) => [s.itemId, s]))
   const categories = useAll<Category>('/categories')
   const taxRates = useAll<TaxRate>('/tax-rates', { includeArchived: true })
   const catName = new Map((categories.data ?? []).map((c) => [c.id, c.name]))
@@ -87,10 +140,28 @@ export function Items() {
         }
       />
       <PageBody>
+        <InputGroup className="max-w-sm">
+          <InputGroupAddon>
+            <Search />
+          </InputGroupAddon>
+          <InputGroupInput
+            aria-label="Search items"
+            placeholder="Search items"
+            data-page-search
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+          />
+        </InputGroup>
         {items.isPending ? (
           <Loading />
         ) : items.error ? (
           <ErrorState error={items.error} retry={() => items.refetch()} />
+        ) : items.items.length === 0 && search ? (
+          <EmptyState
+            icon={<Search />}
+            title="No items found"
+            description={`Nothing on the menu matches "${search}".`}
+          />
         ) : items.items.length === 0 ? (
           <EmptyState
             icon={<LayoutGrid />}
@@ -107,6 +178,7 @@ export function Items() {
                   <TableHead>Variants</TableHead>
                   <TableHead>Tax</TableHead>
                   <TableHead className="text-right">Price</TableHead>
+                  {store && <TableHead>On sale at {store.name}</TableHead>}
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -138,6 +210,19 @@ export function Items() {
                         : '—'}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">{priceRange(item)}</TableCell>
+                    {store && (
+                      <TableCell>
+                        {!item.archivedAt && (
+                          <SellingSwitch
+                            item={item}
+                            storeId={store.id}
+                            storeName={store.name}
+                            setting={setting.get(item.id)}
+                            canEdit={tenant.can('MANAGER')}
+                          />
+                        )}
+                      </TableCell>
+                    )}
                   </TableRow>
                 ))}
               </TableBody>

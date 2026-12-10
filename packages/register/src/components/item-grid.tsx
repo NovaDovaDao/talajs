@@ -28,6 +28,7 @@ export function ItemFilters({
         <Search className="pointer-events-none absolute top-1/2 left-3 size-5 -translate-y-1/2 text-muted-foreground" />
         <Input
           type="search"
+          data-page-search
           aria-label="Find an item"
           placeholder="Find an item"
           className="h-11 pr-11 pl-10 text-base"

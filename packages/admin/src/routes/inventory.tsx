@@ -264,6 +264,10 @@ export function Inventory() {
   const tenant = useTenant()
   const store = tenant.stores.find((s) => s.id === tenant.storeId)
   const levels = useAll<StockLevel>('/stock-levels', { storeId: tenant.storeId })
+  const [q, setQ] = useState('')
+  const shown = (levels.data ?? []).filter((l) =>
+    l.name.toLowerCase().includes(q.trim().toLowerCase()),
+  )
   return (
     <>
       <PageHeader
@@ -296,50 +300,65 @@ export function Inventory() {
             description="Track stock for items that can run out, then link them to variants or modifiers."
           />
         ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Item</TableHead>
-                <TableHead className="text-right">On hand</TableHead>
-                <TableHead>Rule</TableHead>
-                <TableHead />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {levels.data.map((l) => (
-                <TableRow key={l.id}>
-                  <TableCell className="font-medium">{l.name}</TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    <span className={l.onHand <= 0 ? 'font-semibold text-destructive' : ''}>
-                      {l.onHand}
-                    </span>{' '}
-                    <span className="text-muted-foreground">{l.unit}</span>
-                  </TableCell>
-                  <TableCell>
-                    <Badge variant="outline">
-                      {l.trackStrictly ? 'Never below zero' : 'May go negative'}
-                    </Badge>
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex justify-end gap-1">
-                      <AdjustDialog level={l} />
-                      <Movements level={l} />
-                      {tenant.can('MANAGER') && (
-                        <LevelDialog
-                          level={l}
-                          trigger={
-                            <Button size="icon-sm" variant="ghost" aria-label={`Edit ${l.name}`}>
-                              <Pencil />
-                            </Button>
-                          }
-                        />
-                      )}
-                    </div>
-                  </TableCell>
+          <>
+            <Input
+              aria-label="Filter stock"
+              placeholder="Filter by name"
+              className="max-w-sm"
+              data-page-search
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
+            {shown.length === 0 && (
+              <p className="text-sm text-muted-foreground">
+                Nothing tracked is called "{q.trim()}".
+              </p>
+            )}
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Item</TableHead>
+                  <TableHead className="text-right">On hand</TableHead>
+                  <TableHead>Rule</TableHead>
+                  <TableHead />
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHeader>
+              <TableBody>
+                {shown.map((l) => (
+                  <TableRow key={l.id}>
+                    <TableCell className="font-medium">{l.name}</TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      <span className={l.onHand <= 0 ? 'font-semibold text-destructive' : ''}>
+                        {l.onHand}
+                      </span>{' '}
+                      <span className="text-muted-foreground">{l.unit}</span>
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant="outline">
+                        {l.trackStrictly ? 'Never below zero' : 'May go negative'}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex justify-end gap-1">
+                        <AdjustDialog level={l} />
+                        <Movements level={l} />
+                        {tenant.can('MANAGER') && (
+                          <LevelDialog
+                            level={l}
+                            trigger={
+                              <Button size="icon-sm" variant="ghost" aria-label={`Edit ${l.name}`}>
+                                <Pencil />
+                              </Button>
+                            }
+                          />
+                        )}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </>
         )}
       </PageBody>
     </>

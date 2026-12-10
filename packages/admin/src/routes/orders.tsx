@@ -495,6 +495,7 @@ export function Orders() {
         <div className="flex flex-wrap items-center gap-2">
           <Input
             aria-label="Search orders"
+            data-page-search
             placeholder="Number, tab, customer, tax document…"
             className="h-10 w-full sm:w-72"
             value={search}

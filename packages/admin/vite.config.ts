@@ -17,6 +17,7 @@ export default defineConfig({
   },
   server: {
     // `pnpm dev` here and `wrangler dev` in examples/worker: API calls go to the worker.
-    proxy: { '/tala': 'http://localhost:8787' },
+    // `^/tala/`, not `/tala`: the prefix would also catch `/tala-admin.json`.
+    proxy: { '^/tala/': 'http://localhost:8787' },
   },
 })
