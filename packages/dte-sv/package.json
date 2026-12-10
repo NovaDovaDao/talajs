@@ -1,6 +1,6 @@
 {
   "name": "@talajs/dte-sv",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "El Salvador's electronic tax documents (DTE) for Tala: consumer and tax-credit invoices signed in the Worker and sent to the Ministerio de Hacienda, with contingency, invalidation and the receipt QR code.",
   "license": "Apache-2.0",
   "homepage": "https://github.com/NovaDovaDao/talajs/tree/main/packages/dte-sv#readme",

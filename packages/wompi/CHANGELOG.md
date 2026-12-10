@@ -1,5 +1,12 @@
 # @talajs/wompi
 
+## 0.11.0
+
+### Patch Changes
+
+- Updated dependencies [086e8da]
+  - @talajs/api@0.11.0
+
 ## 0.10.0
 
 ### Patch Changes
