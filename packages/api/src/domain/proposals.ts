@@ -16,6 +16,7 @@ import { audit } from './audit.js'
 import * as categories from './categories.js'
 import * as items from './items.js'
 import * as modifiers from './modifiers.js'
+import * as promotions from './promotions.js'
 import * as stock from './stock.js'
 import { correctTimecard } from './timecards.js'
 
@@ -63,6 +64,15 @@ const FIELD_LABELS: Record<string, string> = {
   sortOrder: 'order',
   parentId: 'parent category',
   onHand: 'on hand',
+  status: 'status',
+  conditions: 'conditions',
+  reward: 'reward',
+  code: 'code',
+  maxRedemptions: 'use limit',
+  startsAt: 'start',
+  endsAt: 'end',
+  storeIds: 'stores',
+  priority: 'priority',
   archived: 'archived',
   sku: 'SKU',
   unit: 'unit',
@@ -99,6 +109,15 @@ async function groupTarget(ctx: TenantContext, groupId: string): Promise<Target>
 async function categoryTarget(ctx: TenantContext, categoryId: string): Promise<Target> {
   const category = json(await categories.getCategory(ctx, categoryId))
   return { type: 'category', id: categoryId, before: category, guard: category }
+}
+async function promotionTarget(ctx: TenantContext, promotionId: string): Promise<Target> {
+  // Uses go up with every sale; they aren't part of what a change is checked against.
+  const {
+    redemptions: _r,
+    discountMinor: _d,
+    ...promotion
+  } = json(await promotions.getPromotion(ctx, promotionId))
+  return { type: 'promotion', id: promotionId, before: promotion, guard: promotion }
 }
 const none = (type: string): Target => ({ type, id: null, before: null, guard: null })
 const child = (parent: Json | null, key: string, id: string) =>
@@ -311,6 +330,38 @@ const DEFINITIONS: { [O in Op]: Definition<O> } = {
       ]
     },
     apply: (ctx, c) => correctTimecard(ctx, c.correction),
+  },
+  'promotion.create': {
+    role: 'MANAGER',
+    target: async () => none('promotion'),
+    summary: (c) =>
+      c.promotion.trigger === 'CODE'
+        ? `Add promo code ${c.promotion.code} ("${c.promotion.name}")`
+        : `Add promotion "${c.promotion.name}"`,
+    diff: (c) => created(json(c.promotion)),
+    apply: (ctx, c) => promotions.createPromotion(ctx, c.promotion),
+  },
+  'promotion.update': {
+    role: 'MANAGER',
+    target: (ctx, c) => promotionTarget(ctx, c.promotionId),
+    summary: (c, t) => {
+      const fields = Object.keys(c.fields)
+      if (fields.length === 1 && c.fields.status === 'PAUSED')
+        return `Pause promotion ${name(t.before)}`
+      if (fields.length === 1 && c.fields.status === 'ACTIVE') {
+        return `Start promotion ${name(t.before)} again`
+      }
+      return `Change promotion ${name(t.before)}: ${fieldList(c.fields)}`
+    },
+    diff: (c, t) => fieldDiff(t.before, json(c.fields)),
+    apply: (ctx, c) => promotions.updatePromotion(ctx, c.promotionId, c.fields),
+  },
+  'promotion.archive': {
+    role: 'MANAGER',
+    target: (ctx, c) => promotionTarget(ctx, c.promotionId),
+    summary: (_c, t) => `Archive promotion ${name(t.before)}`,
+    diff: () => archived,
+    apply: (ctx, c) => promotions.setPromotionArchived(ctx, c.promotionId, true),
   },
   'category.archive': {
     role: 'MANAGER',

@@ -36,7 +36,8 @@ See [`docs/mcp.md`](../../docs/mcp.md) for setup, connecting Claude, the tools, 
 | `list_items`, `get_item` | Items, variants, prices; an item's modifier groups and options. |
 | `list_modifier_groups`, `get_modifier_group` | Groups, options, price changes, which items use them. |
 | `list_stock_levels`, `get_stock_level` | Stock by name ("espresso" finds "Espresso beans (Bourbon)") and recent movements. |
-| `sales_summary` | Sales for a date range, by day, item or payment method. |
+| `sales_summary` | Sales for a date range, by day, item, payment method or discount. |
+| `list_promotions` | Promotions and promo codes, with their uses and what they've taken off. |
 | `modifier_usage` | How often each option is chosen per item, and options never chosen. |
 | `list_orders`, `get_order` | Recent orders and tabs. |
 
@@ -45,7 +46,7 @@ All read tools need `tala:read` and work for any role; the API still limits peop
 | Write tool (`tala:write`) | Role |
 |---|---|
 | `propose_stock_adjustment` | Staff |
-| `propose_item_change`, `propose_modifier_group_change`, `propose_category_change` | Manager |
+| `propose_item_change`, `propose_modifier_group_change`, `propose_category_change`, `propose_promotion_change` | Manager |
 | `get_proposal`, `discard_proposal`, `apply_proposal` | As the proposal needs |
 
 ## Options

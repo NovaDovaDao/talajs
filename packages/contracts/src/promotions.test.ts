@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { type PromotionOrderLine, type PromotionRule, planPromotions } from './promotions.js'
+import {
+  inSchedule,
+  type PromotionOrderLine,
+  type PromotionRule,
+  planPromotions,
+} from './promotions.js'
 
 const STORE = '0193a000-0000-7000-8000-000000000001'
 const ESPRESSO = '0193a000-0000-7000-8000-0000000000e5'
@@ -204,5 +209,48 @@ describe('codes and discount rewards', () => {
       reasons.push(r),
     )
     expect(reasons).toEqual(['nothing_to_discount'])
+  })
+})
+
+describe('schedules', () => {
+  // Wednesday 2026-12-09, in New York (UTC−5).
+  const at = (hhmm: string) => new Date(`2026-12-09T${hhmm}:00-05:00`)
+  const ny = 'America/New_York'
+
+  it('applies inside the window on its days, in the store time zone', () => {
+    const weekdays = { days: [1, 2, 3, 4, 5], from: '15:00', to: '17:00' }
+    expect(inSchedule(weekdays, at('15:00'), ny)).toBe(true)
+    expect(inSchedule(weekdays, at('16:59'), ny)).toBe(true)
+    expect(inSchedule(weekdays, at('17:00'), ny)).toBe(false)
+    expect(inSchedule(weekdays, at('14:59'), ny)).toBe(false)
+    expect(inSchedule({ ...weekdays, days: [0, 6] }, at('15:30'), ny)).toBe(false)
+    // 15:30 in New York is 20:30 UTC: outside the window there.
+    expect(inSchedule(weekdays, at('15:30'), 'UTC')).toBe(false)
+  })
+
+  it('runs past midnight, counting as the day it started', () => {
+    const fridayLate = { days: [5], from: '22:00', to: '02:00' }
+    const fri = (hhmm: string) => new Date(`2026-12-11T${hhmm}:00-05:00`)
+    const sat = (hhmm: string) => new Date(`2026-12-12T${hhmm}:00-05:00`)
+    expect(inSchedule(fridayLate, fri('23:00'), ny)).toBe(true)
+    expect(inSchedule(fridayLate, sat('01:30'), ny)).toBe(true)
+    expect(inSchedule(fridayLate, sat('02:00'), ny)).toBe(false)
+    expect(inSchedule(fridayLate, sat('23:00'), ny)).toBe(false)
+    expect(inSchedule(fridayLate, fri('01:00'), ny)).toBe(false)
+  })
+
+  it('makes a promotion apply as the order is built, without a payment', () => {
+    const happyHour: PromotionRule = {
+      ...usdcEspresso,
+      id: '0193a000-0000-7000-8000-00000000a0aa',
+      name: 'Happy hour',
+      conditions: [{ kind: 'schedule', from: '15:00', to: '17:00' }],
+      reward: { kind: 'percent_off', bps: 2000, target: 'order' },
+    }
+    const o = { ...order([line(CROISSANT, 500)]), timezone: ny }
+    const skips: string[] = []
+    expect(planPromotions([happyHour], o, null, at('16:00'))).toHaveLength(1)
+    expect(planPromotions([happyHour], o, null, at('18:00'), (_, r) => skips.push(r))).toEqual([])
+    expect(skips).toEqual(['schedule'])
   })
 })

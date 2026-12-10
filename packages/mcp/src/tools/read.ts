@@ -4,6 +4,7 @@ import type {
   ModifierGroup,
   ModifierUsage,
   Order,
+  Promotion,
   SalesReport,
   StockLevel,
   StockMovement,
@@ -121,6 +122,41 @@ export const readTools = [
     async run(ctx, input) {
       const p = await ctx.get<Page<Category>>('/categories', input)
       return page(p, (c) => ({ id: c.id, name: c.name, parentId: c.parentId }))
+    },
+  }),
+
+  defineTool({
+    name: 'list_promotions',
+    title: 'List promotions',
+    description:
+      'Promotions and promo codes: when each applies (conditions, schedule, dates, stores), what it gives, whether it is active or paused, how many completed orders used it (orders refunded in full not counted) and what it took off in total. Conditions and rewards are in the same shape propose_promotion_change takes. Amounts in them are minor units; percentages are basis points (1000 = 10%).',
+    scope: READ,
+    role: 'STAFF',
+    readOnly: true,
+    input: z.object({
+      includeArchived: z.boolean().default(false),
+      cursor: Cursor.optional(),
+      limit: Limit,
+    }),
+    async run(ctx, input) {
+      const p = await ctx.get<Page<Promotion>>('/promotions', input)
+      const tz = ctx.stores[0]?.timezone ?? 'UTC'
+      return page(p, (r) => ({
+        id: r.id,
+        name: r.name,
+        trigger: r.trigger,
+        code: r.code,
+        status: r.archivedAt ? 'ARCHIVED' : r.status,
+        conditions: r.conditions,
+        reward: r.reward,
+        startsAt: localTime(r.startsAt, tz),
+        endsAt: localTime(r.endsAt, tz),
+        storeIds: r.storeIds,
+        priority: r.priority,
+        uses: r.redemptions,
+        maxUses: r.maxRedemptions,
+        discountGiven: money(r.discountMinor, ctx.currency),
+      }))
     },
   }),
 
@@ -275,7 +311,7 @@ export const readTools = [
   defineTool({
     name: 'sales_summary',
     title: 'Sales summary',
-    description: `Completed sales between two dates (inclusive, store time zone): totals plus rows by day, by item, or by payment method. At most 366 days. ${STORE_HINT}`,
+    description: `Completed sales between two dates (inclusive, store time zone): totals plus rows by day, by item, by payment method, or by discount (each promotion and each manual discount reason, with the orders it was on and what it took off). At most 366 days. ${STORE_HINT}`,
     scope: READ,
     role: 'STAFF',
     readOnly: true,
@@ -283,7 +319,7 @@ export const readTools = [
       storeId: Id.optional(),
       from: LocalDate,
       to: LocalDate,
-      groupBy: z.enum(['day', 'item', 'payment_method']).default('day'),
+      groupBy: z.enum(['day', 'item', 'payment_method', 'discount']).default('day'),
     }),
     async run(ctx, input) {
       const store = storeOf(ctx, input.storeId)

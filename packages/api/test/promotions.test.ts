@@ -87,9 +87,8 @@ describe('promotions', () => {
       expect(res.status).toBe(status)
       return JSON.stringify(res.body.error)
     }
-    expect(
-      await refused({ ...body, conditions: [{ kind: 'min_subtotal', minor: 0 }] }, 400),
-    ).toMatch(/payment condition/)
+    const two = { kind: 'payment', method: 'CRYPTO', provider: 'usdc-base' }
+    expect(await refused({ ...body, conditions: [two, two] }, 400)).toMatch(/one payment/)
     expect(
       await refused({
         ...body,

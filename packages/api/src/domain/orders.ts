@@ -32,7 +32,12 @@ import { allocate, storedDiscountSelect } from './discounts.js'
 import { issueForOrder, orderDocument } from './fiscal.js'
 import { accountFor, moduleOf } from './payment-modules.js'
 import { paymentTypeFor } from './payment-types.js'
-import { applyPlan, planForPayment, removePaymentDiscounts } from './promotions.js'
+import {
+  applyPlan,
+  planForPayment,
+  refreshPromotions,
+  removePaymentDiscounts,
+} from './promotions.js'
 
 // ── errors ──────────────────────────────────────────────────────────────────
 
@@ -734,6 +739,7 @@ export async function createOrder(ctx: TenantContext, input: CreateOrder) {
     const locked = { id, storeId: input.storeId, status: 'OPEN', currency, pricesIncludeTax }
     if (input.lines.length > 0) {
       await insertLines(ctx, tx, locked, input.lines)
+      await refreshPromotions(ctx, tx, locked)
       await reprice(tx, locked)
     }
     return loadOrder(ctx, tx, id)
@@ -766,6 +772,7 @@ export async function addLines(ctx: TenantContext, id: string, input: AddLines) 
       if (existing > 0) throw new HttpError(409, 'conflict', 'A line with this id already exists')
     }
     await insertLines(ctx, tx, order, input.lines)
+    await refreshPromotions(ctx, tx, order)
     await reprice(tx, order)
     return loadOrder(ctx, tx, id)
   })
@@ -787,6 +794,7 @@ export async function voidLine(ctx: TenantContext, id: string, lineId: string, i
       throw new HttpError(409, 'invalid_state', 'The line is already voided')
     }
     await restockLines(ctx, tx, [lineId], 'VOID')
+    await refreshPromotions(ctx, tx, order)
     await reprice(tx, order)
     const result = await loadOrder(ctx, tx, id)
     if (result.paidMinor > result.totalMinor) {

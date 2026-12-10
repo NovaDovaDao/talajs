@@ -1,6 +1,7 @@
 # Promotions and discounts
 
-Status: **phase 1 built, 2026-12-09** (§12). The decisions on the open questions are in §10.
+Status: **built** (phases 1–2 and 3a in 0.9.0; phase 3b, §15, on 2026-12-10). The decisions on the
+open questions are in §10. What's left waits for the POS app (§15, "Later").
 
 The first promotion to support: **a free espresso with any order paid in full in USDC.** The design
 covers the three kinds of discount a café needs, all on one model:
@@ -278,3 +279,55 @@ Phase 1 wasn't released before phase 2 was done, so both ship in 0.9.0.
   the sync feed, so registers price them offline. Also not yet: codes offline, giving a use back
   on a full refund, open orders that are never closed holding a use, per-customer limits,
   redemption reports and MCP tools.
+
+## 15. Phase 3b as built: automatic promotions, schedules, reports
+
+- **Automatic promotions no longer need a payment condition.** Without one ("10% off pastries",
+  "a free croissant with three lattes") they're worked out again whenever an order's lines
+  change online (`refreshPromotions` after creating an order, adding lines or voiding one):
+  - What still applies the same way is left alone, so editing a tab doesn't pile up discount
+    rows.
+  - What changed comes off and goes on again.
+  - Once a payment is under way the order's promotions are frozen, so what's been paid still
+    matches the total.
+  - A free item someone voided by hand counts as turned down, and isn't added back.
+  - Payment promotions still apply only when the payment is taken (`planForPayment` plans just
+    those).
+- **`schedule` condition:** days of the week (0 = Sunday; none means every day) and a from–until
+  time in the store's time zone. An until earlier than the from runs past midnight and counts as
+  the day it started on. `inSchedule()` and `localClock()` in `@talajs/contracts`, pure (Intl),
+  so a register works it out the same way. Codes can have one too ("This code isn't valid at
+  this time of day.").
+- **Use limits** (`maxRedemptions`, now for automatic promotions too):
+  - Completed orders count, except ones refunded in full.
+  - Open orders count while they've been worked on in the last day, so a cart abandoned on a
+    register stops holding a use.
+  - An automatic promotion with a limit locks its row while counting, as codes do.
+- **Reports:**
+  - `Promotion` gains `discountMinor`: what it took off completed orders, free items included.
+    The admin shows it next to the orders count.
+  - `GET /reports/sales?groupBy=discount` has a row per promotion (`promotion:<id>`) and per
+    manual discount reason (`manual:<reason>`).
+  - The day's close-out (`/reports/close-out`) has discounts by label and manual discounts by
+    person.
+- **Sync:** `promotion` is a new entity in the pull feed (created, changed, archived), so an
+  offline register can price automatic promotions with `planPromotions`. Clients should skip
+  entities they don't know.
+- **MCP:**
+  - `list_promotions`.
+  - `propose_promotion_change`, with proposal operations `promotion.create`,
+    `promotion.update` (including pause and resume) and `promotion.archive`. The proposal guard
+    ignores the usage counts, which move with every sale.
+  - `sales_summary` can group by discount.
+- **Admin:**
+  - The promotion form has "By itself", with "When paid with: any way of paying" or a payment
+    module.
+  - An "Only at certain times" switch with day toggles and times.
+  - The use limit applies to every promotion.
+- **Later** (each waits for the POS app, which is the first offline register):
+  - The offline sync mutations for discounts and codes (`order.add_discount`,
+    `order.apply_code`) and their review queue.
+  - Codes entered offline.
+  - Re-checking a code's limit when an order is completed.
+  - Per-customer limits, which wait for customers on orders in online ordering.
+  - Adding discounts from the admin's order page (the register covers it).

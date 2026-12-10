@@ -115,7 +115,7 @@ describe('promo codes', () => {
     expect((await apply(second.id, 'ONCE')).status).toBe(200)
   })
 
-  it('are unique, and need no payment condition', async () => {
+  it('are unique, and only for code promotions', async () => {
     const { api, promo } = await setup()
     await promo({ code: 'SAME', reward: { kind: 'amount_off', minor: 100 } })
     const dup = await api.post('/promotions', {
@@ -125,10 +125,11 @@ describe('promo codes', () => {
       reward: { kind: 'amount_off', minor: 100 },
     })
     expect(dup.status).toBe(409)
-    const automatic = await api.post('/promotions', {
-      name: 'No condition',
+    const automaticWithCode = await api.post('/promotions', {
+      name: 'Automatic',
+      code: 'AUTO',
       reward: { kind: 'amount_off', minor: 100 },
     })
-    expect(automatic.status).toBe(400)
+    expect(automaticWithCode.status).toBe(400)
   })
 })

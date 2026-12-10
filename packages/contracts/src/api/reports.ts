@@ -13,7 +13,11 @@ export const ReportQuery = z.object({
 })
 export type ReportQuery = z.infer<typeof ReportQuery>
 
-export const SalesGroupBy = z.enum(['day', 'item', 'payment_method'])
+/**
+ * `discount`: one row per promotion (`promotion:<id>`) and per manual discount reason
+ * (`manual:<reason>`), with the orders it was on and what it took off.
+ */
+export const SalesGroupBy = z.enum(['day', 'item', 'payment_method', 'discount'])
 
 export const SalesReportQuery = ReportQuery.extend({ groupBy: SalesGroupBy.default('day') })
 export type SalesReportQuery = z.infer<typeof SalesReportQuery>

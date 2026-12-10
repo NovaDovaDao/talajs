@@ -21,6 +21,7 @@ describe('write tools', () => {
         'propose_item_change',
         'propose_modifier_group_change',
         'propose_category_change',
+        'propose_promotion_change',
       ]),
     )
     const r = await names(readOnly)
@@ -75,6 +76,57 @@ describe('write tools', () => {
       'proposal.created',
     ])
     expect(audit.json.data[0].details.clientId).toBeTruthy()
+  })
+
+  it('lists promotions, and pauses or adds them through proposals', async () => {
+    const b = await business()
+    const promo = (
+      await b.op('POST', '/promotions', {
+        name: 'Pastry week',
+        reward: { kind: 'percent_off', bps: 1000 },
+      })
+    ).json
+    const client = await mcpClient(await connect(await person([b.tenantId], 'MANAGER')))
+
+    const listed = await call(client, 'list_promotions', {})
+    expect(listed.data.results).toEqual([
+      expect.objectContaining({
+        id: promo.id,
+        name: 'Pastry week',
+        status: 'ACTIVE',
+        uses: 0,
+        discountGiven: { minor: 0, formatted: '$0.00' },
+      }),
+    ])
+
+    const pause = await call(client, 'propose_promotion_change', {
+      change: {
+        operation: 'promotion.update',
+        promotionId: promo.id,
+        fields: { status: 'PAUSED' },
+      },
+    })
+    expect(pause.data).toMatchObject({
+      summary: 'Pause promotion "Pastry week"',
+      changes: [{ field: 'status', before: 'ACTIVE', after: 'PAUSED' }],
+    })
+    await call(client, 'apply_proposal', { proposalId: pause.data.proposalId })
+    expect((await b.op('GET', `/promotions/${promo.id}`)).json.status).toBe('PAUSED')
+
+    const add = await call(client, 'propose_promotion_change', {
+      change: {
+        operation: 'promotion.create',
+        promotion: {
+          name: 'Happy hour',
+          conditions: [{ kind: 'schedule', days: [1, 2, 3, 4, 5], from: '15:00', to: '17:00' }],
+          reward: { kind: 'percent_off', bps: 2000 },
+        },
+      },
+    })
+    expect(add.data.summary).toBe('Add promotion "Happy hour"')
+    const applied = await call(client, 'apply_proposal', { proposalId: add.data.proposalId })
+    expect(applied.data.status).toBe('APPLIED')
+    expect((await call(client, 'list_promotions', {})).data.results).toHaveLength(2)
   })
 
   it('with admin approval required, the connection cannot approve its own proposal', async () => {

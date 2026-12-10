@@ -35,6 +35,7 @@ import {
   TableRow,
 } from '@talajs/ui/components/table'
 import { Textarea } from '@talajs/ui/components/textarea'
+import { ToggleGroup, ToggleGroupItem } from '@talajs/ui/components/toggle-group'
 import { Gift, Pause, Pencil, Play, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { ArchiveButton, ArchivedBadge } from '@/components/archive'
@@ -44,6 +45,7 @@ import { PageBody, PageHeader } from '@/components/page'
 import { EmptyState, ErrorState, Loading } from '@/components/states'
 import { money } from '@/lib/format'
 import { usePaymentModules } from '@/lib/payments'
+import { ANY, DAYS, scheduleLabel } from '@/lib/promotions'
 import { useAction, useAll, useResource } from '@/lib/queries'
 import { useTenant } from '@/lib/session'
 
@@ -150,13 +152,17 @@ function PromotionDialog({
   const [needsQty, setNeedsQty] = useState('1')
   const [from, setFrom] = useState('')
   const [until, setUntil] = useState('')
+  const [timed, setTimed] = useState(false)
+  const [days, setDays] = useState<string[]>([])
+  const [startTime, setStartTime] = useState('15:00')
+  const [endTime, setEndTime] = useState('17:00')
 
   const originalOn =
     promotion?.reward.kind === 'percent_off' && promotion.reward.target !== 'order'
       ? promotion.reward.target
       : null
   const originalContains = promotion?.conditions.find((c) => c.kind === 'contains')
-  const module = modules.find((m) => m.provider === provider)
+  const module = provider === ANY ? undefined : modules.find((m) => m.provider === provider)
   const qty = Number(quantity)
   const pct = Number(percent)
   const maxUses = uses.trim() === '' ? null : Number(uses)
@@ -170,8 +176,9 @@ function PromotionDialog({
   const valid =
     name.trim() !== '' &&
     (how === 'AUTOMATIC'
-      ? module !== undefined
+      ? provider === ANY || module !== undefined
       : /^[A-Za-z0-9][A-Za-z0-9_-]{2,31}$/.test(code.trim())) &&
+    (!timed || (startTime !== '' && endTime !== '' && startTime !== endTime)) &&
     (maxUses === null || (Number.isInteger(maxUses) && maxUses >= 1)) &&
     rewardOk &&
     (needs === '' || (Number.isInteger(nQty) && nQty >= 1 && nQty <= 99)) &&
@@ -196,8 +203,18 @@ function PromotionDialog({
         ...(how === 'CODE' ? { code: code.trim() } : {}),
         maxRedemptions: maxUses,
         conditions: [
-          ...(how === 'AUTOMATIC'
-            ? [{ kind: 'payment', method: module?.methods[0], provider }]
+          ...(how === 'AUTOMATIC' && module
+            ? [{ kind: 'payment', method: module.methods[0], provider }]
+            : []),
+          ...(timed
+            ? [
+                {
+                  kind: 'schedule',
+                  ...(days.length > 0 && days.length < 7 ? { days: days.map(Number) } : {}),
+                  from: startTime,
+                  to: endTime,
+                },
+              ]
             : []),
           ...(minimum ? [{ kind: 'min_subtotal', minor: minimum }] : []),
           ...(containsTarget ? [{ kind: 'contains', target: containsTarget, quantity: nQty }] : []),
@@ -240,16 +257,21 @@ function PromotionDialog({
     <FormDialog
       trigger={trigger}
       title={promotion ? 'Edit promotion' : 'New promotion'}
-      description="A reward for paying a certain way, or for a promo code entered at the register."
+      description="A reward that applies by itself (optionally only at certain times, or when paid a certain way), or with a promo code entered at the register."
       onOpen={() => {
         const payment = promotion?.conditions.find((c) => c.kind === 'payment')
+        const schedule = promotion?.conditions.find((c) => c.kind === 'schedule')
+        setTimed(schedule?.kind === 'schedule')
+        setDays(schedule?.kind === 'schedule' ? (schedule.days ?? []).map(String) : [])
+        setStartTime(schedule?.kind === 'schedule' ? schedule.from : '15:00')
+        setEndTime(schedule?.kind === 'schedule' ? schedule.to : '17:00')
         const min = promotion?.conditions.find((c) => c.kind === 'min_subtotal')
         const r = promotion?.reward
         setName(promotion?.name ?? '')
-        setHow(promotion?.trigger ?? (modules.length > 0 ? 'AUTOMATIC' : 'CODE'))
+        setHow(promotion?.trigger ?? 'AUTOMATIC')
         setCode(promotion?.code ?? '')
         setUses(promotion?.maxRedemptions ? String(promotion.maxRedemptions) : '')
-        setProvider(payment?.kind === 'payment' ? payment.provider : (modules[0]?.provider ?? ''))
+        setProvider(payment?.kind === 'payment' ? payment.provider : ANY)
         setRewardKind(r?.kind ?? 'free_item')
         setVariantId(r?.kind === 'free_item' ? r.variantId : '')
         setQuantity(String(r?.kind === 'free_item' ? r.quantity : 1))
@@ -277,7 +299,7 @@ function PromotionDialog({
           id="promo-name"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder={how === 'CODE' ? '10% off for new customers' : 'Free espresso with USDC'}
+          placeholder={how === 'CODE' ? '10% off for new customers' : '10% off pastries'}
           maxLength={100}
         />
         <FieldDescription>Shown at the register and on receipts.</FieldDescription>
@@ -293,21 +315,20 @@ function PromotionDialog({
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="AUTOMATIC" disabled={modules.length === 0}>
-              When paid a certain way
-            </SelectItem>
+            <SelectItem value="AUTOMATIC">By itself</SelectItem>
             <SelectItem value="CODE">With a promo code</SelectItem>
           </SelectContent>
         </Select>
       </Field>
       {how === 'AUTOMATIC' ? (
         <Field>
-          <FieldLabel>When paid with</FieldLabel>
+          <FieldLabel htmlFor="promo-paid">When paid with</FieldLabel>
           <Select value={provider} onValueChange={setProvider}>
-            <SelectTrigger>
-              <SelectValue placeholder="Choose a payment module" />
+            <SelectTrigger id="promo-paid">
+              <SelectValue />
             </SelectTrigger>
             <SelectContent>
+              <SelectItem value={ANY}>Any way of paying</SelectItem>
               {modules.map((m) => (
                 <SelectItem key={m.provider} value={m.provider}>
                   {m.label}
@@ -316,38 +337,40 @@ function PromotionDialog({
             </SelectContent>
           </Select>
           <FieldDescription>
-            In full, in one payment. Split payments and other ways of paying don't get it.
+            {provider === ANY
+              ? 'Worked out as the order is built, on the register and in the admin.'
+              : "In full, in one payment. Split payments and other ways of paying don't get it."}
           </FieldDescription>
         </Field>
       ) : (
-        <div className="grid grid-cols-[1fr_8rem] gap-3">
-          <Field>
-            <FieldLabel htmlFor="promo-code">Code</FieldLabel>
-            <Input
-              id="promo-code"
-              className="uppercase"
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              placeholder="WELCOME10"
-              maxLength={32}
-            />
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="promo-uses">Uses (optional)</FieldLabel>
-            <Input
-              id="promo-uses"
-              inputMode="numeric"
-              value={uses}
-              onChange={(e) => setUses(e.target.value)}
-              placeholder="No limit"
-            />
-          </Field>
-          <FieldDescription className="col-span-2">
-            Letters, digits and dashes; case doesn't matter. Uses count open and completed orders; a
-            voided order gives its use back.
-          </FieldDescription>
-        </div>
+        <Field>
+          <FieldLabel htmlFor="promo-code">Code</FieldLabel>
+          <Input
+            id="promo-code"
+            className="uppercase"
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+            placeholder="WELCOME10"
+            maxLength={32}
+          />
+          <FieldDescription>Letters, digits and dashes; case doesn't matter.</FieldDescription>
+        </Field>
       )}
+      <Field>
+        <FieldLabel htmlFor="promo-uses">Uses (optional)</FieldLabel>
+        <Input
+          id="promo-uses"
+          inputMode="numeric"
+          className="w-32"
+          value={uses}
+          onChange={(e) => setUses(e.target.value)}
+          placeholder="No limit"
+        />
+        <FieldDescription>
+          Counts completed orders, and open ones worked on in the last day. A voided order, or one
+          refunded in full, gives its use back.
+        </FieldDescription>
+      </Field>
       <Field>
         <FieldLabel htmlFor="promo-reward">Reward</FieldLabel>
         <Select value={rewardKind} onValueChange={(v) => setRewardKind(v as RewardKind)}>
@@ -457,9 +480,55 @@ function PromotionDialog({
           />
         </Field>
       </div>
+      <Field orientation="horizontal">
+        <Switch id="promo-timed" checked={timed} onCheckedChange={setTimed} />
+        <FieldLabel htmlFor="promo-timed">Only at certain times (happy hour)</FieldLabel>
+      </Field>
+      {timed && (
+        <>
+          <ToggleGroup
+            type="multiple"
+            variant="outline"
+            className="w-full"
+            value={days}
+            onValueChange={setDays}
+            aria-label="Days"
+          >
+            {DAYS.map((d, i) => (
+              <ToggleGroupItem key={d} value={String(i)} className="flex-1 px-0">
+                {d}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+          <div className="grid grid-cols-2 gap-3">
+            <Field>
+              <FieldLabel htmlFor="promo-start">From</FieldLabel>
+              <Input
+                id="promo-start"
+                type="time"
+                value={startTime}
+                onChange={(e) => setStartTime(e.target.value)}
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="promo-end">Until</FieldLabel>
+              <Input
+                id="promo-end"
+                type="time"
+                value={endTime}
+                onChange={(e) => setEndTime(e.target.value)}
+              />
+            </Field>
+          </div>
+          <FieldDescription>
+            In each store's time zone. No days chosen means every day. An until earlier than the
+            from runs past midnight.
+          </FieldDescription>
+        </>
+      )}
       <div className="grid grid-cols-2 gap-3">
         <Field>
-          <FieldLabel htmlFor="promo-from">From (optional)</FieldLabel>
+          <FieldLabel htmlFor="promo-from">Starts on (optional)</FieldLabel>
           <Input
             id="promo-from"
             type="date"
@@ -468,7 +537,7 @@ function PromotionDialog({
           />
         </Field>
         <Field>
-          <FieldLabel htmlFor="promo-until">Until (optional)</FieldLabel>
+          <FieldLabel htmlFor="promo-until">Ends on (optional)</FieldLabel>
           <Input
             id="promo-until"
             type="date"
@@ -491,6 +560,7 @@ function describe(
   const payment = p.conditions.find((c) => c.kind === 'payment')
   const min = p.conditions.find((c) => c.kind === 'min_subtotal')
   const contains = p.conditions.find((c) => c.kind === 'contains')
+  const schedule = p.conditions.find((c) => c.kind === 'schedule')
   const targetLabel = (t: PromotionTarget) =>
     targets.find((o) => o.value === targetKey(t))?.label ?? 'chosen items'
   const r = p.reward
@@ -501,9 +571,12 @@ function describe(
         ? `${r.bps / 100}% off ${r.target === 'order' ? 'the order' : targetLabel(r.target)}`
         : `${money(r.minor, currency)} off`
   const when = [
-    payment?.kind === 'payment'
-      ? `Paid in full with ${modules.find((m) => m.provider === payment.provider)?.label ?? payment.provider}`
-      : `Code ${p.code ?? ''}`,
+    p.trigger === 'CODE'
+      ? `Code ${p.code ?? ''}`
+      : payment?.kind === 'payment'
+        ? `Paid in full with ${modules.find((m) => m.provider === payment.provider)?.label ?? payment.provider}`
+        : 'Automatically',
+    ...(schedule?.kind === 'schedule' ? [scheduleLabel(schedule)] : []),
     ...(min?.kind === 'min_subtotal' && min.minor > 0 ? [`${money(min.minor, currency)}+`] : []),
     ...(contains?.kind === 'contains'
       ? [
@@ -633,7 +706,7 @@ export function Promotions() {
     <>
       <PageHeader
         title="Promotions"
-        description="Rewards for paying a certain way, or for a promo code entered at the register."
+        description="Discounts and free items that apply by themselves, at certain times or when paid a certain way, or with a promo code entered at the register."
         actions={
           <>
             <label className="flex items-center gap-2 text-sm">
@@ -659,8 +732,8 @@ export function Promotions() {
             title="No promotions"
             description={
               checkoutModules.length === 0
-                ? 'For example, the code WELCOME10 for 10% off. Set up a payment module (such as USDC) to reward paying with it.'
-                : 'For example, a free espresso with any order paid in USDC, or the code WELCOME10 for 10% off.'
+                ? 'For example, 20% off pastries from 3 to 5pm, or the code WELCOME10 for 10% off. Set up a payment module (such as USDC) to reward paying with it.'
+                : 'For example, 20% off pastries from 3 to 5pm, a free espresso with any order paid in USDC, or the code WELCOME10 for 10% off.'
             }
           />
         ) : (
@@ -672,6 +745,7 @@ export function Promotions() {
                 <TableHead>When</TableHead>
                 <TableHead>Dates</TableHead>
                 <TableHead className="text-right">Orders</TableHead>
+                <TableHead className="text-right">Given</TableHead>
                 <TableHead />
               </TableRow>
             </TableHeader>
@@ -688,6 +762,9 @@ export function Promotions() {
                     <TableCell className="text-muted-foreground">{d.when}</TableCell>
                     <TableCell className="text-muted-foreground">{dates(p)}</TableCell>
                     <TableCell className="text-right tabular-nums">{p.redemptions}</TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {money(p.discountMinor, tenant.currency)}
+                    </TableCell>
                     <TableCell className="text-right">
                       {canEdit && (
                         <div className="flex justify-end gap-1">

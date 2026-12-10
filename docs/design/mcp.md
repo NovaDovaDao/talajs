@@ -132,7 +132,8 @@ Read tools (STAFF+, `tala:read`, `readOnlyHint`):
 | `list_items`, `get_item` | Menu items with variants and prices; `get_item` attaches modifier groups and options. Search by name. |
 | `list_modifier_groups`, `get_modifier_group` | Groups, options, price deltas, min/max, the items using them. |
 | `list_stock_levels`, `get_stock_level` | Search by name, so "espresso" finds "Espresso beans (Bourbon)". Includes what draws on it (variants and modifiers linked to it) and recent movements. |
-| `sales_summary` | For a date range in the store's time zone: totals by day, by item, or by payment method. |
+| `sales_summary` | For a date range in the store's time zone: totals by day, by item, by payment method, or by discount. |
+| `list_promotions` | Promotions and codes, with uses and the total taken off. |
 | `modifier_usage` | For a date range: how often each option of each modifier group was chosen, per item, from the order-line snapshots. It makes "is this group set up well?" answerable from data. |
 | `list_orders`, `get_order` | Recent orders and tabs with lines, payments and refunds. |
 
@@ -144,6 +145,7 @@ Write tools (`tala:write`; role as the REST route; `destructiveHint` on apply):
 | `propose_item_change` (fields, variants: add, change, archive) | MANAGER+ |
 | `propose_modifier_group_change` (fields, options: add, change, archive; item links) | MANAGER+ |
 | `propose_category_change` | MANAGER+ |
+| `propose_promotion_change` | MANAGER+ |
 | `apply_proposal`, `discard_proposal`, `get_proposal` | as the proposal's own role |
 
 No writes to tax rates, stores, members, payments or orders in this release.

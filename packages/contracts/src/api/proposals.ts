@@ -14,6 +14,7 @@ import {
 } from './catalog.js'
 import { Timestamp } from './common.js'
 import { StockAdjustment } from './inventory.js'
+import { CreatePromotion, UpdatePromotion } from './promotions.js'
 import { CorrectTimecard } from './staff.js'
 import { MemberRole } from './tenancy.js'
 
@@ -53,6 +54,14 @@ export const ProposalChange = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('category.update'), categoryId: Id, fields: UpdateCategory }),
   z.object({ operation: z.literal('category.archive'), categoryId: Id }),
   z.object({ operation: z.literal('timecard.correct'), correction: CorrectTimecard }),
+  z.object({ operation: z.literal('promotion.create'), promotion: CreatePromotion }),
+  z.object({
+    operation: z.literal('promotion.update'),
+    promotionId: Id,
+    /** `status: 'PAUSED'` pauses it; `'ACTIVE'` starts it again. */
+    fields: UpdatePromotion,
+  }),
+  z.object({ operation: z.literal('promotion.archive'), promotionId: Id }),
 ])
 export type ProposalChange = z.infer<typeof ProposalChange>
 export type ProposalOperation = ProposalChange['operation']
