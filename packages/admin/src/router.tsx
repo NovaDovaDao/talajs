@@ -73,6 +73,7 @@ export function createAppRouter() {
               },
               { path: 'tax-rates', lazy: page(() => import('./routes/tax-rates'), 'TaxRates') },
               { path: 'close-out', lazy: page(() => import('./routes/close-out'), 'CloseOut') },
+              { path: 'kitchen', lazy: page(() => import('./routes/kitchen'), 'Kitchen') },
               { path: 'inventory', lazy: page(() => import('./routes/inventory'), 'Inventory') },
               { path: 'stores', lazy: page(() => import('./routes/stores'), 'Stores') },
               {

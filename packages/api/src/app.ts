@@ -16,6 +16,7 @@ import { registerCatalogRoutes } from './routes/catalog.js'
 import { registerCustomerRoutes } from './routes/customers.js'
 import { registerFiscalRoutes } from './routes/fiscal.js'
 import { registerInventoryRoutes } from './routes/inventory.js'
+import { registerKitchenRoutes } from './routes/kitchen.js'
 import { registerOrderRoutes } from './routes/orders.js'
 import { registerCheckoutRoutes, registerPaymentRoutes } from './routes/payments.js'
 import { registerPriceChangeRoutes } from './routes/price-changes.js'
@@ -159,6 +160,7 @@ export function createTalaApp<E = unknown>(options: TalaAppOptions<E>) {
   registerPaymentRoutes(app)
   registerPromotionRoutes(app)
   registerPriceChangeRoutes(app)
+  registerKitchenRoutes(app)
   registerStaffRoutes(app)
   registerFiscalRoutes(app)
 

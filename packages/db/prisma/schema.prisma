@@ -616,6 +616,9 @@ model OrderLine {
   voidedAt            DateTime? @map("voided_at") @db.Timestamptz(3)
   voidedBy            String?   @map("voided_by")
   voidReason          String?   @map("void_reason")
+  /// Marked made on the kitchen or bar screen.
+  preparedAt          DateTime? @map("prepared_at") @db.Timestamptz(3)
+  preparedBy          String?   @map("prepared_by")
 
   order          Order               @relation(fields: [tenantId, orderId], references: [tenantId, id], onDelete: Cascade)
   variant        Variant?            @relation(fields: [tenantId, variantId], references: [tenantId, id], onDelete: Restrict)
@@ -625,6 +628,7 @@ model OrderLine {
 
   @@unique([tenantId, id])
   @@index([tenantId, orderId])
+  @@index([tenantId, addedAt])
   @@map("order_line")
   @@schema("tala")
 }

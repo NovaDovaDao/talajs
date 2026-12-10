@@ -1,6 +1,7 @@
 import type { MemberRole } from '@talajs/contracts'
 import {
   Boxes,
+  ChefHat,
   ClipboardList,
   Clock,
   Coffee,
@@ -66,6 +67,14 @@ export const NAV: NavGroup[] = [
         role: 'STAFF',
         key: 'r',
         keywords: 'pos sell checkout',
+      },
+      {
+        to: 'kitchen',
+        label: 'Kitchen',
+        icon: ChefHat,
+        role: 'STAFF',
+        key: 'k',
+        keywords: 'kds bar tickets prep display made',
       },
       {
         to: 'orders',
