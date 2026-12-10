@@ -1,4 +1,5 @@
 import type { OrderHeader, ReviewItem, StockLevel } from '@talajs/contracts'
+import { tabAge, tabAgeClass, useNow } from '@talajs/register'
 import { Button } from '@talajs/ui/components/button'
 import {
   Card,
@@ -77,6 +78,10 @@ export function Dashboard() {
   const sales = today.reduce((s, o) => s + o.totalMinor, 0)
   const tips = today.reduce((s, o) => s + o.tipMinor, 0)
   const low = (levels.data ?? []).filter((l) => l.onHand <= 0)
+  const now = useNow()
+  // Oldest first: the ones most likely forgotten.
+  const openTabs = [...tabs.items].sort((a, b) => a.openedAt.localeCompare(b.openedAt))
+  const longTabs = openTabs.filter((o) => tabAge(o.openedAt, now).level !== 'ok').length
 
   return (
     <>
@@ -96,7 +101,14 @@ export function Dashboard() {
                 hint={`${today.length} orders${tips ? ` · ${money(tips, currency)} tips` : ''}`}
                 to="orders"
               />
-              <Stat title="Open tabs" value={tabs.items.length} to="orders" />
+              <Stat
+                title="Open tabs"
+                value={tabs.items.length}
+                {...(longTabs > 0
+                  ? { hint: `${longTabs} open for over 3 hours: check they weren't forgotten` }
+                  : {})}
+                to="orders?view=tabs"
+              />
               <Stat
                 title="Out of stock"
                 value={low.length}
@@ -113,7 +125,7 @@ export function Dashboard() {
                 {tabs.items.length === 0 && (
                   <p className="text-sm text-muted-foreground">No open tabs.</p>
                 )}
-                {tabs.items.map((o) => (
+                {openTabs.map((o) => (
                   <Link
                     key={o.id}
                     to={`orders/${o.id}`}
@@ -122,7 +134,10 @@ export function Dashboard() {
                     <span>
                       <span className="font-medium">{o.tabName}</span>{' '}
                       <span className="text-muted-foreground">
-                        #{o.number} · {when(o.openedAt)}
+                        #{o.number} · {when(o.openedAt)} ·{' '}
+                      </span>
+                      <span className={tabAgeClass[tabAge(o.openedAt, now).level]}>
+                        open {tabAge(o.openedAt, now).label}
                       </span>
                     </span>
                     <span className="tabular-nums">{money(o.balanceDueMinor, o.currency)} due</span>

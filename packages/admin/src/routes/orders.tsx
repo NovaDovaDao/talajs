@@ -7,6 +7,7 @@ import type {
   StaffProfile,
   Store,
 } from '@talajs/contracts'
+import { tabAge, tabAgeClass, useNow } from '@talajs/register'
 import { Badge } from '@talajs/ui/components/badge'
 import { Button } from '@talajs/ui/components/button'
 import {
@@ -425,6 +426,7 @@ export function Orders() {
     )
 
   const view = (params.get('view') as View | null) ?? 'all'
+  const now = useNow()
   const preset = (params.get('range') as Preset | null) ?? null
   const range =
     preset && preset !== 'custom'
@@ -670,7 +672,18 @@ export function Orders() {
                         {when(o.completedAt ?? o.voidedAt)}
                       </TableCell>
                     )}
-                    {has('tab') && <TableCell>{o.tabName ?? '—'}</TableCell>}
+                    {has('tab') && (
+                      <TableCell>
+                        {o.tabName ?? '—'}
+                        {o.isTab && o.status === 'OPEN' && (
+                          <span
+                            className={`ml-2 text-xs ${tabAgeClass[tabAge(o.openedAt, now).level]}`}
+                          >
+                            {tabAge(o.openedAt, now).label}
+                          </span>
+                        )}
+                      </TableCell>
+                    )}
                     <TableCell>
                       <OrderStatusBadge status={o.status} isTab={o.isTab} />
                     </TableCell>
