@@ -4,7 +4,7 @@
   "type": "module",
   "license": "Apache-2.0",
   "scripts": {
-    "dev": "wrangler dev",
+    "dev": "wrangler dev --ip 127.0.0.1 --port ${TALA_API_PORT:-8787}",
     "types": "wrangler types",
     "test": "vitest run",
     "typecheck": "wrangler types >/dev/null && tsc --noEmit"
