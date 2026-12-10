@@ -42,7 +42,7 @@ export function priceRange(item: Item) {
 
 /**
  * Sold out at the current store, in one click: the register stops offering it until it's back.
- * Managers switch it; others see it. The price override is kept as it was.
+ * Anyone on the team can switch it. The price override is kept as it was.
  */
 function SellingSwitch({
   item,
@@ -61,9 +61,8 @@ function SellingSwitch({
   const put = useAction(
     (next: boolean, { api, tenant }) =>
       api
-        .put(tenant.path(`/stores/${storeId}/items/${item.id}`), {
+        .put(tenant.path(`/stores/${storeId}/items/${item.id}/availability`), {
           available: next,
-          priceOverrideMinor: setting?.priceOverrideMinor ?? null,
         })
         .then(() => next),
     { success: (next: boolean) => (next ? `${item.name} is back on` : `${item.name} is sold out`) },
@@ -218,7 +217,7 @@ export function Items() {
                             storeId={store.id}
                             storeName={store.name}
                             setting={setting.get(item.id)}
-                            canEdit={tenant.can('MANAGER')}
+                            canEdit={tenant.can('STAFF')}
                           />
                         )}
                       </TableCell>

@@ -36,6 +36,12 @@ const ACTION: Record<string, string> = {
   'payment_module.updated': 'Set up payments',
   'payment_module.disabled': 'Turned payments off',
   'payment_module.action': 'Payments action',
+  'promotion.created': 'Added a promotion',
+  'promotion.updated': 'Changed a promotion',
+  'promotion.archived': 'Archived a promotion',
+  'discount.added': 'Gave a discount',
+  'discount.removed': 'Removed a discount',
+  'item.availability': "Changed what's on sale",
 }
 
 const when = (iso: string) =>
@@ -46,6 +52,8 @@ const when = (iso: string) =>
 function detail(e: AuditEntry) {
   const d = e.details as Record<string, unknown>
   if (typeof d.summary === 'string') return d.summary
+  if (typeof d.reason === 'string') return d.code ? `${d.code}: ${d.reason}` : d.reason
+  if (typeof d.name === 'string') return d.name
   if (typeof d.clientName === 'string') {
     return `${d.clientName}${typeof d.email === 'string' ? ` (${d.email})` : ''}`
   }
@@ -65,7 +73,7 @@ export function Activity() {
     <>
       <PageHeader
         title="Activity"
-        description="Team and access changes, and changes made through assistants such as Claude."
+        description="Team and access changes, discounts, promotions, what's on sale, and changes made through assistants such as Claude."
       />
       <PageBody>
         {log.isPending ? (

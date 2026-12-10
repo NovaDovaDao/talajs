@@ -112,6 +112,8 @@ export function fakeData(
     pricesIncludeTax?: boolean
     /** The business issues tax documents: business invoices at checkout. */
     invoices?: boolean
+    /** Staff can mark items sold out from the register. */
+    availability?: boolean
     /** Manual discounts: staff up to `limitBps`, more with the manager's PIN. */
     discounts?: {
       limitBps: number
@@ -233,7 +235,8 @@ export function fakeData(
   const data: RegisterData = {
     key: 'fake',
     async loadCatalog() {
-      return catalog
+      // A new object each time, as from the network: React sees the change.
+      return { ...catalog, storeItems: [...catalog.storeItems] }
     },
     async loadFavourites() {
       return [catalog.items[1]?.id ?? '', catalog.items[0]?.id ?? '']
@@ -356,6 +359,17 @@ export function fakeData(
         fiscal,
       } as Order)
     },
+  }
+  if (opts.availability) {
+    data.availability = {
+      async set(itemId, available) {
+        calls.push(`availability:${itemId}:${available}`)
+        catalog.storeItems = [
+          ...catalog.storeItems.filter((s) => s.itemId !== itemId),
+          { storeId: catalog.store.id, itemId, available, priceOverrideMinor: null },
+        ]
+      },
+    }
   }
   if (opts.discounts) {
     const { limitBps, managerPin, reasons, codes } = opts.discounts

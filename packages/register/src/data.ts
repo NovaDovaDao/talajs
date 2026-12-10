@@ -75,6 +75,11 @@ export interface RegisterData {
   invoices?: BusinessInvoices
   /** Present when the register can discount orders (online: the limit is checked there). */
   discounts?: RegisterDiscounts
+  /**
+   * Present when staff can mark items sold out from the register (online). A long press on an
+   * item offers it; sold-out items stay on screen, greyed out, to put back on sale.
+   */
+  availability?: { set(itemId: string, available: boolean): Promise<void> }
 }
 
 /** A manual discount as the register sends it. */

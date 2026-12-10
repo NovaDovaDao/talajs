@@ -306,3 +306,9 @@ export const PutStoreItem = z
   })
   .meta({ id: 'PutStoreItem' })
 export type PutStoreItem = z.infer<typeof PutStoreItem>
+
+/** Sold out, or back on sale, at a store: staff can do this; prices stay as they are. */
+export const PutStoreItemAvailability = z
+  .object({ available: z.boolean() })
+  .meta({ id: 'PutStoreItemAvailability' })
+export type PutStoreItemAvailability = z.infer<typeof PutStoreItemAvailability>

@@ -147,6 +147,11 @@ export function useOnlineRegisterData(
             ...(options?.taxProfileId ? { taxProfileId: options.taxProfileId } : {}),
           }),
         ),
+      availability: {
+        set: async (itemId, available) => {
+          await api.put(path(`/stores/${store.id}/items/${itemId}/availability`), { available })
+        },
+      },
       discounts: {
         reasons: reasons ?? [],
         add: (order, input) =>

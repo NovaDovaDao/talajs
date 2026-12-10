@@ -120,15 +120,36 @@ export function Register({
     data.loadOrder(initialOrderId).then(setTarget, (error) => failRef.current(error))
   }, [initialOrderId, data])
 
+  const canMarkSoldOut = !!data.availability
+  /** The item whose availability is being changed (long press, or a tap on a sold-out one). */
+  const [onSale, setOnSale] = useState<Item | null>(null)
+  const [savingSale, setSavingSale] = useState(false)
+  const setAvailable = async (item: Item, available: boolean) => {
+    if (!data.availability) return
+    setSavingSale(true)
+    try {
+      await data.availability.set(item.id, available)
+      await client.invalidateQueries({ queryKey: ['register', data.key, 'catalog'] })
+      toast.success(available ? `${item.name} is back on sale` : `${item.name} is sold out`)
+      setOnSale(null)
+    } catch (error) {
+      fail(error)
+    } finally {
+      setSavingSale(false)
+    }
+  }
+
   const items = useMemo(() => {
     const q = search.trim().toLowerCase()
-    return (catalog.data?.items ?? []).filter(
+    const shown = (catalog.data?.items ?? []).filter(
       (i) =>
-        index.sellable(i) &&
+        (index.sellable(i) || (canMarkSoldOut && index.soldOut(i))) &&
         (category === ALL || i.categoryIds.includes(category)) &&
         (!q || i.name.toLowerCase().includes(q)),
     )
-  }, [catalog.data, index, category, search])
+    // Sold-out items last, to put back on sale; the rest in menu order.
+    return [...shown.filter((i) => index.sellable(i)), ...shown.filter((i) => index.soldOut(i))]
+  }, [catalog.data, index, category, search, canMarkSoldOut])
   const popular = useMemo(
     () =>
       [
@@ -156,6 +177,10 @@ export function Register({
   }
 
   const tap = (item: Item) => {
+    if (index.soldOut(item)) {
+      setOnSale(item)
+      return
+    }
     if (index.needsChoice(item) || index.groupsOf(item).length > 0) {
       setPicking(item)
       return
@@ -298,7 +323,13 @@ export function Register({
                 className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain p-3 pt-1"
               >
                 {category === ALL && !search.trim() && (
-                  <Favourites items={popular} index={index} flashing={flashing} onTap={tap} />
+                  <Favourites
+                    items={popular}
+                    index={index}
+                    flashing={flashing}
+                    onTap={tap}
+                    onLongPress={canMarkSoldOut ? setOnSale : undefined}
+                  />
                 )}
                 {items.length === 0 ? (
                   <div className="flex flex-col items-center gap-2 p-6 text-center text-muted-foreground">
@@ -310,7 +341,13 @@ export function Register({
                     </p>
                   </div>
                 ) : (
-                  <ItemGrid items={items} index={index} flashing={flashing} onTap={tap} />
+                  <ItemGrid
+                    items={items}
+                    index={index}
+                    flashing={flashing}
+                    onTap={tap}
+                    onLongPress={canMarkSoldOut ? setOnSale : undefined}
+                  />
                 )}
               </div>
             </>
@@ -332,6 +369,36 @@ export function Register({
         {cart.count > 0 ? `Total ${total}` : ''}
       </div>
 
+      {onSale && (
+        <Panel
+          onOpenChange={(open) => !open && setOnSale(null)}
+          title={onSale.name}
+          description={
+            index.soldOut(onSale)
+              ? `Sold out at ${catalog.data?.store.name ?? 'this store'}.`
+              : `Ran out? Mark it sold out at ${catalog.data?.store.name ?? 'this store'} until it's back.`
+          }
+          footer={
+            <>
+              <Button variant="outline" className="h-12" onClick={() => setOnSale(null)}>
+                Cancel
+              </Button>
+              <Button
+                className="h-12"
+                variant={index.soldOut(onSale) ? 'default' : 'destructive'}
+                disabled={savingSale}
+                onClick={() => setAvailable(onSale, index.soldOut(onSale))}
+              >
+                {index.soldOut(onSale) ? 'Back on sale' : 'Mark sold out'}
+              </Button>
+            </>
+          }
+        >
+          <p className="text-sm text-muted-foreground">
+            Every register at this store stops offering it until it's back on sale.
+          </p>
+        </Panel>
+      )}
       {picking && (
         <ItemSheet
           item={picking}
