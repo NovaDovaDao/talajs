@@ -1,6 +1,6 @@
 {
   "name": "@talajs/wompi",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "description": "Wompi (El Salvador) for Tala: customers scan a QR code at the register and pay by card on a Wompi payment link; webhooks settle it.",
   "license": "Apache-2.0",
   "homepage": "https://github.com/NovaDovaDao/talajs/tree/main/packages/wompi#readme",

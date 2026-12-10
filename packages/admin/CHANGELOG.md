@@ -1,5 +1,30 @@
 # @talajs/admin
 
+## 0.9.0
+
+### Minor Changes
+
+- 50e95c6: Manual discounts at the register. **Run `tala-db migrate`** (migration `0015`).
+  
+  - Register → Pay → Discount: take an amount or a percentage off the whole order or one line, with a reason. Staff can give up to the business's limit (10% by default) on their own; above it, a manager enters their PIN to approve. Manual discounts can be removed before payment.
+  - Admin → Promotions → "Discounts at the register" (owners): the staff limit and the reasons staff pick from.
+  - New endpoints: `POST /orders/{id}/discounts` (403 `approval_required` with `details.limitBps` over the limit; send `approvalPin`) and `DELETE /orders/{id}/discounts/{discountId}`. Both are audit-logged.
+  - `order.discounts` entries gain `lineId` (null for the whole order), `kind`, `value` and `approvedBy`. Order-wide discounts are shared over the lines in proportion, so `line.discountMinor` and tax stay per line. `allocateDiscounts()` and `lineDiscountLabel()` are exported from `@talajs/contracts`.
+  - `Tenant` gains `staffDiscountLimitBps` and `discountReasons`.
+- 7db2e86: Promo codes, and more kinds of promotion. **Run `tala-db migrate`** (migration `0016`).
+  
+  - Admin → Promotions → New promotion → "With a promo code": a code (case doesn't matter), and optionally how many times it can be used. Uses count open and completed orders; voiding an order gives its use back.
+  - Rewards can now be a percentage off (the whole order, an item, or a category) or an amount off the order, as well as a free item. Any promotion can require the order to include something ("2 croissants").
+  - Register → Pay → Code: enter a code; if it doesn't apply, the register says why (minimum spend not reached, expired, used up, …). The X takes a code off again, with any free item it added.
+  - New endpoint: `POST /orders/{id}/codes`. `DELETE /orders/{id}/discounts/{discountId}` also removes codes. `Promotion` gains `trigger`, `code` and `maxRedemptions`; `OrderDiscount` gains `code`. `planPromotions()` plans the new rewards and reports why a promotion was skipped.
+- 6e6e9dc: Promotions, starting with rewards for paying a certain way: for example, a free espresso with any order paid in full with USDC. **Run `tala-db migrate`** (migration `0014`).
+  
+  - Admin → Promotions: choose the payment module, the free item, and optionally a minimum spend and dates. The register's checkout dialog shows the reward and the reduced balance before the QR code.
+  - The reward applies when one payment covers the whole balance that way, and comes off if the payment is canceled, fails or expires. An item already in the cart becomes free (extras are still charged); otherwise it's added.
+  - Discounts are recorded per order line (`order.discounts`, `line.discountMinor`) and tax is on the discounted amount. `priceOrder` takes a per-line `discountMinor`.
+  - New endpoints: `/promotions` and `POST /orders/{id}/payment-preview`.
+  - `@talajs/dte-sv`: line discounts as `montoDescu` (the price before the discount in `precioUni`), and in `totalDescu`; the PDF shows them.
+
 ## 0.8.1
 
 ### Patch Changes
