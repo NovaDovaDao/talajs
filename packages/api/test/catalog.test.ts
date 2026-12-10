@@ -202,10 +202,43 @@ describe('items, variants and modifiers', () => {
       itemId: latte.body.id,
       available: false,
       priceOverrideMinor: 500,
+      pinned: false,
     })
+    // Pinned stays as it was when a request leaves it out.
+    await api.put(`/stores/${store.id}/items/${latte.body.id}`, { available: false, pinned: true })
+    const again = await api.put(`/stores/${store.id}/items/${latte.body.id}`, { available: true })
+    expect(again.body).toMatchObject({ available: true, pinned: true })
     expect((await api.get(`/stores/${store.id}/items`)).body.data).toHaveLength(1)
     expect(
       (await api.put(`/stores/${store.id}/items/${uuidv7()}`, { available: true })).status,
     ).toBe(422)
+  })
+
+  it('lets staff mark an item sold out, keeping its price override, and logs it', async () => {
+    const { t, api, latte } = await menu()
+    const store = (await api.post('/stores', { name: 'Main', slug: 'main', currency: 'USD' })).body
+    await api.put(`/stores/${store.id}/items/${latte.body.id}`, {
+      available: true,
+      priceOverrideMinor: 500,
+    })
+    const staff = t.as((await t.member('STAFF')).caller)
+    // Prices need a manager; sold out doesn't.
+    expect(
+      (await staff.put(`/stores/${store.id}/items/${latte.body.id}`, { available: false })).status,
+    ).toBe(403)
+    const out = await staff.put(`/stores/${store.id}/items/${latte.body.id}/availability`, {
+      available: false,
+    })
+    expect(out.status).toBe(200)
+    expect(out.body).toMatchObject({ available: false, priceOverrideMinor: 500 })
+    const log = (await api.get('/audit-log')).body.data
+    expect(log[0]).toMatchObject({
+      action: 'item.availability',
+      details: { available: false, summary: 'Latte: sold out' },
+    })
+    expect(
+      (await staff.put(`/stores/${store.id}/items/${uuidv7()}/availability`, { available: true }))
+        .status,
+    ).toBe(404)
   })
 })

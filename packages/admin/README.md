@@ -56,9 +56,12 @@ app.all('/admin/*', (c) => admin(c.req.raw, c.env))
 ## Development
 
 ```sh
-pnpm dev     # Vite on :5173, proxying /tala to the example worker on :8787
+pnpm dev     # Vite on 127.0.0.1:5173, proxying /tala to the example worker on :8787
 pnpm build   # dist/ (the app) and server/ (serveAdmin)
 pnpm test
 ```
+
+Other servers on those ports? Pick others for both: `TALA_ADMIN_PORT=5199 TALA_API_PORT=8799 pnpm dev`
+here, and `TALA_API_PORT=8799 pnpm dev` in `examples/worker`.
 
 Components live in the private `@talajs/ui` package (`packages/ui`), shared with the register screens, and are managed by the shadcn CLI there (`pnpm --filter @talajs/ui exec shadcn add <component>`). The repo's `.mcp.json` registers the shadcn MCP server for Claude Code, pointed at this package.

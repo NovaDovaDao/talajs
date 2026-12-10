@@ -250,6 +250,32 @@ describe('payment', () => {
     expect(fake.calls.some((c) => c.startsWith('remove-discount:'))).toBe(true)
   })
 
+  it('shows pinned items first in Popular, then the best-sellers', async () => {
+    await mount(TABLET, { pinned: ['Brownie'] })
+    await vi.waitFor(() =>
+      expect(document.querySelector('[aria-label="Popular"] [data-item]')).toBeTruthy(),
+    )
+    const popular = [
+      ...document.querySelectorAll<HTMLElement>('[aria-label="Popular"] [data-item] span'),
+    ]
+    expect(popular[0]?.textContent).toBe('Brownie')
+  })
+
+  it('marks an item sold out with a long press, and puts it back on sale', async () => {
+    const fake = await mount(TABLET, { availability: true })
+    tile('Croissant').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
+    await vi.waitFor(() => expect(button('Mark sold out')).toBeTruthy())
+    await userEvent.click(button('Mark sold out'))
+    await vi.waitFor(() => expect(tile('Croissant').textContent).toContain('Sold out'))
+    expect(fake.calls.some((c) => c.endsWith(':false') && c.startsWith('availability:'))).toBe(true)
+    // Tapping a sold-out item doesn't add it: it offers to put it back.
+    await userEvent.click(tile('Croissant'))
+    await vi.waitFor(() => expect(button('Back on sale')).toBeTruthy())
+    expect(total().textContent).toBe('$0.00')
+    await userEvent.click(button('Back on sale'))
+    await vi.waitFor(() => expect(tile('Croissant').textContent).not.toContain('Sold out'))
+  })
+
   it('applies a promo code, and says why one does not work', async () => {
     const fake = await mount(TABLET, {
       discounts: { limitBps: 1000, managerPin: '2222', reasons: [], codes: { WELCOME10: 1000 } },

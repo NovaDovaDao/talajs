@@ -20,6 +20,9 @@ export interface AuditRecord {
     | 'fiscal_document'
     | 'promotion'
     | 'order'
+    | 'item'
+    | 'price_change'
+    | 'store'
   subjectId: string
   details?: Record<string, unknown>
 }

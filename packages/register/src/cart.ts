@@ -48,6 +48,11 @@ export function useCatalogIndex(catalog: Catalog | undefined) {
       !item.archivedAt &&
       liveVariants(item).length > 0 &&
       settings.get(item.id)?.available !== false
+    /** On the menu here, but marked sold out at this store. */
+    const soldOut = (item: Item) =>
+      !item.archivedAt &&
+      liveVariants(item).length > 0 &&
+      settings.get(item.id)?.available === false
     return {
       currency,
       items,
@@ -59,6 +64,9 @@ export function useCatalogIndex(catalog: Catalog | undefined) {
       groupsOf,
       needsChoice,
       sellable,
+      soldOut,
+      /** Pinned first in the Popular row at this store. */
+      pinned: (item: Item) => settings.get(item.id)?.pinned === true,
     }
   }, [catalog])
 }

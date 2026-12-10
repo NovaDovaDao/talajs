@@ -90,6 +90,7 @@ model Tenant {
   fiscalSequences FiscalSequence[]
   taxProfiles     CustomerTaxProfile[]
   promotions      Promotion[]
+  priceChanges    PriceChange[]
   orderDiscounts  OrderDiscount[]
 
   @@map("tenant")
@@ -367,6 +368,8 @@ model StoreItem {
   itemId             String  @map("item_id") @db.Uuid
   available          Boolean @default(true)
   priceOverrideMinor Int?    @map("price_override_minor")
+  /// First in the register's Popular row at this store, before the best-sellers.
+  pinned             Boolean @default(false)
 
   store Store @relation(fields: [tenantId, storeId], references: [tenantId, id], onDelete: Cascade)
   item  Item  @relation(fields: [tenantId, itemId], references: [tenantId, id], onDelete: Cascade)
@@ -388,6 +391,8 @@ model StockLevel {
   /// When true, online/admin orders are refused instead of driving stock negative.
   /// Offline terminal sales are always accepted (see docs/PLAN.md §2.4).
   trackStrictly Boolean  @default(true) @map("track_strictly")
+  /// Running low at or below this many: time to reorder. Null: no warning.
+  reorderAt     Int?     @map("reorder_at")
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -611,6 +616,9 @@ model OrderLine {
   voidedAt            DateTime? @map("voided_at") @db.Timestamptz(3)
   voidedBy            String?   @map("voided_by")
   voidReason          String?   @map("void_reason")
+  /// Marked made on the kitchen or bar screen.
+  preparedAt          DateTime? @map("prepared_at") @db.Timestamptz(3)
+  preparedBy          String?   @map("prepared_by")
 
   order          Order               @relation(fields: [tenantId, orderId], references: [tenantId, id], onDelete: Cascade)
   variant        Variant?            @relation(fields: [tenantId, variantId], references: [tenantId, id], onDelete: Restrict)
@@ -620,6 +628,7 @@ model OrderLine {
 
   @@unique([tenantId, id])
   @@index([tenantId, orderId])
+  @@index([tenantId, addedAt])
   @@map("order_line")
   @@schema("tala")
 }
@@ -1754,5 +1763,36 @@ model CustomerTaxProfile {
   @@unique([tenantId, id])
   @@index([tenantId, taxId])
   @@map("customer_tax_profile")
+  @@schema("tala")
+}
+
+enum PriceChangeStatus {
+  SCHEDULED
+  APPLIED
+  CANCELED
+
+  @@map("price_change_status")
+  @@schema("tala")
+}
+
+/// New prices for many variants at once, now or at a set time (docs: @talajs/api price changes).
+model PriceChange {
+  id          String            @id @db.Uuid
+  tenantId    String            @map("tenant_id") @db.Uuid
+  name        String
+  effectiveAt DateTime          @map("effective_at") @db.Timestamptz(3)
+  status      PriceChangeStatus @default(SCHEDULED)
+  /// `[{ variantId, priceMinor, fromMinor }]`; `fromMinor` is filled in when applied.
+  changes     Json
+  appliedAt   DateTime?         @map("applied_at") @db.Timestamptz(3)
+  createdBy   String            @map("created_by")
+  createdAt   DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([status, effectiveAt])
+  @@map("price_change")
   @@schema("tala")
 }

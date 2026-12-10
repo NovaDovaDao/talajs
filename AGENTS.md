@@ -62,6 +62,10 @@ pnpm format                                 # Biome, writes fixes
 pnpm --filter @talajs/admin dev
 ```
 
+To see a UI change in the real app (admin and register against the example worker), follow
+`.claude/skills/run-tala-admin/SKILL.md`. The user may have servers on 5173 and 8787: check
+first, and use `TALA_ADMIN_PORT` / `TALA_API_PORT` rather than stopping theirs.
+
 Run the affected packages' `typecheck` and `test` before you say something is done, and
 `pnpm lint` before committing. Tests run in workerd (`@cloudflare/vitest-plugin`), not Node.
 

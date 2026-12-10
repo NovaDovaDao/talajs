@@ -295,6 +295,8 @@ export const StoreItem = z
     itemId: Id,
     available: z.boolean(),
     priceOverrideMinor: z.number().int().nullable(),
+    /** First in the register's Popular row here. */
+    pinned: z.boolean(),
   })
   .meta({ id: 'StoreItem' })
 export type StoreItem = z.infer<typeof StoreItem>
@@ -303,6 +305,14 @@ export const PutStoreItem = z
   .object({
     available: z.boolean(),
     priceOverrideMinor: NonNegativeMinorUnits.nullable().default(null),
+    /** Omit to leave as it is. */
+    pinned: z.boolean().optional(),
   })
   .meta({ id: 'PutStoreItem' })
 export type PutStoreItem = z.infer<typeof PutStoreItem>
+
+/** Sold out, or back on sale, at a store: staff can do this; prices stay as they are. */
+export const PutStoreItemAvailability = z
+  .object({ available: z.boolean() })
+  .meta({ id: 'PutStoreItemAvailability' })
+export type PutStoreItemAvailability = z.infer<typeof PutStoreItemAvailability>

@@ -14,6 +14,7 @@ import {
   ModifierGroup,
   NameSearchQuery,
   PutStoreItem,
+  PutStoreItemAvailability,
   Store,
   StoreItem,
   TaxRate,
@@ -204,6 +205,33 @@ export function registerCatalogRoutes<E>(app: TalaApp<E>) {
         c,
         StoreItem,
         await stores.putStoreItem(tenantOf(c), id, itemId, c.req.valid('json')),
+      )
+    },
+  )
+
+  app.openapi(
+    createRoute({
+      method: 'put',
+      path: tenantPath('/stores/{id}/items/{itemId}/availability'),
+      tags: ['Stores'],
+      summary: 'Mark an item sold out, or back on sale, at a store',
+      description:
+        "Staff can do this (prices need a manager). The register stops offering the item until it's back. Audit-logged.",
+      request: { params: NestedParams('itemId'), ...jsonBody(PutStoreItemAvailability) },
+      responses: { 200: json(StoreItem, 'Store item setting'), ...errorResponses },
+    }),
+    async (c) => {
+      requireRole(c, 'STAFF')
+      const { id, itemId } = c.req.valid('param')
+      return send(
+        c,
+        StoreItem,
+        await stores.setStoreItemAvailability(
+          tenantOf(c),
+          id,
+          itemId,
+          c.req.valid('json').available,
+        ),
       )
     },
   )

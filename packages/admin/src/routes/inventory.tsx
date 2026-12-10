@@ -1,4 +1,4 @@
-import type { StockLevel, StockMovement } from '@talajs/contracts'
+import { isLow, type StockLevel, type StockMovement } from '@talajs/contracts'
 import { Badge } from '@talajs/ui/components/badge'
 import { Button } from '@talajs/ui/components/button'
 import { Field, FieldDescription, FieldLabel } from '@talajs/ui/components/field'
@@ -38,16 +38,24 @@ function LevelDialog({ level, trigger }: { level?: StockLevel; trigger: React.Re
   const [unit, setUnit] = useState('each')
   const [onHand, setOnHand] = useState('0')
   const [strict, setStrict] = useState(true)
+  const [reorderAt, setReorderAt] = useState('')
+  const reorder = reorderAt.trim() === '' ? null : Number(reorderAt)
   const save = useAction(
     (_: void, { api, tenant }) =>
       level
-        ? api.patch(tenant.path(`/stock-levels/${level.id}`), { name, unit, trackStrictly: strict })
+        ? api.patch(tenant.path(`/stock-levels/${level.id}`), {
+            name,
+            unit,
+            trackStrictly: strict,
+            reorderAt: reorder,
+          })
         : api.post(tenant.path('/stock-levels'), {
             storeId,
             name,
             unit,
             onHand: Number(onHand) || 0,
             trackStrictly: strict,
+            reorderAt: reorder,
           }),
     { success: level ? 'Stock level updated' : 'Stock level added' },
   )
@@ -60,9 +68,14 @@ function LevelDialog({ level, trigger }: { level?: StockLevel; trigger: React.Re
         setUnit(level?.unit ?? 'each')
         setOnHand('0')
         setStrict(level?.trackStrictly ?? true)
+        setReorderAt(level?.reorderAt === null || !level ? '' : String(level.reorderAt))
       }}
       pending={save.isPending}
-      disabled={!name.trim() || (!level && !storeId)}
+      disabled={
+        !name.trim() ||
+        (!level && !storeId) ||
+        (reorder !== null && (!Number.isInteger(reorder) || reorder < 0))
+      }
       onSubmit={() =>
         save
           .mutateAsync()
@@ -97,6 +110,21 @@ function LevelDialog({ level, trigger }: { level?: StockLevel; trigger: React.Re
           </Field>
         )}
       </div>
+      <Field>
+        <FieldLabel htmlFor="l-reorder">Reorder at (optional)</FieldLabel>
+        <Input
+          id="l-reorder"
+          type="number"
+          min={0}
+          className="w-32"
+          value={reorderAt}
+          onChange={(e) => setReorderAt(e.target.value)}
+          placeholder="—"
+        />
+        <FieldDescription>
+          At or below this, it shows as running low here and on the Overview.
+        </FieldDescription>
+      </Field>
       <Field orientation="horizontal">
         <Switch id="l-strict" checked={strict} onCheckedChange={setStrict} />
         <FieldLabel htmlFor="l-strict">Never sell below zero</FieldLabel>
@@ -264,6 +292,20 @@ export function Inventory() {
   const tenant = useTenant()
   const store = tenant.stores.find((s) => s.id === tenant.storeId)
   const levels = useAll<StockLevel>('/stock-levels', { storeId: tenant.storeId })
+  const [q, setQ] = useState('')
+  const [lowOnly, setLowOnly] = useState(false)
+  const needsStock = (l: StockLevel) => l.onHand <= 0 || isLow(l)
+  const shown = (levels.data ?? [])
+    .filter((l) => l.name.toLowerCase().includes(q.trim().toLowerCase()))
+    .filter((l) => !lowOnly || needsStock(l))
+    // Out of stock first, then running low, then the rest by name.
+    .sort(
+      (a, b) =>
+        Number(b.onHand <= 0) - Number(a.onHand <= 0) ||
+        Number(isLow(b)) - Number(isLow(a)) ||
+        a.name.localeCompare(b.name),
+    )
+  const lowCount = (levels.data ?? []).filter(needsStock).length
   return (
     <>
       <PageHeader
@@ -296,50 +338,84 @@ export function Inventory() {
             description="Track stock for items that can run out, then link them to variants or modifiers."
           />
         ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Item</TableHead>
-                <TableHead className="text-right">On hand</TableHead>
-                <TableHead>Rule</TableHead>
-                <TableHead />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {levels.data.map((l) => (
-                <TableRow key={l.id}>
-                  <TableCell className="font-medium">{l.name}</TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    <span className={l.onHand <= 0 ? 'font-semibold text-destructive' : ''}>
-                      {l.onHand}
-                    </span>{' '}
-                    <span className="text-muted-foreground">{l.unit}</span>
-                  </TableCell>
-                  <TableCell>
-                    <Badge variant="outline">
-                      {l.trackStrictly ? 'Never below zero' : 'May go negative'}
-                    </Badge>
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex justify-end gap-1">
-                      <AdjustDialog level={l} />
-                      <Movements level={l} />
-                      {tenant.can('MANAGER') && (
-                        <LevelDialog
-                          level={l}
-                          trigger={
-                            <Button size="icon-sm" variant="ghost" aria-label={`Edit ${l.name}`}>
-                              <Pencil />
-                            </Button>
-                          }
-                        />
-                      )}
-                    </div>
-                  </TableCell>
+          <>
+            <div className="flex flex-wrap items-center gap-3">
+              <Input
+                aria-label="Filter stock"
+                placeholder="Filter by name"
+                className="max-w-sm"
+                data-page-search
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+              />
+              <label className="flex items-center gap-2 text-sm">
+                <Switch checked={lowOnly} onCheckedChange={setLowOnly} />
+                Needs restocking ({lowCount})
+              </label>
+            </div>
+            {shown.length === 0 && (
+              <p className="text-sm text-muted-foreground">
+                {lowOnly ? 'Nothing needs restocking.' : `Nothing tracked is called "${q.trim()}".`}
+              </p>
+            )}
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Item</TableHead>
+                  <TableHead className="text-right">On hand</TableHead>
+                  <TableHead>Rule</TableHead>
+                  <TableHead />
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHeader>
+              <TableBody>
+                {shown.map((l) => (
+                  <TableRow key={l.id}>
+                    <TableCell className="font-medium">{l.name}</TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      <span
+                        className={
+                          l.onHand <= 0
+                            ? 'font-semibold text-destructive'
+                            : isLow(l)
+                              ? 'font-semibold text-amber-600 dark:text-amber-400'
+                              : ''
+                        }
+                      >
+                        {l.onHand}
+                      </span>{' '}
+                      <span className="text-muted-foreground">{l.unit}</span>
+                      {l.reorderAt !== null && (
+                        <span className="block text-xs text-muted-foreground">
+                          reorder at {l.reorderAt}
+                        </span>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant="outline">
+                        {l.trackStrictly ? 'Never below zero' : 'May go negative'}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex justify-end gap-1">
+                        <AdjustDialog level={l} />
+                        <Movements level={l} />
+                        {tenant.can('MANAGER') && (
+                          <LevelDialog
+                            level={l}
+                            trigger={
+                              <Button size="icon-sm" variant="ghost" aria-label={`Edit ${l.name}`}>
+                                <Pencil />
+                              </Button>
+                            }
+                          />
+                        )}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </>
         )}
       </PageBody>
     </>

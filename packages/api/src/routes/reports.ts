@@ -1,13 +1,26 @@
 import { createRoute } from '@hono/zod-openapi'
 import {
+  CloseDay,
+  CloseOut,
+  CloseOutQuery,
   ModifierUsage,
   ModifierUsageQuery,
   SalesReport,
   SalesReportQuery,
   TenantParams,
 } from '@talajs/contracts'
+import { closeDay, closeOut } from '../domain/close-out.js'
 import { modifierUsage, salesReport } from '../domain/reports.js'
-import { errorResponses, json, send, type TalaApp, tenantOf, tenantPath } from '../lib/openapi.js'
+import {
+  errorResponses,
+  json,
+  jsonBody,
+  send,
+  type TalaApp,
+  tenantOf,
+  tenantPath,
+} from '../lib/openapi.js'
+import { requireRole } from '../middleware/index.js'
 
 export function registerReportRoutes<E>(app: TalaApp<E>) {
   app.openapi(
@@ -36,5 +49,39 @@ export function registerReportRoutes<E>(app: TalaApp<E>) {
       responses: { 200: json(ModifierUsage, 'The report'), ...errorResponses },
     }),
     async (c) => send(c, ModifierUsage, await modifierUsage(tenantOf(c), c.req.valid('query'))),
+  )
+
+  app.openapi(
+    createRoute({
+      method: 'get',
+      path: tenantPath('/reports/close-out'),
+      tags: ['Reports'],
+      summary: 'Close out a business day',
+      description:
+        "One store's business day (between its day cut-offs): sales, payments by type, the cash the drawer should hold, discounts and voids by person, tabs still open, and the cash counted if the day has been closed.",
+      request: { params: TenantParams, query: CloseOutQuery },
+      responses: { 200: json(CloseOut, 'The close-out'), ...errorResponses },
+    }),
+    async (c) => {
+      requireRole(c, 'MANAGER')
+      return send(c, CloseOut, await closeOut(tenantOf(c), c.req.valid('query')))
+    },
+  )
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: tenantPath('/reports/close-out'),
+      tags: ['Reports'],
+      summary: 'Close a business day with the cash counted',
+      description:
+        'Records the cash counted against what was expected (in the activity log). Closing the same day again records a new count, which replaces the old one.',
+      request: { params: TenantParams, ...jsonBody(CloseDay) },
+      responses: { 200: json(CloseOut, 'The close-out'), ...errorResponses },
+    }),
+    async (c) => {
+      requireRole(c, 'MANAGER')
+      return send(c, CloseOut, await closeDay(tenantOf(c), c.req.valid('json')))
+    },
   )
 }

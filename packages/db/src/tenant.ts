@@ -47,6 +47,7 @@ const MODEL_SCOPE: Record<Prisma.ModelName, Scope> = {
   PaymentAccount: 'tenant-owned',
   PaymentType: 'tenant-owned',
   Promotion: 'tenant-owned',
+  PriceChange: 'tenant-owned',
   OrderDiscount: 'tenant-owned',
   ProviderEvent: 'system',
   SyncMutation: 'tenant-owned',

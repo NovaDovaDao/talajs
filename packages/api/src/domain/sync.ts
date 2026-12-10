@@ -736,7 +736,13 @@ const loaders: Record<
     storeId
       ? ctx.db.storeItem.findUnique({
           where: { tenantId_storeId_itemId: { tenantId: ctx.tenantId, storeId, itemId } },
-          select: { storeId: true, itemId: true, available: true, priceOverrideMinor: true },
+          select: {
+            storeId: true,
+            itemId: true,
+            available: true,
+            priceOverrideMinor: true,
+            pinned: true,
+          },
         })
       : null,
 }

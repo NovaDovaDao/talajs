@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Receipt } from 'lucide-react'
 import type { RegisterData } from '../data'
 import { money } from '../money'
+import { tabAge, tabAgeClass, useNow } from '../tab-age'
 import { Panel } from './panel'
 
 const since = (iso: string) =>
@@ -18,6 +19,7 @@ export function TabsSheet({
   onPick: (tab: OrderHeader) => void
   onClose: () => void
 }) {
+  const now = useNow()
   const tabs = useQuery({
     queryKey: ['register', data.key, 'tabs'],
     queryFn: () => data.loadOpenTabs(),
@@ -47,7 +49,10 @@ export function TabsSheet({
                     {t.tabName ?? `Order ${t.number}`}
                   </span>
                   <span className="block text-sm text-muted-foreground">
-                    Since {since(t.openedAt)}
+                    Since {since(t.openedAt)} ·{' '}
+                    <span className={tabAgeClass[tabAge(t.openedAt, now).level]}>
+                      {tabAge(t.openedAt, now).label}
+                    </span>
                   </span>
                 </span>
                 <span className="text-right tabular-nums">

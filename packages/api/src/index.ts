@@ -11,6 +11,7 @@ export {
   type InvitationEmailData,
   renderInvitation,
 } from './domain/invitations.js'
+export { sweepPriceChanges } from './domain/price-changes.js'
 export type { SelfServeTenants } from './domain/tenancy.js'
 export { type ReceiptData, type RenderedEmail, renderReceipt } from './email/receipt.js'
 export type { EmailAttachment, EmailMessage, Mailer } from './email/types.js'

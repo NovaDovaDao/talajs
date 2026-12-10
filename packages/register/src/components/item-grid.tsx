@@ -28,6 +28,7 @@ export function ItemFilters({
         <Search className="pointer-events-none absolute top-1/2 left-3 size-5 -translate-y-1/2 text-muted-foreground" />
         <Input
           type="search"
+          data-page-search
           aria-label="Find an item"
           placeholder="Find an item"
           className="h-11 pr-11 pl-10 text-base"
@@ -73,15 +74,18 @@ export function ItemTile({
   index,
   flashing,
   onTap,
+  onLongPress,
   compact = false,
 }: {
   item: Item
   index: CatalogIndex
   flashing: boolean
   onTap: () => void
+  onLongPress?: (() => void) | undefined
   compact?: boolean
 }) {
-  const tap = useTap(onTap)
+  const tap = useTap(onTap, onLongPress)
+  const soldOut = index.soldOut(item)
   const live = index.liveVariants(item)
   const from = Math.min(...live.map((v) => index.unitPrice(item, v.id)))
   return (
@@ -89,12 +93,21 @@ export function ItemTile({
       type="button"
       data-item={item.id}
       {...tap}
-      className={`flex touch-manipulation flex-col justify-between rounded-xl border bg-card p-3 text-left select-none transition-colors [-webkit-touch-callout:none] focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none ${compact ? 'min-h-16 w-36 shrink-0' : 'min-h-24'} ${flashing ? 'border-primary bg-primary/15' : 'hover:bg-accent'}`}
+      aria-label={soldOut ? `${item.name}, sold out` : undefined}
+      className={`flex touch-manipulation flex-col justify-between rounded-xl border bg-card p-3 text-left select-none transition-colors [-webkit-touch-callout:none] focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none ${compact ? 'min-h-16 w-36 shrink-0' : 'min-h-24'} ${flashing ? 'border-primary bg-primary/15' : soldOut ? 'border-dashed opacity-60' : 'hover:bg-accent'}`}
     >
-      <span className="line-clamp-2 font-medium leading-snug">{item.name}</span>
+      <span className={`line-clamp-2 font-medium leading-snug ${soldOut ? 'line-through' : ''}`}>
+        {item.name}
+      </span>
       <span className="text-sm text-muted-foreground tabular-nums">
-        {live.length > 1 ? 'from ' : ''}
-        {money(from, index.currency)}
+        {soldOut ? (
+          <span className="font-medium text-destructive">Sold out</span>
+        ) : (
+          <>
+            {live.length > 1 ? 'from ' : ''}
+            {money(from, index.currency)}
+          </>
+        )}
       </span>
     </button>
   )
@@ -105,11 +118,13 @@ export function ItemGrid({
   index,
   flashing,
   onTap,
+  onLongPress,
 }: {
   items: Item[]
   index: CatalogIndex
   flashing: string | null
   onTap: (item: Item) => void
+  onLongPress?: ((item: Item) => void) | undefined
 }) {
   return (
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
@@ -120,6 +135,7 @@ export function ItemGrid({
           index={index}
           flashing={flashing === item.id}
           onTap={() => onTap(item)}
+          onLongPress={onLongPress && (() => onLongPress(item))}
         />
       ))}
     </div>
@@ -132,11 +148,13 @@ export function Favourites({
   index,
   flashing,
   onTap,
+  onLongPress,
 }: {
   items: Item[]
   index: CatalogIndex
   flashing: string | null
   onTap: (item: Item) => void
+  onLongPress?: ((item: Item) => void) | undefined
 }) {
   if (items.length === 0) return null
   return (
@@ -151,6 +169,7 @@ export function Favourites({
             compact
             flashing={flashing === item.id}
             onTap={() => onTap(item)}
+            onLongPress={onLongPress && (() => onLongPress(item))}
           />
         ))}
       </div>

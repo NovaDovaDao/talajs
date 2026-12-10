@@ -119,7 +119,7 @@ async function setItemLinks(
 }
 
 /** Every change to an item or its variants bumps `version` and appends to the change feed. */
-async function touchItem(tx: TenantTx, ctx: TenantContext, itemId: string) {
+export async function touchItem(tx: TenantTx, ctx: TenantContext, itemId: string) {
   await tx.item.update({ where: { id: itemId }, data: { version: { increment: 1 } } })
   await recordChange(tx, ctx.tenantId, 'item', itemId, 'upsert')
 }

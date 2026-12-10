@@ -177,6 +177,7 @@ export function Customers() {
               value={q}
               onChange={(e) => setQ(e.target.value)}
               aria-label="Search customers"
+              data-page-search
             />
           </InputGroup>
           <Select value={tag} onValueChange={setTag}>

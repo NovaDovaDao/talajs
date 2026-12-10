@@ -12,6 +12,7 @@ import { toPage, withCursor } from '../lib/pagination.js'
 import type { TenantContext } from '../types.js'
 import { assertStoreAccess, storeFilter } from './access.js'
 import { archivedFilter } from './archive.js'
+import { audit } from './audit.js'
 import { fiscalSettings } from './fiscal.js'
 
 const storeSelect = {
@@ -95,7 +96,55 @@ export async function listStoreItems(ctx: TenantContext, storeId: string) {
   return ctx.db.storeItem.findMany({
     where: { storeId },
     orderBy: { itemId: 'asc' },
-    select: { storeId: true, itemId: true, available: true, priceOverrideMinor: true },
+    select: {
+      storeId: true,
+      itemId: true,
+      available: true,
+      priceOverrideMinor: true,
+      pinned: true,
+    },
+  })
+}
+
+/**
+ * Mark an item sold out, or back on sale, at a store. Any staff member can: it's what happens
+ * when the oat milk runs out. Its price override stays. Audit-logged.
+ */
+export async function setStoreItemAvailability(
+  ctx: TenantContext,
+  storeId: string,
+  itemId: string,
+  available: boolean,
+) {
+  assertStoreAccess(ctx, storeId)
+  return ctx.db.$transaction(async (tx) => {
+    const item = await tx.item.findUnique({ where: { id: itemId }, select: { name: true } })
+    if (!item) throw notFound('Item')
+    const row = await tx.storeItem.upsert({
+      where: { tenantId_storeId_itemId: { tenantId: ctx.tenantId, storeId, itemId } },
+      create: { tenantId: ctx.tenantId, storeId, itemId, available },
+      update: { available },
+      select: {
+        storeId: true,
+        itemId: true,
+        available: true,
+        priceOverrideMinor: true,
+        pinned: true,
+      },
+    })
+    await recordChange(tx, ctx.tenantId, 'store_item', itemId, 'upsert', storeId)
+    await audit(tx, ctx.tenantId, {
+      actor: ctx.actor,
+      action: 'item.availability',
+      subjectType: 'item',
+      subjectId: itemId,
+      details: {
+        storeId,
+        available,
+        summary: `${item.name}: ${available ? 'back on sale' : 'sold out'}`,
+      },
+    })
+    return row
   })
 }
 
@@ -111,7 +160,13 @@ export async function putStoreItem(
       where: { tenantId_storeId_itemId: { tenantId: ctx.tenantId, storeId, itemId } },
       create: { tenantId: ctx.tenantId, storeId, itemId, ...input },
       update: input,
-      select: { storeId: true, itemId: true, available: true, priceOverrideMinor: true },
+      select: {
+        storeId: true,
+        itemId: true,
+        available: true,
+        priceOverrideMinor: true,
+        pinned: true,
+      },
     })
     await recordChange(tx, ctx.tenantId, 'store_item', itemId, 'upsert', storeId)
     return row

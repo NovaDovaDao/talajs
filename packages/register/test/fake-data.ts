@@ -112,6 +112,10 @@ export function fakeData(
     pricesIncludeTax?: boolean
     /** The business issues tax documents: business invoices at checkout. */
     invoices?: boolean
+    /** Staff can mark items sold out from the register. */
+    availability?: boolean
+    /** Items (by name) pinned first in the Popular row. */
+    pinned?: string[]
     /** Manual discounts: staff up to `limitBps`, more with the manager's PIN. */
     discounts?: {
       limitBps: number
@@ -123,6 +127,18 @@ export function fakeData(
   } = {},
 ) {
   if (opts.pricesIncludeTax) catalog.store.pricesIncludeTax = true
+  for (const name of opts.pinned ?? []) {
+    const item = catalog.items.find((i) => i.name === name)
+    if (item) {
+      catalog.storeItems.push({
+        storeId: catalog.store.id,
+        itemId: item.id,
+        available: true,
+        priceOverrideMinor: null,
+        pinned: true,
+      })
+    }
+  }
   catalog.paymentTypes = (opts.paymentTypes ?? [{ name: 'Card', method: 'CARD' }]).map((t, i) => ({
     id: id(),
     name: t.name,
@@ -233,7 +249,8 @@ export function fakeData(
   const data: RegisterData = {
     key: 'fake',
     async loadCatalog() {
-      return catalog
+      // A new object each time, as from the network: React sees the change.
+      return { ...catalog, storeItems: [...catalog.storeItems] }
     },
     async loadFavourites() {
       return [catalog.items[1]?.id ?? '', catalog.items[0]?.id ?? '']
@@ -356,6 +373,17 @@ export function fakeData(
         fiscal,
       } as Order)
     },
+  }
+  if (opts.availability) {
+    data.availability = {
+      async set(itemId, available) {
+        calls.push(`availability:${itemId}:${available}`)
+        catalog.storeItems = [
+          ...catalog.storeItems.filter((s) => s.itemId !== itemId),
+          { storeId: catalog.store.id, itemId, available, priceOverrideMinor: null, pinned: false },
+        ]
+      },
+    }
   }
   if (opts.discounts) {
     const { limitBps, managerPin, reasons, codes } = opts.discounts
