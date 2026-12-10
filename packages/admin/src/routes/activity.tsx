@@ -42,6 +42,9 @@ const ACTION: Record<string, string> = {
   'discount.added': 'Gave a discount',
   'discount.removed': 'Removed a discount',
   'item.availability': "Changed what's on sale",
+  'price_change.created': 'Set new prices',
+  'price_change.applied': 'Prices changed',
+  'price_change.canceled': 'Canceled a price change',
 }
 
 const when = (iso: string) =>

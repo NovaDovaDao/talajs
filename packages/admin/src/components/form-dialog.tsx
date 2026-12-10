@@ -29,6 +29,7 @@ export function FormDialog({
   children,
   open: controlledOpen,
   onOpenChange,
+  className = '',
 }: {
   trigger?: ReactNode
   title: string
@@ -41,6 +42,8 @@ export function FormDialog({
   children: ReactNode
   open?: boolean
   onOpenChange?: (open: boolean) => void
+  /** Extra classes for the dialog, e.g. a wider `sm:max-w-2xl`. */
+  className?: string
 }) {
   const [uncontrolled, setUncontrolled] = useState(false)
   const open = controlledOpen ?? uncontrolled
@@ -57,7 +60,9 @@ export function FormDialog({
     <Dialog open={open} onOpenChange={setOpen}>
       {trigger && <DialogTrigger asChild>{trigger}</DialogTrigger>}
       {/* Tall forms scroll between a fixed header and footer, within the viewport. */}
-      <DialogContent className="flex max-h-[min(90svh,56rem)] flex-col gap-0 overflow-hidden p-0">
+      <DialogContent
+        className={`flex max-h-[min(90svh,56rem)] flex-col gap-0 overflow-hidden p-0 ${className}`}
+      >
         <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
           <DialogHeader className="p-4 pr-12">
             <DialogTitle>{title}</DialogTitle>

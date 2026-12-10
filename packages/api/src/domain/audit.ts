@@ -21,6 +21,7 @@ export interface AuditRecord {
     | 'promotion'
     | 'order'
     | 'item'
+    | 'price_change'
   subjectId: string
   details?: Record<string, unknown>
 }

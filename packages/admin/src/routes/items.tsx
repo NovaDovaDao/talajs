@@ -1,4 +1,4 @@
-import type { Category, Item, StoreItem, TaxRate } from '@talajs/contracts'
+import type { Category, Item, PriceChange, StoreItem, TaxRate } from '@talajs/contracts'
 import { Badge } from '@talajs/ui/components/badge'
 import { Button } from '@talajs/ui/components/button'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@talajs/ui/components/input-group'
@@ -18,11 +18,12 @@ import {
   TableHeader,
   TableRow,
 } from '@talajs/ui/components/table'
-import { LayoutGrid, Pin, PinOff, Plus, Search } from 'lucide-react'
+import { CalendarClock, LayoutGrid, Pin, PinOff, Plus, Search, Tags } from 'lucide-react'
 import { useDeferredValue, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { ArchivedBadge } from '@/components/archive'
 import { PageBody, PageHeader } from '@/components/page'
+import { PriceChangeDialog } from '@/components/price-change-dialog'
 import { EmptyState, ErrorState, Loading, LoadMore } from '@/components/states'
 import { money } from '@/lib/format'
 import { useAction, useAll, useList, useResource } from '@/lib/queries'
@@ -123,6 +124,42 @@ function PinButton({
   )
 }
 
+/** Price changes waiting for their time, to cancel if plans change (managers). */
+function ScheduledPriceChanges() {
+  const scheduled = useAll<PriceChange>('/price-changes', { status: 'SCHEDULED' })
+  const cancel = useAction(
+    (id: string, { api, tenant }) => api.del(tenant.path(`/price-changes/${id}`)),
+    { success: 'Price change canceled' },
+  )
+  const list = scheduled.data ?? []
+  if (list.length === 0) return null
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border p-3">
+      {list.map((c) => (
+        <div key={c.id} className="flex flex-wrap items-center gap-2 text-sm">
+          <CalendarClock className="size-4 text-muted-foreground" />
+          <span className="font-medium">{c.name}</span>
+          <span className="text-muted-foreground">
+            {c.changes.length} prices, from{' '}
+            {new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(
+              new Date(c.effectiveAt),
+            )}
+          </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="ml-auto"
+            disabled={cancel.isPending}
+            onClick={() => cancel.mutate(c.id)}
+          >
+            Cancel
+          </Button>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 export function Items() {
   const tenant = useTenant()
   const navigate = useNavigate()
@@ -139,6 +176,8 @@ export function Items() {
   const storeItems = useResource<{ data: StoreItem[] }>(store ? `/stores/${store.id}/items` : null)
   const setting = new Map((storeItems.data?.data ?? []).map((s) => [s.itemId, s]))
   const categories = useAll<Category>('/categories')
+  // Every item, for changing prices across the menu (the list above is filtered and paged).
+  const allItems = useAll<Item>('/items')
   const taxRates = useAll<TaxRate>('/tax-rates', { includeArchived: true })
   const catName = new Map((categories.data ?? []).map((c) => [c.id, c.name]))
   const rate = new Map((taxRates.data ?? []).map((r) => [r.id, r.rateBps]))
@@ -167,6 +206,17 @@ export function Items() {
               <Switch checked={showArchived} onCheckedChange={setShowArchived} /> Show archived
             </label>
             {tenant.can('MANAGER') && (
+              <PriceChangeDialog
+                items={allItems.data ?? []}
+                categories={categories.data ?? []}
+                trigger={
+                  <Button variant="outline">
+                    <Tags /> Change prices
+                  </Button>
+                }
+              />
+            )}
+            {tenant.can('MANAGER') && (
               <Button asChild>
                 <Link to="new">
                   <Plus /> New item
@@ -177,6 +227,7 @@ export function Items() {
         }
       />
       <PageBody>
+        {tenant.can('MANAGER') && <ScheduledPriceChanges />}
         <InputGroup className="max-w-sm">
           <InputGroupAddon>
             <Search />

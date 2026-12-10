@@ -90,6 +90,7 @@ model Tenant {
   fiscalSequences FiscalSequence[]
   taxProfiles     CustomerTaxProfile[]
   promotions      Promotion[]
+  priceChanges    PriceChange[]
   orderDiscounts  OrderDiscount[]
 
   @@map("tenant")
@@ -1758,5 +1759,36 @@ model CustomerTaxProfile {
   @@unique([tenantId, id])
   @@index([tenantId, taxId])
   @@map("customer_tax_profile")
+  @@schema("tala")
+}
+
+enum PriceChangeStatus {
+  SCHEDULED
+  APPLIED
+  CANCELED
+
+  @@map("price_change_status")
+  @@schema("tala")
+}
+
+/// New prices for many variants at once, now or at a set time (docs: @talajs/api price changes).
+model PriceChange {
+  id          String            @id @db.Uuid
+  tenantId    String            @map("tenant_id") @db.Uuid
+  name        String
+  effectiveAt DateTime          @map("effective_at") @db.Timestamptz(3)
+  status      PriceChangeStatus @default(SCHEDULED)
+  /// `[{ variantId, priceMinor, fromMinor }]`; `fromMinor` is filled in when applied.
+  changes     Json
+  appliedAt   DateTime?         @map("applied_at") @db.Timestamptz(3)
+  createdBy   String            @map("created_by")
+  createdAt   DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([status, effectiveAt])
+  @@map("price_change")
   @@schema("tala")
 }

@@ -6,6 +6,7 @@ import {
   redeliverEvents,
   sweepCheckouts,
   sweepFiscal,
+  sweepPriceChanges,
 } from '@talajs/api'
 import { cloudflareAccess } from '@talajs/api/auth/cloudflare-access'
 import { oidc } from '@talajs/api/auth/oidc'
@@ -182,6 +183,8 @@ export default {
         cleanupOAuthClients(client),
         // Asks the providers first, and closes their payment pages.
         sweepCheckouts(client, { payments: payments(env), encryptionKey: env.TALA_ENCRYPTION_KEY }),
+        // Scheduled price changes whose time has come.
+        sweepPriceChanges(client),
         // Retries tax documents, and works through contingencies once Hacienda answers.
         sweepFiscal(client, { fiscal: fiscal(env), encryptionKey: env.TALA_ENCRYPTION_KEY }),
       ]).finally(() => client.dispose()),
