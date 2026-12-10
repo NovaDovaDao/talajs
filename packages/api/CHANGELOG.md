@@ -1,5 +1,39 @@
 # @talajs/api
 
+## 0.10.0
+
+### Minor Changes
+
+- 31a2c08: End-of-day close-out. `GET /reports/close-out?storeId&date` covers one store's business day: sales, payments by type, the cash the drawer should hold, discounts and voids by person, and tabs still open. `POST /reports/close-out` records the cash counted, and the difference shows as short or over. The record goes in the activity log. The admin has a new **Close out** page for managers (`g e`) with a day picker and a print button.
+- c0a1e55: Kitchen and bar screen. `GET /kitchen?storeId` lists recent orders with lines still to make, the longest waiting first. A tab's second round shows up as a new ticket with just the new lines. `POST /kitchen/prepared` marks lines made, or brings them back. The admin has a new **Kitchen** page (`g k`) that updates every few seconds. Tap a line when it's made, or tap Done for the whole ticket. Tickets turn amber after 8 minutes and red after 15. Each screen can show only some categories, so the bar and the kitchen each see their own.
+  
+  This release has a migration: run `tala-db migrate`.
+- 677a707: Low-stock warnings, and pinned items on the register. **Run `tala-db migrate`** (migration `0017`).
+  
+  - Inventory: give a stock item a "Reorder at" level. At or below it, it shows as running low (amber) here and on the Overview; "Needs restocking" lists what's out or low, and those come first. `StockLevel` gains `reorderAt`; `isLow()` is exported from `@talajs/contracts`.
+  - Items: managers can pin items to the register's Popular row at their store; pinned items come before the best-sellers. `StoreItem` gains `pinned` (`PUT /stores/{id}/items/{itemId}` leaves it as it is when omitted).
+- 119b93f: Change many prices at once, now or at a set time. **Run `tala-db migrate`** (migration `0018`), and add `sweepPriceChanges(db)` to your Worker's `scheduled` handler next to `sweepCheckouts` (scheduled changes apply when it runs).
+  
+  - Admin → Items → Change prices: a category or the whole menu, raised or lowered by a percentage or an amount, rounded to 0.05, 0.10, … Every new price is shown before saving, and any can be left out. Scheduled changes are listed on Items until they apply, and can be canceled.
+  - New endpoints: `GET/POST /price-changes`, `DELETE /price-changes/{id}` (managers). Applied changes record the old prices and are audit-logged.
+  - `adjustPrice()` in `@talajs/contracts` does the arithmetic.
+- bcfd213: Anyone on the team can mark an item sold out, and back on sale, at their store. Prices still need a manager.
+  
+  - Register: press and hold an item (or right-click it) → Mark sold out. Sold-out items stay on screen, greyed out at the end; tap one to put it back on sale.
+  - Admin → Items: the "On sale at <store>" switch now works for staff too.
+  - New endpoint: `PUT /stores/{id}/items/{itemId}/availability` (`{ available }`, staff). It's audit-logged (`item.availability`), and Activity now also names promotion and discount changes.
+  - `RegisterData` gains an optional `availability.set(itemId, available)`.
+
+### Patch Changes
+
+- Updated dependencies [31a2c08]
+- Updated dependencies [c0a1e55]
+- Updated dependencies [677a707]
+- Updated dependencies [119b93f]
+- Updated dependencies [bcfd213]
+  - @talajs/contracts@0.10.0
+  - @talajs/db@0.10.0
+
 ## 0.9.0
 
 ### Minor Changes

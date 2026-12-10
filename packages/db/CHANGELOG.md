@@ -1,5 +1,22 @@
 # @talajs/db
 
+## 0.10.0
+
+### Minor Changes
+
+- c0a1e55: Kitchen and bar screen. `GET /kitchen?storeId` lists recent orders with lines still to make, the longest waiting first. A tab's second round shows up as a new ticket with just the new lines. `POST /kitchen/prepared` marks lines made, or brings them back. The admin has a new **Kitchen** page (`g k`) that updates every few seconds. Tap a line when it's made, or tap Done for the whole ticket. Tickets turn amber after 8 minutes and red after 15. Each screen can show only some categories, so the bar and the kitchen each see their own.
+  
+  This release has a migration: run `tala-db migrate`.
+- 677a707: Low-stock warnings, and pinned items on the register. **Run `tala-db migrate`** (migration `0017`).
+  
+  - Inventory: give a stock item a "Reorder at" level. At or below it, it shows as running low (amber) here and on the Overview; "Needs restocking" lists what's out or low, and those come first. `StockLevel` gains `reorderAt`; `isLow()` is exported from `@talajs/contracts`.
+  - Items: managers can pin items to the register's Popular row at their store; pinned items come before the best-sellers. `StoreItem` gains `pinned` (`PUT /stores/{id}/items/{itemId}` leaves it as it is when omitted).
+- 119b93f: Change many prices at once, now or at a set time. **Run `tala-db migrate`** (migration `0018`), and add `sweepPriceChanges(db)` to your Worker's `scheduled` handler next to `sweepCheckouts` (scheduled changes apply when it runs).
+  
+  - Admin → Items → Change prices: a category or the whole menu, raised or lowered by a percentage or an amount, rounded to 0.05, 0.10, … Every new price is shown before saving, and any can be left out. Scheduled changes are listed on Items until they apply, and can be canceled.
+  - New endpoints: `GET/POST /price-changes`, `DELETE /price-changes/{id}` (managers). Applied changes record the old prices and are audit-logged.
+  - `adjustPrice()` in `@talajs/contracts` does the arithmetic.
+
 ## 0.9.0
 
 ### Minor Changes
