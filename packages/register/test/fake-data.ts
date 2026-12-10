@@ -114,6 +114,8 @@ export function fakeData(
     invoices?: boolean
     /** Staff can mark items sold out from the register. */
     availability?: boolean
+    /** Items (by name) pinned first in the Popular row. */
+    pinned?: string[]
     /** Manual discounts: staff up to `limitBps`, more with the manager's PIN. */
     discounts?: {
       limitBps: number
@@ -125,6 +127,18 @@ export function fakeData(
   } = {},
 ) {
   if (opts.pricesIncludeTax) catalog.store.pricesIncludeTax = true
+  for (const name of opts.pinned ?? []) {
+    const item = catalog.items.find((i) => i.name === name)
+    if (item) {
+      catalog.storeItems.push({
+        storeId: catalog.store.id,
+        itemId: item.id,
+        available: true,
+        priceOverrideMinor: null,
+        pinned: true,
+      })
+    }
+  }
   catalog.paymentTypes = (opts.paymentTypes ?? [{ name: 'Card', method: 'CARD' }]).map((t, i) => ({
     id: id(),
     name: t.name,
@@ -366,7 +380,7 @@ export function fakeData(
         calls.push(`availability:${itemId}:${available}`)
         catalog.storeItems = [
           ...catalog.storeItems.filter((s) => s.itemId !== itemId),
-          { storeId: catalog.store.id, itemId, available, priceOverrideMinor: null },
+          { storeId: catalog.store.id, itemId, available, priceOverrideMinor: null, pinned: false },
         ]
       },
     }

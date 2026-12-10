@@ -10,6 +10,8 @@ export const StockLevel = z
     unit: z.string(),
     onHand: z.number().int(),
     trackStrictly: z.boolean(),
+    /** Running low at or below this: time to reorder. Null: no warning. */
+    reorderAt: z.number().int().nullable(),
     createdAt: Timestamp,
     updatedAt: Timestamp,
   })
@@ -27,13 +29,19 @@ export const CreateStockLevel = z
     /** Initial count, recorded as a RECOUNT movement. */
     onHand: z.number().int().min(0).default(0),
     trackStrictly: z.boolean().default(true),
+    reorderAt: z.number().int().min(0).max(1_000_000).nullable().default(null),
   })
   .meta({ id: 'CreateStockLevel' })
 export type CreateStockLevel = z.infer<typeof CreateStockLevel>
 
 /** On-hand quantity only changes through adjustments (and sales), never by direct update. */
 export const UpdateStockLevel = z
-  .object({ name: Name.optional(), unit: Unit.optional(), trackStrictly: z.boolean().optional() })
+  .object({
+    name: Name.optional(),
+    unit: Unit.optional(),
+    trackStrictly: z.boolean().optional(),
+    reorderAt: z.number().int().min(0).max(1_000_000).nullable().optional(),
+  })
   .meta({ id: 'UpdateStockLevel' })
 export type UpdateStockLevel = z.infer<typeof UpdateStockLevel>
 
@@ -83,3 +91,7 @@ export const StockMovement = z
 export type StockMovement = z.infer<typeof StockMovement>
 
 export const StockLevelListQuery = NameSearchQuery.extend({ storeId: Id.optional() })
+
+/** At or below its reorder level (and not already out). */
+export const isLow = (l: { onHand: number; reorderAt: number | null }) =>
+  l.reorderAt !== null && l.onHand > 0 && l.onHand <= l.reorderAt

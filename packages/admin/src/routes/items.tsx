@@ -18,7 +18,7 @@ import {
   TableHeader,
   TableRow,
 } from '@talajs/ui/components/table'
-import { LayoutGrid, Plus, Search } from 'lucide-react'
+import { LayoutGrid, Pin, PinOff, Plus, Search } from 'lucide-react'
 import { useDeferredValue, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { ArchivedBadge } from '@/components/archive'
@@ -82,6 +82,44 @@ function SellingSwitch({
       />
       {!available && <span className="text-sm text-destructive">Sold out</span>}
     </span>
+  )
+}
+
+/** Pinned items come first in the register's Popular row at this store (managers). */
+function PinButton({
+  item,
+  storeId,
+  setting,
+}: {
+  item: Item
+  storeId: string
+  setting: StoreItem | undefined
+}) {
+  const pinned = setting?.pinned ?? false
+  const put = useAction(
+    (_: void, { api, tenant }) =>
+      api.put(tenant.path(`/stores/${storeId}/items/${item.id}`), {
+        available: setting?.available ?? true,
+        priceOverrideMinor: setting?.priceOverrideMinor ?? null,
+        pinned: !pinned,
+      }),
+    { success: pinned ? `${item.name} unpinned` : `${item.name} pinned to Popular` },
+  )
+  return (
+    <Button
+      size="icon-sm"
+      variant={pinned ? 'secondary' : 'ghost'}
+      aria-pressed={pinned}
+      aria-label={pinned ? `Unpin ${item.name}` : `Pin ${item.name} to Popular`}
+      title={pinned ? 'Pinned to Popular on the register' : 'Pin to Popular on the register'}
+      disabled={put.isPending}
+      onClick={(e) => {
+        e.stopPropagation()
+        put.mutate()
+      }}
+    >
+      {pinned ? <PinOff /> : <Pin />}
+    </Button>
   )
 }
 
@@ -212,13 +250,22 @@ export function Items() {
                     {store && (
                       <TableCell>
                         {!item.archivedAt && (
-                          <SellingSwitch
-                            item={item}
-                            storeId={store.id}
-                            storeName={store.name}
-                            setting={setting.get(item.id)}
-                            canEdit={tenant.can('STAFF')}
-                          />
+                          <span className="flex items-center gap-3">
+                            <SellingSwitch
+                              item={item}
+                              storeId={store.id}
+                              storeName={store.name}
+                              setting={setting.get(item.id)}
+                              canEdit={tenant.can('STAFF')}
+                            />
+                            {tenant.can('MANAGER') && (
+                              <PinButton
+                                item={item}
+                                storeId={store.id}
+                                setting={setting.get(item.id)}
+                              />
+                            )}
+                          </span>
                         )}
                       </TableCell>
                     )}

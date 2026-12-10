@@ -153,13 +153,15 @@ export function Register({
   const popular = useMemo(
     () =>
       [
-        ...new Set(
-          (favourites.data ?? [])
+        ...new Set([
+          // Pinned by a manager first, then the best-sellers.
+          ...(catalog.data?.items ?? []).filter((i) => index.pinned(i) && index.sellable(i)),
+          ...(favourites.data ?? [])
             .map((id) => index.items.get(id) ?? index.itemOfVariant.get(id))
             .filter((i): i is Item => !!i && index.sellable(i)),
-        ),
+        ]),
       ].slice(0, FAVOURITES),
-    [favourites.data, index],
+    [favourites.data, index, catalog.data],
   )
 
   const confirmAdded = (item: Item, undo: () => void) => {

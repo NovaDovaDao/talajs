@@ -367,6 +367,8 @@ model StoreItem {
   itemId             String  @map("item_id") @db.Uuid
   available          Boolean @default(true)
   priceOverrideMinor Int?    @map("price_override_minor")
+  /// First in the register's Popular row at this store, before the best-sellers.
+  pinned             Boolean @default(false)
 
   store Store @relation(fields: [tenantId, storeId], references: [tenantId, id], onDelete: Cascade)
   item  Item  @relation(fields: [tenantId, itemId], references: [tenantId, id], onDelete: Cascade)
@@ -388,6 +390,8 @@ model StockLevel {
   /// When true, online/admin orders are refused instead of driving stock negative.
   /// Offline terminal sales are always accepted (see docs/PLAN.md §2.4).
   trackStrictly Boolean  @default(true) @map("track_strictly")
+  /// Running low at or below this many: time to reorder. Null: no warning.
+  reorderAt     Int?     @map("reorder_at")
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 

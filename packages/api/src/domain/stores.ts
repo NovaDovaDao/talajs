@@ -96,7 +96,13 @@ export async function listStoreItems(ctx: TenantContext, storeId: string) {
   return ctx.db.storeItem.findMany({
     where: { storeId },
     orderBy: { itemId: 'asc' },
-    select: { storeId: true, itemId: true, available: true, priceOverrideMinor: true },
+    select: {
+      storeId: true,
+      itemId: true,
+      available: true,
+      priceOverrideMinor: true,
+      pinned: true,
+    },
   })
 }
 
@@ -118,7 +124,13 @@ export async function setStoreItemAvailability(
       where: { tenantId_storeId_itemId: { tenantId: ctx.tenantId, storeId, itemId } },
       create: { tenantId: ctx.tenantId, storeId, itemId, available },
       update: { available },
-      select: { storeId: true, itemId: true, available: true, priceOverrideMinor: true },
+      select: {
+        storeId: true,
+        itemId: true,
+        available: true,
+        priceOverrideMinor: true,
+        pinned: true,
+      },
     })
     await recordChange(tx, ctx.tenantId, 'store_item', itemId, 'upsert', storeId)
     await audit(tx, ctx.tenantId, {
@@ -148,7 +160,13 @@ export async function putStoreItem(
       where: { tenantId_storeId_itemId: { tenantId: ctx.tenantId, storeId, itemId } },
       create: { tenantId: ctx.tenantId, storeId, itemId, ...input },
       update: input,
-      select: { storeId: true, itemId: true, available: true, priceOverrideMinor: true },
+      select: {
+        storeId: true,
+        itemId: true,
+        available: true,
+        priceOverrideMinor: true,
+        pinned: true,
+      },
     })
     await recordChange(tx, ctx.tenantId, 'store_item', itemId, 'upsert', storeId)
     return row

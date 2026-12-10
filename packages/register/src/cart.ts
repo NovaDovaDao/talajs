@@ -65,6 +65,8 @@ export function useCatalogIndex(catalog: Catalog | undefined) {
       needsChoice,
       sellable,
       soldOut,
+      /** Pinned first in the Popular row at this store. */
+      pinned: (item: Item) => settings.get(item.id)?.pinned === true,
     }
   }, [catalog])
 }

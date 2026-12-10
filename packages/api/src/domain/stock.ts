@@ -18,6 +18,7 @@ const levelSelect = {
   unit: true,
   onHand: true,
   trackStrictly: true,
+  reorderAt: true,
   createdAt: true,
   updatedAt: true,
 } as const

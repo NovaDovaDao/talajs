@@ -12,6 +12,17 @@ async function setup() {
 }
 
 describe('stock levels', () => {
+  it('keep a reorder level, which can be cleared', async () => {
+    const { api, level } = await setup()
+    expect(level.reorderAt).toBeNull()
+    const set = await api.patch(`/stock-levels/${level.id}`, { reorderAt: 12 })
+    expect(set.body).toMatchObject({ onHand: 10, reorderAt: 12 })
+    expect((await api.patch(`/stock-levels/${level.id}`, { reorderAt: -1 })).status).toBe(400)
+    expect((await api.patch(`/stock-levels/${level.id}`, { reorderAt: null })).body.reorderAt).toBe(
+      null,
+    )
+  })
+
   it('records the initial count and every adjustment in the ledger', async () => {
     const { api, level } = await setup()
     expect(level.onHand).toBe(10)

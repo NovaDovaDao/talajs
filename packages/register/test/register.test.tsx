@@ -250,6 +250,17 @@ describe('payment', () => {
     expect(fake.calls.some((c) => c.startsWith('remove-discount:'))).toBe(true)
   })
 
+  it('shows pinned items first in Popular, then the best-sellers', async () => {
+    await mount(TABLET, { pinned: ['Brownie'] })
+    await vi.waitFor(() =>
+      expect(document.querySelector('[aria-label="Popular"] [data-item]')).toBeTruthy(),
+    )
+    const popular = [
+      ...document.querySelectorAll<HTMLElement>('[aria-label="Popular"] [data-item] span'),
+    ]
+    expect(popular[0]?.textContent).toBe('Brownie')
+  })
+
   it('marks an item sold out with a long press, and puts it back on sale', async () => {
     const fake = await mount(TABLET, { availability: true })
     tile('Croissant').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))

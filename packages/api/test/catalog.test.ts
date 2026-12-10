@@ -202,7 +202,12 @@ describe('items, variants and modifiers', () => {
       itemId: latte.body.id,
       available: false,
       priceOverrideMinor: 500,
+      pinned: false,
     })
+    // Pinned stays as it was when a request leaves it out.
+    await api.put(`/stores/${store.id}/items/${latte.body.id}`, { available: false, pinned: true })
+    const again = await api.put(`/stores/${store.id}/items/${latte.body.id}`, { available: true })
+    expect(again.body).toMatchObject({ available: true, pinned: true })
     expect((await api.get(`/stores/${store.id}/items`)).body.data).toHaveLength(1)
     expect(
       (await api.put(`/stores/${store.id}/items/${uuidv7()}`, { available: true })).status,

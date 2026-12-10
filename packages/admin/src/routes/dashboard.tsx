@@ -1,4 +1,4 @@
-import type { OrderHeader, ReviewItem, StockLevel } from '@talajs/contracts'
+import { isLow, type OrderHeader, type ReviewItem, type StockLevel } from '@talajs/contracts'
 import { tabAge, tabAgeClass, useNow } from '@talajs/register'
 import { Button } from '@talajs/ui/components/button'
 import {
@@ -77,7 +77,8 @@ export function Dashboard() {
   const currency = store?.currency ?? tenant.currency
   const sales = today.reduce((s, o) => s + o.totalMinor, 0)
   const tips = today.reduce((s, o) => s + o.tipMinor, 0)
-  const low = (levels.data ?? []).filter((l) => l.onHand <= 0)
+  const out = (levels.data ?? []).filter((l) => l.onHand <= 0)
+  const low = (levels.data ?? []).filter(isLow)
   const now = useNow()
   // Oldest first: the ones most likely forgotten.
   const openTabs = [...tabs.items].sort((a, b) => a.openedAt.localeCompare(b.openedAt))
@@ -111,8 +112,17 @@ export function Dashboard() {
               />
               <Stat
                 title="Out of stock"
-                value={low.length}
-                hint={low.map((l) => l.name).join(', ') || 'All good'}
+                value={out.length}
+                hint={
+                  [
+                    out.map((l) => l.name).join(', '),
+                    low.length > 0
+                      ? `Running low: ${low.map((l) => `${l.name} (${l.onHand})`).join(', ')}`
+                      : '',
+                  ]
+                    .filter(Boolean)
+                    .join('. ') || 'All good'
+                }
                 to="inventory"
               />
               {tenant.can('MANAGER') && tenant.storeIds.length === 0 && <ReviewStat />}
