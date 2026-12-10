@@ -109,10 +109,7 @@ export async function kitchenTickets(ctx: TenantContext, q: KitchenQuery): Promi
 }
 
 /** Mark lines made (or not made). Lines already in that state are left as they are. */
-export async function markPrepared(
-  ctx: TenantContext,
-  input: MarkPrepared,
-): Promise<KitchenTicket> {
+export async function markPrepared(ctx: TenantContext, input: MarkPrepared): Promise<KitchenTicket> {
   const order = await ctx.db.order.findUnique({
     where: { id: input.orderId },
     select: { ...orderSelect, storeId: true },
