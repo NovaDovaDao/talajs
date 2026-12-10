@@ -1,5 +1,11 @@
 import { createRoute } from '@hono/zod-openapi'
-import { KitchenQuery, KitchenTicket, KitchenTickets, MarkPrepared, TenantParams } from '@talajs/contracts'
+import {
+  KitchenQuery,
+  KitchenTicket,
+  KitchenTickets,
+  MarkPrepared,
+  TenantParams,
+} from '@talajs/contracts'
 import { kitchenTickets, markPrepared } from '../domain/kitchen.js'
 import {
   errorResponses,

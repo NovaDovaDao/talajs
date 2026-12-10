@@ -142,7 +142,7 @@ async function accountRow(db: Db) {
 async function activeAccount(db: Db, services: FiscalServices) {
   if (!services.fiscal) return null
   const row = await accountRow(db)
-  if (!row || row.status !== 'ACTIVE' || row.adapter !== services.fiscal.id) return null
+  if (row?.status !== 'ACTIVE' || row.adapter !== services.fiscal.id) return null
   return { row, account: accountContext(db, row, services.encryptionKey) }
 }
 
@@ -640,7 +640,7 @@ export async function transmitDocument(db: TenantDb, services: FiscalServices, i
   const adapter = services.fiscal
   if (!adapter) return null
   const row = await db.fiscalDocument.findUnique({ where: { id }, select: DOCUMENT_SELECT })
-  if (!row || row.status !== 'PENDING') return row?.status ?? null
+  if (row?.status !== 'PENDING') return row?.status ?? null
   const sending = await sendingAccount(db, services)
   if (!sending) return 'PENDING'
   const { account } = sending
