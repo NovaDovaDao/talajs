@@ -15,8 +15,8 @@ describe('CreatePromotion', () => {
     expect(p.reward).toEqual({ kind: 'percent_off', bps: 1000, target: 'order' })
   })
 
-  it('needs a payment condition for an automatic promotion, and none for a code', () => {
-    expect(CreatePromotion.safeParse({ name: 'x', reward }).success).toBe(false)
+  it('takes an automatic promotion with or without a payment condition, a code without', () => {
+    expect(CreatePromotion.safeParse({ name: 'x', reward }).success).toBe(true)
     const payment = { kind: 'payment', method: 'CRYPTO', provider: 'usdc-base' }
     expect(
       CreatePromotion.safeParse({
@@ -42,5 +42,17 @@ describe('CreatePromotion', () => {
         reward: { kind: 'percent_off', bps: 1000, target: {} },
       }).success,
     ).toBe(false)
+  })
+
+  it('takes one schedule, with different start and end times', () => {
+    const schedule = { kind: 'schedule', days: [1, 2, 3, 4, 5], from: '15:00', to: '17:00' }
+    expect(CreatePromotion.safeParse({ name: 'x', conditions: [schedule], reward }).success).toBe(
+      true,
+    )
+    const bad = (conditions: unknown[]) =>
+      CreatePromotion.safeParse({ name: 'x', conditions, reward }).success
+    expect(bad([{ ...schedule, to: '15:00' }])).toBe(false)
+    expect(bad([{ ...schedule, from: '25:00' }])).toBe(false)
+    expect(bad([schedule, schedule])).toBe(false)
   })
 })

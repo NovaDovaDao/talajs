@@ -68,7 +68,8 @@ From then on Claude refreshes its access itself:
 | `list_items`, `get_item` | Staff | Items, variants, prices; an item's modifier groups with options and price changes. |
 | `list_modifier_groups`, `get_modifier_group` | Staff | Groups, options, which items use them. |
 | `list_stock_levels`, `get_stock_level` | Staff | Stock by name (partial, case-insensitive) and recent movements. |
-| `sales_summary` | Staff | Completed sales between two dates in the store's time zone, by day, item or payment method. |
+| `sales_summary` | Staff | Completed sales between two dates in the store's time zone, by day, item, payment method or discount. |
+| `list_promotions` | Staff | Promotions and promo codes: when each applies, what it gives, its uses and what it has taken off. |
 | `modifier_usage` | Staff | Per item: units sold, how often each option was chosen and its share, and options never chosen. |
 | `list_orders`, `get_order` | Staff | Recent orders and tabs with lines, payments and refunds. |
 | `who_is_working` | Manager | Who is clocked in now or at a given time, per store, and who is on a break. |
@@ -91,6 +92,7 @@ Write tools need the `tala:write` scope and the role the matching admin action n
 | `propose_item_change` | Manager | Prepare one change to an item or one of its variants (create, update, archive; attach modifier groups). |
 | `propose_modifier_group_change` | Manager | Prepare one change to a modifier group or one option. |
 | `propose_category_change` | Manager | Prepare one change to a category. |
+| `propose_promotion_change` | Manager | Prepare a new promotion or code, or change, pause, resume or archive one. |
 | `propose_timecard_correction` | Manager | Prepare a fix to someone's punches: add a missing one, move one, or remove a mistaken one. |
 | `get_proposal`, `discard_proposal` | Staff | Look at or throw away your own proposal. |
 | `apply_proposal` | As the proposal needs | Apply a proposal the person confirmed (`destructiveHint`). |

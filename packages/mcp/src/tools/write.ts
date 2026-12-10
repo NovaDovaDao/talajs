@@ -113,6 +113,17 @@ export const writeTools = [
   }),
 
   defineTool({
+    name: 'propose_promotion_change',
+    title: 'Propose a promotion change',
+    description: `Prepare one change to promotions or promo codes: create, update (including pausing with status PAUSED and starting again with ACTIVE) or archive. Call list_promotions first to see the current ones. Amounts are minor units and percentages basis points (1000 = 10%). An AUTOMATIC promotion applies by itself: without a payment condition it's worked out as the order is built; with one, when the whole order is paid that way. A CODE promotion applies when its code is entered at the register. A schedule condition limits it to times of day and days of the week (0 = Sunday) in the store's time zone, e.g. happy hour. ${CONFIRM}`,
+    scope: WRITE,
+    role: 'MANAGER',
+    readOnly: false,
+    input: z.object({ change: changesFor('promotion.') }),
+    run: (ctx, { change }) => propose(ctx, change),
+  }),
+
+  defineTool({
     name: 'get_proposal',
     title: 'Get a proposal',
     description:

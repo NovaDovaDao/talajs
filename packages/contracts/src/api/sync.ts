@@ -203,6 +203,11 @@ export const ChangeEntity = z.enum([
   'stock_level',
   /** People who can sign in at this store's registers with a PIN (`StaffMember`). */
   'staff',
+  /**
+   * Promotions (`Promotion`), so a register can price automatic ones offline with
+   * `planPromotions`. Clients should skip entities they don't know.
+   */
+  'promotion',
 ])
 export type ChangeEntity = z.infer<typeof ChangeEntity>
 

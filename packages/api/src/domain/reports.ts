@@ -97,6 +97,31 @@ export async function salesReport(ctx: TenantContext, q: SalesReportQuery): Prom
         AND o.completed_at >= (${p.lo}::timestamp AT TIME ZONE ${p.tz})
         AND o.completed_at < ((${p.hi}::date + 1)::timestamp AT TIME ZONE ${p.tz})
       GROUP BY 1, 2 ORDER BY "amountMinor" DESC, label`
+  } else if (q.groupBy === 'discount') {
+    const raw = await db.$queryRaw<
+      { source: string; key: string; label: string; orders: number; amountMinor: number }[]
+    >`
+      SELECT d.source::text AS source,
+             coalesce(d.promotion_id::text, d.label) AS key,
+             min(coalesce(p.name, d.label)) AS label,
+             count(DISTINCT d.order_id)::int AS orders,
+             sum(d.amount_minor)::int AS "amountMinor"
+      FROM tala.order_discount d
+      JOIN tala."order" o ON o.tenant_id = d.tenant_id AND o.id = d.order_id
+      LEFT JOIN tala.promotion p ON p.tenant_id = d.tenant_id AND p.id = d.promotion_id
+      WHERE d.tenant_id = ${p.tenantId}::uuid AND o.store_id = ${p.storeId}::uuid
+        AND d.removed_at IS NULL AND o.status = 'COMPLETED'
+        AND o.completed_at >= (${p.lo}::timestamp AT TIME ZONE ${p.tz})
+        AND o.completed_at < ((${p.hi}::date + 1)::timestamp AT TIME ZONE ${p.tz})
+      GROUP BY 1, 2`
+    rows = raw
+      .map((r) => ({
+        key: r.source === 'PROMOTION' ? `promotion:${r.key}` : `manual:${r.key}`,
+        label: r.source === 'PROMOTION' ? r.label : `${r.label} (manual)`,
+        orders: r.orders,
+        amountMinor: r.amountMinor,
+      }))
+      .sort((a, b) => b.amountMinor - a.amountMinor || a.label.localeCompare(b.label))
   } else {
     // One row per way of paying: cash, each payment type (the card terminal, a transfer), each
     // payment module (Wompi, USDC), and anything else taken outside Tala, by method.

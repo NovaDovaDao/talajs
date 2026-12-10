@@ -11,6 +11,8 @@ import { divRoundHalfUp, safeMul } from './money.js'
  * - Every condition must hold. A condition or reward of a kind this version doesn't know makes
  *   the promotion not apply (an older register never misprices a newer promotion).
  * - `payment`: the whole balance is being paid in one payment through that payment module.
+ *   Without one, an automatic promotion applies as the order is built (no payment is passed).
+ * - `schedule`: the time now, in the store's time zone, is inside the window on one of its days.
  * - The reward never counts towards qualifying: the rest of the order must come to more than
  *   zero, and to at least `min_subtotal`, before tax.
  * - `contains`: at least that many units of the target, not counting units the reward makes free.
@@ -54,6 +56,8 @@ export interface PromotionOrderLine {
 
 export interface PromotionOrder {
   storeId: string
+  /** The store's IANA time zone, for `schedule` conditions. UTC when absent. */
+  timezone?: string
   lines: PromotionOrderLine[]
   /** Promotions already applied to the order. */
   appliedPromotionIds: string[]
@@ -91,6 +95,7 @@ export type PromotionSkipReason =
   | 'store'
   | 'not_started'
   | 'ended'
+  | 'schedule'
   | 'unknown_kind'
   | 'payment'
   | 'contains'
@@ -105,6 +110,48 @@ export function matchesTarget(target: PromotionTarget, line: PromotionOrderLine)
     (line.itemId != null && (target.itemIds?.includes(line.itemId) ?? false)) ||
     (line.categoryIds ?? []).some((c) => target.categoryIds?.includes(c) ?? false)
   )
+}
+
+/** Whether a promotion's conditions depend on how the order is paid. */
+export const dependsOnPayment = (conditions: unknown[]) =>
+  conditions.some((c) => (c as { kind?: unknown } | null)?.kind === 'payment')
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+
+/** The day of the week (0 = Sunday) and minutes since midnight at an instant, in a time zone. */
+export function localClock(at: Date, timeZone: string) {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      weekday: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    })
+      .formatToParts(at)
+      .map((p) => [p.type, p.value]),
+  )
+  return {
+    day: WEEKDAYS.indexOf(parts.weekday ?? ''),
+    minutes: Number(parts.hour) * 60 + Number(parts.minute),
+  }
+}
+
+const clockMinutes = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5))
+
+/** Whether `at` falls in a schedule: from–to on its days, running past midnight if to < from. */
+export function inSchedule(
+  schedule: { days?: number[] | undefined; from: string; to: string },
+  at: Date,
+  timeZone: string,
+) {
+  const { day, minutes } = localClock(at, timeZone)
+  const from = clockMinutes(schedule.from)
+  const to = clockMinutes(schedule.to)
+  const on = (d: number) => !schedule.days || schedule.days.includes(d)
+  if (from < to) return on(day) && minutes >= from && minutes < to
+  if (minutes >= from) return on(day)
+  return minutes < to && on((day + 6) % 7)
 }
 
 const remaining = (l: PromotionOrderLine) =>
@@ -163,6 +210,11 @@ export function planPromotions(
       continue
     }
     const known = conditions.flatMap((c) => (c.success ? [c.data] : []))
+    const schedule = known.find((c) => c.kind === 'schedule')
+    if (schedule && !inSchedule(schedule, now, order.timezone ?? 'UTC')) {
+      skip('schedule')
+      continue
+    }
 
     const paymentOk = known.every(
       (c) =>

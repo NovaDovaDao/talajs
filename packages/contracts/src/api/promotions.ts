@@ -9,10 +9,11 @@ import { ExpectedVersion, PaymentMethod } from './orders.js'
  * the customer gets this reward". Applied discounts are recorded on the order's lines.
  *
  * Two triggers:
- * - `AUTOMATIC` promotions depend on how the customer pays ("a free espresso with any order paid
- *   in USDC"): they're applied when a payment that covers the whole balance is taken that way,
- *   and come off again if that payment fails, is canceled or expires. So each has one `payment`
- *   condition for now.
+ * - `AUTOMATIC` promotions apply by themselves. Without a `payment` condition ("10% off pastries",
+ *   "a free cookie with three coffees", happy hour) they're worked out again whenever the order's
+ *   lines change, until a payment is taken. With one ("a free espresso with any order paid in
+ *   USDC") they're applied when a payment covering the whole balance is taken that way, and come
+ *   off again if that payment fails, is canceled or expires.
  * - `CODE` promotions apply when their code is entered at the register, and stay until removed.
  *
  * More conditions and rewards will be added; a register that doesn't know a kind leaves the
@@ -33,6 +34,9 @@ export const PromotionTarget = z
   )
   .meta({ id: 'PromotionTarget' })
 export type PromotionTarget = z.infer<typeof PromotionTarget>
+
+/** A time of day, `HH:MM` (24-hour). */
+export const ClockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM, e.g. 15:00')
 
 /** A promo code: letters, digits and dashes, matched without regard to case. */
 export const PromoCode = z
@@ -65,6 +69,18 @@ export const PromotionCondition = z
       kind: z.literal('contains'),
       target: PromotionTarget,
       quantity: z.number().int().min(1).max(99).default(1),
+    }),
+    z.strictObject({
+      /**
+       * Only at these times, in the store's time zone (happy hour). From (inclusive) until
+       * (exclusive); an until earlier than the from runs past midnight, and counts as the day it
+       * started on.
+       */
+      kind: z.literal('schedule'),
+      /** Days of the week, 0 = Sunday. Leave out for every day. */
+      days: z.array(z.number().int().min(0).max(6)).min(1).max(7).optional(),
+      from: ClockTime,
+      to: ClockTime,
     }),
   ])
   .meta({ id: 'PromotionCondition' })
@@ -123,8 +139,10 @@ export const Promotion = z
     /** Evaluated highest first when several apply. */
     priority: z.number().int(),
     status: PromotionStatus,
-    /** Completed orders it was applied to. */
+    /** Completed orders it was applied to (not counting ones refunded in full). */
     redemptions: z.number().int(),
+    /** What it took off those orders, free items included, in minor units. */
+    discountMinor: z.number().int(),
     archivedAt: Timestamp.nullable(),
     createdAt: Timestamp,
     updatedAt: Timestamp,
@@ -141,10 +159,16 @@ const Conditions = z
   .refine((c) => c.filter((x) => x.kind === 'min_subtotal').length <= 1, {
     message: 'Only one minimum spend',
   })
+  .refine((c) => c.filter((x) => x.kind === 'schedule').length <= 1, {
+    message: 'Only one schedule',
+  })
+  .refine((c) => c.every((x) => x.kind !== 'schedule' || x.from !== x.to), {
+    message: 'A schedule needs different start and end times',
+  })
 
 /**
- * An automatic promotion needs exactly one payment condition (how the customer pays); a code
- * needs none, since it applies when entered.
+ * An automatic promotion has at most one payment condition (how the customer pays); a code has
+ * none, since it applies when entered.
  */
 export function triggerError(
   trigger: PromotionTrigger,
@@ -152,12 +176,7 @@ export function triggerError(
   code: string | null | undefined,
 ): { path: string[]; message: string } | null {
   const payments = conditions.filter((c) => c.kind === 'payment').length
-  if (trigger === 'AUTOMATIC' && payments !== 1) {
-    return {
-      path: ['conditions'],
-      message: 'An automatic promotion needs a payment condition (how the customer pays)',
-    }
-  }
+  if (payments > 1) return { path: ['conditions'], message: 'Only one payment condition' }
   if (trigger === 'CODE' && payments > 0) {
     return { path: ['conditions'], message: "A promo code can't depend on how the customer pays" }
   }

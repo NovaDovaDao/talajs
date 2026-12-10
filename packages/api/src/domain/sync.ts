@@ -29,6 +29,7 @@ import {
   type StockTake,
   takeStock,
 } from './orders.js'
+import { getPromotion } from './promotions.js'
 import { loadStaffEntity, staffActor } from './staff.js'
 import { getStockLevel } from './stock.js'
 import { getStore } from './stores.js'
@@ -732,6 +733,7 @@ const loaders: Record<
   modifier_group: (ctx, id) => getModifierGroup(ctx, id),
   stock_level: (ctx, id) => getStockLevel(ctx, id),
   staff: (ctx, id) => loadStaffEntity(ctx, id),
+  promotion: (ctx, id) => getPromotion(ctx, id),
   store_item: async (ctx, itemId, storeId) =>
     storeId
       ? ctx.db.storeItem.findUnique({

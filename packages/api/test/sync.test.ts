@@ -467,6 +467,28 @@ describe('sync pull', () => {
     expect((await ctx.reg.get('/sync/pull?cursor=garbage')).status).toBe(400)
   })
 
+  it('sends promotions, so a register can price them offline', async () => {
+    const ctx = await withRegister()
+    const { cursor } = await fullLoad(ctx)
+    const promo = (
+      await ctx.api.post('/promotions', {
+        name: '10% off',
+        reward: { kind: 'percent_off', bps: 1000 },
+      })
+    ).body
+    await ctx.api.patch(`/promotions/${promo.id}`, { status: 'PAUSED' })
+    const next = await pullUntil(ctx, cursor, (cs) =>
+      cs.some((c) => c.entity === 'promotion' && c.data.status === 'PAUSED'),
+    )
+    expect(next.changes.filter((c) => c.entity === 'promotion')).toEqual([
+      expect.objectContaining({
+        id: promo.id,
+        op: 'upsert',
+        data: expect.objectContaining({ name: '10% off', status: 'PAUSED' }),
+      }),
+    ])
+  })
+
   it('never skips a change that commits after a later one', async () => {
     const ctx = await withRegister()
     const start = await fullLoad(ctx)
