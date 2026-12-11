@@ -18,7 +18,7 @@ import { toast } from 'sonner'
 import { PageBody, PageHeader } from '@/components/page'
 import { EmptyState, ErrorState, Loading } from '@/components/states'
 import { waiting } from '@/lib/kitchen'
-import { errorMessage, useAll, useTenantKey } from '@/lib/queries'
+import { errorMessage, useAction, useAll, useTenantKey } from '@/lib/queries'
 import { useApp, useTenant } from '@/lib/session'
 
 const REFRESH_MS = 5_000
@@ -151,7 +151,42 @@ export function Kitchen() {
       </>
     )
   }
+  const store = tenant.stores.find((s) => s.id === storeId)
+  if (!store?.kitchenSince) return <KitchenOff storeId={storeId} />
   return <KitchenScreen key={storeId} storeId={storeId} />
+}
+
+/** The screen is off at this store: say so, and let a manager turn it on. */
+function KitchenOff({ storeId }: { storeId: string }) {
+  const tenant = useTenant()
+  const turnOn = useAction(
+    (_: void, { api, tenant }) =>
+      api.patch(tenant.path(`/stores/${storeId}`), { kitchenScreen: true }),
+    { success: 'Kitchen screen on' },
+  )
+  return (
+    <>
+      <PageHeader title="Kitchen" />
+      <PageBody>
+        <EmptyState
+          icon={<ChefHat />}
+          title="The kitchen screen is off at this store"
+          description={
+            tenant.can('MANAGER')
+              ? 'Turn it on when someone in the kitchen or bar will use it. It starts with what is sold from then on.'
+              : 'Ask a manager to turn it on in Stores.'
+          }
+          action={
+            tenant.can('MANAGER') && (
+              <Button onClick={() => turnOn.mutate()} disabled={turnOn.isPending}>
+                Turn on the kitchen screen
+              </Button>
+            )
+          }
+        />
+      </PageBody>
+    </>
+  )
 }
 
 function KitchenScreen({ storeId }: { storeId: string }) {

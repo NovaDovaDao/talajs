@@ -47,6 +47,8 @@ export type KitchenTicket = z.infer<typeof KitchenTicket>
 
 export const KitchenTickets = z
   .object({
+    /** The kitchen screen is on at this store (Store `kitchenScreen`); when off, no tickets. */
+    enabled: z.boolean(),
     /** Orders with something still to make, the longest waiting first. */
     tickets: z.array(KitchenTicket),
     /** Orders finished in the last 30 minutes, the latest first (to undo a mistaken tap). */

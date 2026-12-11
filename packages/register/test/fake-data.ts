@@ -92,6 +92,7 @@ export function cafeCatalog(): Catalog {
       timezone: 'America/El_Salvador',
       pricesIncludeTax: false,
       dayCutoffMinutes: 240,
+      kitchenSince: null,
       archivedAt: null,
     },
     items,

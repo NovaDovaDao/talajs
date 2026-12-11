@@ -40,6 +40,7 @@ export function StoreDialog({ store, trigger }: { store?: Store; trigger: React.
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     pricesIncludeTax: false,
     dayCutoff: '04:00',
+    kitchenScreen: false,
   })
   const cutoffMinutes = (() => {
     const [h, m] = form.dayCutoff.split(':').map(Number)
@@ -54,6 +55,7 @@ export function StoreDialog({ store, trigger }: { store?: Store; trigger: React.
             timezone: form.timezone,
             pricesIncludeTax: form.pricesIncludeTax,
             dayCutoffMinutes: cutoffMinutes,
+            kitchenScreen: form.kitchenScreen,
           })
         : api.post(tenant.path('/stores'), {
             name: form.name,
@@ -62,6 +64,7 @@ export function StoreDialog({ store, trigger }: { store?: Store; trigger: React.
             timezone: form.timezone,
             pricesIncludeTax: form.pricesIncludeTax,
             dayCutoffMinutes: cutoffMinutes,
+            kitchenScreen: form.kitchenScreen,
           }),
     { success: store ? 'Store updated' : 'Store added' },
   )
@@ -79,8 +82,9 @@ export function StoreDialog({ store, trigger }: { store?: Store; trigger: React.
                 timezone: store.timezone,
                 pricesIncludeTax: store.pricesIncludeTax,
                 dayCutoff: `${String(Math.floor(store.dayCutoffMinutes / 60)).padStart(2, '0')}:${String(store.dayCutoffMinutes % 60).padStart(2, '0')}`,
+                kitchenScreen: store.kitchenSince !== null,
               }
-            : { ...form, name: '', slug: '' },
+            : { ...form, name: '', slug: '', kitchenScreen: false },
         )
       }
       pending={save.isPending}
@@ -159,6 +163,18 @@ export function StoreDialog({ store, trigger }: { store?: Store; trigger: React.
           belongs to the evening it started.
         </FieldDescription>
       </Field>
+      <Field orientation="horizontal">
+        <Switch
+          id="s-kitchen"
+          checked={form.kitchenScreen}
+          onCheckedChange={(kitchenScreen) => setForm({ ...form, kitchenScreen })}
+        />
+        <FieldLabel htmlFor="s-kitchen">Kitchen screen</FieldLabel>
+      </Field>
+      <FieldDescription>
+        A screen for the kitchen or bar, where staff mark orders made. It starts with what's sold
+        after you turn it on.
+      </FieldDescription>
     </FormDialog>
   )
 }

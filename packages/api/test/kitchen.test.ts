@@ -12,6 +12,20 @@ describe('kitchen screen', () => {
         return r.body
       })
 
+    // Off until a manager turns it on; what was sold before doesn't show up.
+    const before = (
+      await staff.post('/orders', { storeId: store.id, lines: [{ variantId: ids.croissant }] })
+    ).body
+    expect(await screen()).toEqual({ enabled: false, tickets: [], done: [] })
+    expect((await staff.patch(`/stores/${store.id}`, { kitchenScreen: true })).status).toBe(403)
+    const on = await api.patch(`/stores/${store.id}`, { kitchenScreen: true })
+    expect(on.body.kitchenSince).toEqual(expect.any(String))
+    // Turning it on again keeps the original time.
+    const repeat = await api.patch(`/stores/${store.id}`, { kitchenScreen: true })
+    expect(repeat.body.kitchenSince).toBe(on.body.kitchenSince)
+    expect((await screen()).tickets).toEqual([])
+    expect(before.id).toBeDefined()
+
     const first = (
       await staff.post('/orders', {
         storeId: store.id,
@@ -33,6 +47,7 @@ describe('kitchen screen', () => {
     await api.post(`/orders/${voided.id}/void`, { reason: 'Mistake' })
 
     let s = await screen()
+    expect(s.enabled).toBe(true)
     expect(s.tickets.map((x: { orderId: string }) => x.orderId)).toEqual([first.id, second.id])
     expect(s.tickets[0]).toMatchObject({ tabName: 'Table 4', status: 'OPEN' })
     expect(s.tickets[0].lines[0]).toMatchObject({
@@ -76,5 +91,18 @@ describe('kitchen screen', () => {
     expect(bad.status).toBe(422)
     expect((await staff.post('/kitchen/prepared', { orderId: voided.id })).status).toBe(409)
     expect((await staff.post('/kitchen/prepared', { orderId: uuidv7() })).status).toBe(404)
+  })
+
+  it('turns off, and starts again from scratch', async () => {
+    const { api, store, ids } = await cafe()
+    await api.patch(`/stores/${store.id}`, { kitchenScreen: true })
+    await api.post('/orders', { storeId: store.id, lines: [{ variantId: ids.croissant }] })
+    expect((await api.get(`/kitchen?storeId=${store.id}`)).body.tickets).toHaveLength(1)
+    expect(
+      (await api.patch(`/stores/${store.id}`, { kitchenScreen: false })).body.kitchenSince,
+    ).toBe(null)
+    expect((await api.get(`/kitchen?storeId=${store.id}`)).body.enabled).toBe(false)
+    await api.patch(`/stores/${store.id}`, { kitchenScreen: true })
+    expect((await api.get(`/kitchen?storeId=${store.id}`)).body.tickets).toEqual([])
   })
 })

@@ -334,6 +334,14 @@ Verified, in `examples/worker/test/spike-db.test.ts` (inside workerd, through a 
     - **Promo codes** are entered online and stay on the order until removed. Their use limit counts open and completed orders, so a code can't be oversold.
     - **Automatic promotions (2026-12-10)** don't need a payment condition. They're worked out again whenever an order's lines change online, and frozen once a payment is under way. A `schedule` condition (days and times in the store's time zone) covers happy hour. Use limits don't count orders refunded in full, or open orders untouched for a day. Promotions are in the sync feed, so the POS app can price them offline.
     - **Phases:** 0.9.0 the foundation, the USDC promotion, manual discounts and promo codes; 0.10.0 automatic promotions, schedules, discount reports and MCP tools. The offline review queue for discounts and codes waits for the POS app.
+17. **Kitchen screen is opt-in per store (2026-12-11).** A store that doesn't use it shouldn't pile up hours-old tickets.
+    - A store setting, `kitchen_since`: off by default, for new and existing stores. A manager turns it on from Stores or the Kitchen page.
+    - The screen shows only lines added after it was turned on, so turning it on never starts with a backlog. Turning it off and on again starts from scratch.
+    - The Kitchen item is hidden from the menu while it's off.
+18. **Charts on the Overview, for managers (2026-12-11).** One request, `GET /reports/overview`, built in SQL by business day in the store's time zone.
+    - Today's sales, orders, average order and tips, each against the same weekday last week **up to the same time**.
+    - Today by hour against a typical day (the average of the last four of that weekday), the last 14 days, a weekday × hour busy grid, best sellers, and the payment mix.
+    - No pie, donut or radar charts: bars, a segmented bar and a heat grid compare more accurately. Staff keep the plain cards.
 11. **MCP server for merchants (2026-11-29).** A new, optional `@talajs/mcp` lets people manage their business from Claude (custom connectors) and other MCP clients, as themselves. Design: [`docs/design/mcp.md`](design/mcp.md).
     - **Sign-in:** OAuth 2.1 through `@talajs/auth`, on `@better-auth/oauth-provider`. No API keys.
     - **Scope of a connection:** each one is bound to one business and to the person's current role. Tools call the REST API in-process as the person, so there's no second permission system.

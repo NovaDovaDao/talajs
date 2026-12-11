@@ -24,6 +24,7 @@ const storeSelect = {
   pricesIncludeTax: true,
   fiscal: true,
   dayCutoffMinutes: true,
+  kitchenSince: true,
   archivedAt: true,
   createdAt: true,
   updatedAt: true,
@@ -49,9 +50,11 @@ export async function getStore(ctx: TenantContext, id: string) {
 export async function createStore(ctx: TenantContext, input: CreateStore) {
   const id = input.id ?? uuidv7()
   return ctx.db.$transaction(async (tx) => {
+    const { kitchenScreen, ...fields } = input
     const store = await tx.store.create({
       data: {
-        ...input,
+        ...fields,
+        kitchenSince: kitchenScreen ? new Date() : null,
         fiscal: fiscalSettings(ctx, 'store', input.fiscal ?? {}) as Prisma.InputJsonValue,
         id,
         tenantId: ctx.tenantId,
@@ -66,8 +69,17 @@ export async function createStore(ctx: TenantContext, input: CreateStore) {
 export async function updateStore(ctx: TenantContext, id: string, input: UpdateStore) {
   assertStoreAccess(ctx, id)
   return ctx.db.$transaction(async (tx) => {
+    const { kitchenScreen, ...fields } = input
+    let kitchen: { kitchenSince?: Date | null } = {}
+    if (kitchenScreen === false) kitchen = { kitchenSince: null }
+    if (kitchenScreen === true) {
+      // Turning it on while it's on keeps the time it was first turned on.
+      const current = await tx.store.findUnique({ where: { id }, select: { kitchenSince: true } })
+      if (!current?.kitchenSince) kitchen = { kitchenSince: new Date() }
+    }
     const data = {
-      ...{ ...input, fiscal: undefined },
+      ...{ ...fields, fiscal: undefined },
+      ...kitchen,
       ...(input.fiscal
         ? { fiscal: fiscalSettings(ctx, 'store', input.fiscal) as Prisma.InputJsonValue }
         : {}),

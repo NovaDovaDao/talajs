@@ -30,10 +30,19 @@ describe('the nav', () => {
       can: (role: string) => role === 'STAFF',
       storeIds: [],
       staffProfileId: null,
+      storeId: 's1',
+      stores: [{ id: 's1', kitchenSince: null }],
     } as unknown as TenantSession
     const nav = visibleNav(staff, false)
     const shown = nav.flatMap((g) => g.items.map((i) => i.to))
     expect(shown).toContain('orders')
+    expect(shown).not.toContain('kitchen')
+    const kitchenOn = { ...staff, stores: [{ id: 's1', kitchenSince: '2026-12-11T10:00:00Z' }] }
+    expect(
+      visibleNav(kitchenOn as unknown as TenantSession, false).flatMap((g) =>
+        g.items.map((i) => i.to),
+      ),
+    ).toContain('kitchen')
     expect(shown).not.toContain('timecards')
     expect(shown).not.toContain('my-hours')
     expect(nav.map((g) => g.label)).not.toContain('People')

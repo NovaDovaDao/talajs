@@ -110,6 +110,8 @@ model Store {
   /// When a business day ends, in minutes after local midnight (240 = 04:00): a shift started
   /// before then belongs to the previous day.
   dayCutoffMinutes Int       @default(240) @map("day_cutoff_minutes") @db.SmallInt
+  /// When the kitchen screen was turned on; null when it's off. It shows lines added since.
+  kitchenSince     DateTime? @map("kitchen_since") @db.Timestamptz(3)
   /// Next server-assigned order number for this store.
   nextOrderNumber  Int       @default(1) @map("next_order_number")
   archivedAt       DateTime? @map("archived_at") @db.Timestamptz(3)
