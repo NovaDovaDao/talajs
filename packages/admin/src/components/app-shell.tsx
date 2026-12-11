@@ -352,7 +352,9 @@ export function AppShell() {
         </SidebarFooter>
         <SidebarRail />
       </Sidebar>
-      <SidebarInset>
+      {/* min-w-0: a page never grows wider than the space beside the sidebar (the register's
+          Popular row scrolls sideways inside it instead of widening the whole page). */}
+      <SidebarInset className="min-w-0">
         <Outlet />
       </SidebarInset>
       <CommandPalette

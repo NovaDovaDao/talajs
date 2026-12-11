@@ -1,4 +1,10 @@
-import { isLow, type OrderHeader, type ReviewItem, type StockLevel } from '@talajs/contracts'
+import {
+  isLow,
+  type OrderHeader,
+  type Overview,
+  type ReviewItem,
+  type StockLevel,
+} from '@talajs/contracts'
 import { tabAge, tabAgeClass, useNow } from '@talajs/register'
 import { Button } from '@talajs/ui/components/button'
 import {
@@ -10,10 +16,11 @@ import {
   CardTitle,
 } from '@talajs/ui/components/card'
 import { Link } from 'react-router'
+import { OverviewCharts } from '@/components/overview-charts'
 import { PageBody, PageHeader } from '@/components/page'
 import { Loading } from '@/components/states'
 import { money, when } from '@/lib/format'
-import { useAll, useList } from '@/lib/queries'
+import { useAll, useList, useResource } from '@/lib/queries'
 import { useTenant } from '@/lib/session'
 
 const isToday = (iso: string | null) =>
@@ -72,6 +79,10 @@ export function Dashboard() {
     storeId: tenant.storeId,
     status: 'COMPLETED',
   })
+  const manager = tenant.can('MANAGER')
+  const overview = useResource<Overview>(manager && tenant.storeId ? '/reports/overview' : null, {
+    storeId: tenant.storeId,
+  })
   const levels = useAll<StockLevel>('/stock-levels', { storeId: tenant.storeId })
   const today = completed.items.filter((o) => isToday(o.completedAt))
   const currency = store?.currency ?? tenant.currency
@@ -84,6 +95,43 @@ export function Dashboard() {
   const openTabs = [...tabs.items].sort((a, b) => a.openedAt.localeCompare(b.openedAt))
   const longTabs = openTabs.filter((o) => tabAge(o.openedAt, now).level !== 'ok').length
 
+  const stats = (
+    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      {!overview.data && (
+        <Stat
+          title="Sales today"
+          value={money(sales, currency)}
+          hint={`${today.length} orders${tips ? ` · ${money(tips, currency)} tips` : ''}`}
+          to="orders"
+        />
+      )}
+      <Stat
+        title="Open tabs"
+        value={tabs.items.length}
+        {...(longTabs > 0
+          ? { hint: `${longTabs} open for over 3 hours: check they weren't forgotten` }
+          : {})}
+        to="orders?view=tabs"
+      />
+      <Stat
+        title="Out of stock"
+        value={out.length}
+        hint={
+          [
+            out.map((l) => l.name).join(', '),
+            low.length > 0
+              ? `Running low: ${low.map((l) => `${l.name} (${l.onHand})`).join(', ')}`
+              : '',
+          ]
+            .filter(Boolean)
+            .join('. ') || 'All good'
+        }
+        to="inventory"
+      />
+      {manager && tenant.storeIds.length === 0 && <ReviewStat />}
+    </div>
+  )
+
   return (
     <>
       <PageHeader
@@ -91,42 +139,17 @@ export function Dashboard() {
         description={store ? `${store.name} today` : tenant.tenantName}
       />
       <PageBody>
-        {tabs.isPending || completed.isPending ? (
+        {tabs.isPending ||
+        completed.isPending ||
+        (overview.isPending && overview.fetchStatus !== 'idle') ? (
           <Loading rows={3} />
         ) : (
           <>
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-              <Stat
-                title="Sales today"
-                value={money(sales, currency)}
-                hint={`${today.length} orders${tips ? ` · ${money(tips, currency)} tips` : ''}`}
-                to="orders"
-              />
-              <Stat
-                title="Open tabs"
-                value={tabs.items.length}
-                {...(longTabs > 0
-                  ? { hint: `${longTabs} open for over 3 hours: check they weren't forgotten` }
-                  : {})}
-                to="orders?view=tabs"
-              />
-              <Stat
-                title="Out of stock"
-                value={out.length}
-                hint={
-                  [
-                    out.map((l) => l.name).join(', '),
-                    low.length > 0
-                      ? `Running low: ${low.map((l) => `${l.name} (${l.onHand})`).join(', ')}`
-                      : '',
-                  ]
-                    .filter(Boolean)
-                    .join('. ') || 'All good'
-                }
-                to="inventory"
-              />
-              {tenant.can('MANAGER') && tenant.storeIds.length === 0 && <ReviewStat />}
-            </div>
+            {overview.data ? (
+              <OverviewCharts overview={overview.data}>{stats}</OverviewCharts>
+            ) : (
+              stats
+            )}
             <Card>
               <CardHeader>
                 <CardTitle>Open tabs</CardTitle>

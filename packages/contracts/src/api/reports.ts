@@ -195,3 +195,68 @@ export const CloseDay = z
   })
   .meta({ id: 'CloseDay' })
 export type CloseDay = z.infer<typeof CloseDay>
+
+// ── overview ────────────────────────────────────────────────────────────────
+
+export const OverviewQuery = z.object({ storeId: Id })
+export type OverviewQuery = z.infer<typeof OverviewQuery>
+
+const Kpis = z.object({
+  /** Completed orders' totals (tax included, tips not). */
+  salesMinor: z.number().int(),
+  orders: z.number().int(),
+  tipMinor: z.number().int(),
+})
+
+/**
+ * A store at a glance, for managers: today against the same weekday last week (up to the same
+ * time), today by hour against a typical day, the last 14 days, when it's busy, what sells, and
+ * how people pay. Days are business days (the store's cut-off), hours are local.
+ */
+export const Overview = z
+  .object({
+    storeId: Id,
+    currency: z.string(),
+    timezone: z.string(),
+    /** Today's business day. */
+    date: z.string(),
+    today: Kpis,
+    /** The same weekday a week ago, up to the same time of day. */
+    lastWeek: Kpis,
+    /**
+     * Each local hour of the business day, starting at the cut-off hour. `typicalMinor` is the
+     * average of the last four same weekdays that had sales; null when there are none yet.
+     */
+    hours: z.array(
+      z.object({
+        hour: z.number().int().min(0).max(23),
+        salesMinor: z.number().int(),
+        typicalMinor: z.number().int().nullable(),
+      }),
+    ),
+    /** The last 14 business days, oldest first, today last. */
+    days: z.array(
+      z.object({ date: z.string(), salesMinor: z.number().int(), orders: z.number().int() }),
+    ),
+    /**
+     * Average orders per weekday (0 = Sunday) and local hour over the last four weeks, today not
+     * included. Only cells with orders are listed.
+     */
+    busy: z.array(
+      z.object({
+        weekday: z.number().int().min(0).max(6),
+        hour: z.number().int().min(0).max(23),
+        orders: z.number(),
+      }),
+    ),
+    /** Best sellers over the last 7 business days, by amount, at most 8. */
+    topItems: z.array(
+      z.object({ name: z.string(), quantity: z.number().int(), amountMinor: z.number().int() }),
+    ),
+    /** Today's payments by way of paying (as in the close-out), tips included. */
+    payments: z.array(
+      z.object({ key: z.string(), label: z.string(), amountMinor: z.number().int() }),
+    ),
+  })
+  .meta({ id: 'Overview' })
+export type Overview = z.infer<typeof Overview>

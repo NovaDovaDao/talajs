@@ -5,11 +5,14 @@ import {
   CloseOutQuery,
   ModifierUsage,
   ModifierUsageQuery,
+  Overview,
+  OverviewQuery,
   SalesReport,
   SalesReportQuery,
   TenantParams,
 } from '@talajs/contracts'
 import { closeDay, closeOut } from '../domain/close-out.js'
+import { overview } from '../domain/overview.js'
 import { modifierUsage, salesReport } from '../domain/reports.js'
 import {
   errorResponses,
@@ -82,6 +85,23 @@ export function registerReportRoutes<E>(app: TalaApp<E>) {
     async (c) => {
       requireRole(c, 'MANAGER')
       return send(c, CloseOut, await closeDay(tenantOf(c), c.req.valid('json')))
+    },
+  )
+
+  app.openapi(
+    createRoute({
+      method: 'get',
+      path: tenantPath('/reports/overview'),
+      tags: ['Reports'],
+      summary: 'A store at a glance',
+      description:
+        "For managers' dashboards: today against the same weekday last week, today by hour against a typical day, the last 14 days, when the store is busy, what sells, and how people pay.",
+      request: { params: TenantParams, query: OverviewQuery },
+      responses: { 200: json(Overview, 'The overview'), ...errorResponses },
+    }),
+    async (c) => {
+      requireRole(c, 'MANAGER')
+      return send(c, Overview, await overview(tenantOf(c), c.req.valid('query')))
     },
   )
 }

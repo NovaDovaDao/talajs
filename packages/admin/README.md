@@ -6,13 +6,14 @@ Tala's admin web app: React 19, Vite, Tailwind 4 and [shadcn/ui](https://ui.shad
 
 | Section | What it covers |
 |---|---|
-| Overview | Today's sales and tips, open tabs, out-of-stock items, the review count |
+| Overview | Open tabs, out-of-stock items and the review count. Managers also see today's sales, orders, average order and tips against the same weekday last week, and charts: today by hour against a typical day, the last 14 days, busy hours, best sellers and how people paid |
 | Register | A touch-first web point of sale, from phones to landscape tablets: the total and Charge always in view, items added only on a deliberate tap (with Undo), a modifier sheet sized for fingers, tabs, split tender (cash with change, card on your own terminal, USDC) and a receipt. **Counter mode** shows it full screen without the admin's menus and keeps the screen on. The screens come from `@talajs/register`, shared with the POS app |
 | Orders & tabs | Open tabs, open, completed and voided orders; an order page with lines, voids, cash payments, completing, refunds and the customer link |
 | Customers | Search and tag filter; a customer page with contact details, notes and order history |
 | Items, Categories, Modifiers, Tax rates | The menu: items with variants (sizes), categories, modifier groups with selection rules, stock links and tax |
 | Inventory | Stock per store: receive, adjust, recount, and the movement history |
-| Stores | Locations, and per store which items are sold and at what price |
+| Stores | Locations, the kitchen screen setting, and per store which items are sold and at what price |
+| Kitchen | Tickets for the kitchen or bar, when a store turns it on. It starts with what's sold from then on |
 | Registers | Pair a register with a one-time code, re-pair, revoke, last seen |
 | Review queue | What registers recorded offline that needs a person: conflicts, stock below zero, payment mismatches |
 | Team | Members, roles and store access (owners only) |

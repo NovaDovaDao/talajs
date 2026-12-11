@@ -22,6 +22,8 @@ export const Store = z
     fiscal: z.record(z.string(), z.unknown()),
     /** Minutes after local midnight when the business day ends (240 = 04:00). */
     dayCutoffMinutes: z.number().int(),
+    /** When the kitchen screen was turned on; null when it's off. It shows lines added since. */
+    kitchenSince: z.iso.datetime().nullable(),
     ...archived,
     ...timestamps,
   })
@@ -47,6 +49,8 @@ export const CreateStore = z
     pricesIncludeTax: z.boolean().default(false),
     fiscal: z.record(z.string(), z.unknown()).optional(),
     dayCutoffMinutes: z.number().int().min(0).max(1439).default(240),
+    /** Use the kitchen screen at this store (off by default). */
+    kitchenScreen: z.boolean().default(false),
   })
   .meta({ id: 'CreateStore' })
 export type CreateStore = z.infer<typeof CreateStore>
@@ -60,6 +64,8 @@ export const UpdateStore = z
     pricesIncludeTax: z.boolean().optional(),
     fiscal: z.record(z.string(), z.unknown()).optional(),
     dayCutoffMinutes: z.number().int().min(0).max(1439).optional(),
+    /** Turn the kitchen screen on (it shows what's added from now on) or off. */
+    kitchenScreen: z.boolean().optional(),
   })
   .meta({ id: 'UpdateStore' })
 export type UpdateStore = z.infer<typeof UpdateStore>

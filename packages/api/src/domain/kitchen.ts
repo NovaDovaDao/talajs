@@ -69,7 +69,14 @@ function toTicket(order: OrderRow, lines: LineRow[]): KitchenTicket {
 
 export async function kitchenTickets(ctx: TenantContext, q: KitchenQuery): Promise<KitchenTickets> {
   assertStoreAccess(ctx, q.storeId)
-  const since = new Date(Date.now() - q.sinceHours * 3_600_000)
+  const store = await ctx.db.store.findUnique({
+    where: { id: q.storeId },
+    select: { kitchenSince: true },
+  })
+  if (!store) throw notFound('Store')
+  if (!store.kitchenSince) return { enabled: false, tickets: [], done: [] }
+  const window = new Date(Date.now() - q.sinceHours * 3_600_000)
+  const since = store.kitchenSince > window ? store.kitchenSince : window
   const lines = await ctx.db.orderLine.findMany({
     where: {
       addedAt: { gte: since },
@@ -103,6 +110,7 @@ export async function kitchenTickets(ctx: TenantContext, q: KitchenQuery): Promi
   waiting.sort((a, b) => a.at - b.at)
   done.sort((a, b) => b.at - a.at)
   return {
+    enabled: true,
     tickets: waiting.map((w) => w.ticket),
     done: done.slice(0, DONE_LIMIT).map((d) => d.ticket),
   }

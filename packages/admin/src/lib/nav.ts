@@ -41,6 +41,8 @@ export interface NavItem {
   linked?: boolean
   /** Only where the deployment issues tax documents. */
   fiscal?: boolean
+  /** Only where the current store has the kitchen screen turned on. */
+  kitchen?: boolean
 }
 
 export interface NavGroup {
@@ -74,6 +76,7 @@ export const NAV: NavGroup[] = [
         icon: ChefHat,
         role: 'STAFF',
         key: 'k',
+        kitchen: true,
         keywords: 'kds bar tickets prep display made',
       },
       {
@@ -258,7 +261,8 @@ export function visibleNav(tenant: TenantSession, hasFiscal: boolean): NavGroup[
         (!i.allStores || tenant.storeIds.length === 0) &&
         (!i.linked || tenant.staffProfileId !== null) &&
         // Only where the deployment has a tax-document adapter (GET /fiscal isn't 404).
-        (!i.fiscal || hasFiscal),
+        (!i.fiscal || hasFiscal) &&
+        (!i.kitchen || !!tenant.stores.find((s) => s.id === tenant.storeId)?.kitchenSince),
     ),
   })).filter((g) => g.items.length > 0)
 }

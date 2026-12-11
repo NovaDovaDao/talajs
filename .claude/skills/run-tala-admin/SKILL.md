@@ -35,6 +35,8 @@ Never use the user's databases. Make a new one and apply every migration:
 ```sh
 cd <repo>
 dropdb --if-exists tala_ui_demo; createdb tala_ui_demo
+# Tala needs UTC sessions (`tala-db migrate` checks; this loop doesn't), or times read back shifted.
+psql -q -d postgres -c "ALTER DATABASE tala_ui_demo SET timezone TO 'UTC'"
 for f in packages/db/migrations/*.sql; do
   psql -q -v ON_ERROR_STOP=1 -d tala_ui_demo -f "$f" >/dev/null || echo "FAIL $f"
 done
