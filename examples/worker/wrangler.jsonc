@@ -59,6 +59,10 @@
       "localConnectionString": "postgresql://postgres:postgres@localhost:5432/tala_test"
     }
   ],
+  // Item pictures: originals in R2 (`wrangler r2 bucket create tala-images`), resized by
+  // Cloudflare Images (turn on Images → Transformations for your account). Both work locally.
+  "r2_buckets": [{ "binding": "IMAGES_BUCKET", "bucket_name": "tala-images" }],
+  "images": { "binding": "IMAGES" },
   // Domain events (create with `wrangler queues create tala-events` and `tala-events-dlq`).
   "queues": {
     "producers": [{ "binding": "TALA_EVENTS", "queue": "tala-events" }],

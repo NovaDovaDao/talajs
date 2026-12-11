@@ -31,6 +31,7 @@ import { ArrowLeft, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { ArchiveButton, ArchivedBadge } from '@/components/archive'
+import { ItemPictures } from '@/components/item-pictures'
 import { MoneyInput } from '@/components/money-input'
 import { PageBody, PageHeader } from '@/components/page'
 import { ErrorState, Loading } from '@/components/states'
@@ -410,6 +411,16 @@ export function ItemEditor() {
         </div>
 
         <div className="flex flex-col gap-4">
+          {existing.data ? (
+            <ItemPictures item={existing.data} canEdit={canEdit} />
+          ) : (
+            <Card>
+              <CardHeader>
+                <CardTitle>Pictures</CardTitle>
+                <CardDescription>Save the item first, then add pictures.</CardDescription>
+              </CardHeader>
+            </Card>
+          )}
           <Card>
             <CardHeader>
               <CardTitle>Categories</CardTitle>

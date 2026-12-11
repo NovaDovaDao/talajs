@@ -342,6 +342,10 @@ Verified, in `examples/worker/test/spike-db.test.ts` (inside workerd, through a 
     - Today's sales, orders, average order and tips, each against the same weekday last week **up to the same time**.
     - Today by hour against a typical day (the average of the last four of that weekday), the last 14 days, a weekday × hour busy grid, best sellers, and the payment mix.
     - No pie, donut or radar charts: bars, a segmented bar and a heat grid compare more accurately. Staff keep the plain cards.
+19. **Item images (2026-12-11).** Design: [`docs/design/images.md`](design/images.md).
+    - One original per image in the business's storage (R2 in the example worker), resized on request to a few fixed widths and cached for good.
+    - Behind an `ImageStorage` interface passed to `createTalaApp`, so `api` doesn't depend on Cloudflare.
+    - Free at café scale. Hosted Cloudflare Images was rejected: it charges per image delivered.
 11. **MCP server for merchants (2026-11-29).** A new, optional `@talajs/mcp` lets people manage their business from Claude (custom connectors) and other MCP clients, as themselves. Design: [`docs/design/mcp.md`](design/mcp.md).
     - **Sign-in:** OAuth 2.1 through `@talajs/auth`, on `@better-auth/oauth-provider`. No API keys.
     - **Scope of a connection:** each one is bound to one business and to the person's current role. Tools call the REST API in-process as the person, so there's no second permission system.
@@ -608,6 +612,10 @@ Things only the maintainer can do. Updated at each milestone; tick them off here
 - [ ] The first owner: create the business with the service token and invite its owner by email (see `packages/auth/README.md`, "Setup").
 - [ ] Queues: `wrangler queues create tala-events` and `wrangler queues create tala-events-dlq`.
 - [ ] Run `tala-db migrate` against the production database (direct connection).
+
+**Item pictures (§7.19)**
+- [ ] `wrangler r2 bucket create tala-images` (the binding is already in `examples/worker/wrangler.jsonc`), then `tala-db migrate` (migration `0021`).
+- [ ] Turn on Images → Transformations for the account. On the free plan new sizes fail past 5,000 a month (originals are served instead); the paid plan bills $0.50 per 1,000 past 5,000.
 
 **Email (required for sign-in; also sends receipts)**
 - [ ] Verify a sending domain in Resend; set `AUTH_FROM` and `RECEIPTS_FROM`, and `wrangler secret put RESEND_API_KEY`.

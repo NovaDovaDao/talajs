@@ -1,4 +1,4 @@
-import type { Category, Item } from '@talajs/contracts'
+import { type Category, type Item, imageSrc } from '@talajs/contracts'
 import { Input } from '@talajs/ui/components/input'
 import { Search, X } from 'lucide-react'
 import type { CatalogIndex } from '../cart'
@@ -88,6 +88,7 @@ export function ItemTile({
   const soldOut = index.soldOut(item)
   const live = index.liveVariants(item)
   const from = Math.min(...live.map((v) => index.unitPrice(item, v.id)))
+  const picture = item.images?.[0]
   return (
     <button
       type="button"
@@ -96,8 +97,24 @@ export function ItemTile({
       aria-label={soldOut ? `${item.name}, sold out` : undefined}
       className={`flex touch-manipulation flex-col justify-between rounded-xl border bg-card p-3 text-left select-none transition-colors [-webkit-touch-callout:none] focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none ${compact ? 'min-h-16 w-36 shrink-0' : 'min-h-24'} ${flashing ? 'border-primary bg-primary/15' : soldOut ? 'border-dashed opacity-60' : 'hover:bg-accent'}`}
     >
-      <span className={`line-clamp-2 font-medium leading-snug ${soldOut ? 'line-through' : ''}`}>
-        {item.name}
+      <span className="flex items-start justify-between gap-2">
+        <span className={`line-clamp-2 font-medium leading-snug ${soldOut ? 'line-through' : ''}`}>
+          {item.name}
+        </span>
+        {picture && !compact && (
+          <img
+            src={imageSrc(picture, 96)}
+            srcSet={`${imageSrc(picture, 96)} 1x, ${imageSrc(picture, 192)} 2x`}
+            alt=""
+            loading="lazy"
+            draggable={false}
+            // Pictures are extras: offline or missing, the tile reads the same without one.
+            onError={(e) => {
+              e.currentTarget.hidden = true
+            }}
+            className="size-12 shrink-0 rounded-md object-cover"
+          />
+        )}
       </span>
       <span className="text-sm text-muted-foreground tabular-nums">
         {soldOut ? (

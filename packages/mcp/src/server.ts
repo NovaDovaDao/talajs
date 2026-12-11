@@ -8,6 +8,7 @@ import {
   createTalaApp,
   type EventQueue,
   type Identity,
+  type ImageOptions,
   type RateLimitRule,
 } from '@talajs/api'
 import { OAUTH_SCOPES, type OAuthAccess, resolveAccessToken, type TalaAuth } from '@talajs/auth'
@@ -31,6 +32,11 @@ export interface TalaMcpOptions<E> {
   auth: TalaAuth<E>
   /** Domain events from writes, as for `createTalaApp`. */
   events?: { queue: Configurable<EventQueue, E> }
+  /**
+   * The same `images` as `createTalaApp`, so tools can link to item pictures. Links point at the
+   * API mounted next to this server (`/tala/mcp` → `/tala`) unless `publicUrl` says otherwise.
+   */
+  images?: ImageOptions<E>
   /** Browser origins allowed to call the server (Claude calls from its servers and needs none). */
   allowedOrigins?: string[]
   /** Requests a minute per connection (person, client and business). Default 60. */
@@ -83,6 +89,18 @@ const jsonRpcError = (status: number, message: string, headers: Record<string, s
  */
 export function createTalaMcp<E>(options: TalaMcpOptions<E>) {
   const tools = options.tools ?? talaTools
+  // Internal requests go to http://tala.internal, so picture links need the public address.
+  const imageOptions = options.images
+  const resolve = <T>(value: Configurable<T, E>, env: E): T =>
+    typeof value === 'function' ? (value as (env: E) => T)(env) : value
+  const images: ImageOptions<InternalEnv<E>> | undefined = imageOptions && {
+    storage: (env) => resolve(imageOptions.storage, env),
+    publicUrl: (env) => {
+      if (imageOptions.publicUrl) return resolve(imageOptions.publicUrl, env)
+      const resource = options.auth.oauth(env)?.resource ?? ''
+      return `${resource.replace(/\/mcp\/?$/, '')}/v1/public/images`
+    },
+  }
 
   // The REST API, called in-process as the person: the same validation, role and store checks
   // and response shapes as the admin, with nothing duplicated.
@@ -97,6 +115,7 @@ export function createTalaMcp<E>(options: TalaMcpOptions<E>) {
     ...(options.events
       ? { events: options.events as { queue: Configurable<EventQueue, InternalEnv<E>> } }
       : {}),
+    ...(images ? { images } : {}),
     openapi: false,
   })
 

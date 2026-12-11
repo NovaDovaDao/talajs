@@ -31,6 +31,10 @@ const itemInclude = {
   variants: { select: variantSelect, orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }] },
   categories: { select: { categoryId: true }, orderBy: { sortOrder: 'asc' } },
   modifierGroups: { select: { groupId: true }, orderBy: { sortOrder: 'asc' } },
+  images: {
+    select: { id: true, alt: true, width: true, height: true, position: true },
+    orderBy: [{ position: 'asc' }, { id: 'asc' }],
+  },
 } satisfies Prisma.ItemInclude
 
 type ItemRow = {
@@ -45,21 +49,34 @@ type ItemRow = {
   variants: Array<Record<keyof typeof variantSelect, unknown>>
   categories: { categoryId: string }[]
   modifierGroups: { groupId: string }[]
+  images: ImageRow[]
 }
 
-function toItem<R extends ItemRow>(row: R) {
-  const { categories, modifierGroups, ...rest } = row
+type ImageRow = { id: string; alt: string | null; width: number; height: number; position: number }
+
+/** A picture's public URL (see `imageServices`). Relative to the API when the base is unknown. */
+export const imageUrl = (ctx: Pick<TenantContext, 'tenantId' | 'imageBase'>, imageId: string) =>
+  `${ctx.imageBase ?? '/v1/public/images'}/${ctx.tenantId}/${imageId}`
+
+export const toItemImage = (ctx: TenantContext, image: ImageRow) => ({
+  ...image,
+  url: imageUrl(ctx, image.id),
+})
+
+function toItem<R extends ItemRow>(ctx: TenantContext, row: R) {
+  const { categories, modifierGroups, images, ...rest } = row
   return {
     ...rest,
     categoryIds: categories.map((c) => c.categoryId),
     modifierGroupIds: modifierGroups.map((g) => g.groupId),
+    images: images.map((i) => toItemImage(ctx, i)),
   }
 }
 
-async function loadItem(tx: Pick<TenantTx, 'item'>, id: string) {
+async function loadItem(ctx: TenantContext, tx: Pick<TenantTx, 'item'>, id: string) {
   const row = await tx.item.findUnique({ where: { id }, include: itemInclude })
   if (!row) throw notFound('Item')
-  return toItem(row)
+  return toItem(ctx, row)
 }
 
 async function defaultCurrency(tx: Pick<TenantTx, 'tenant'>): Promise<string> {
@@ -141,10 +158,13 @@ export async function listItems(
     take: query.limit + 1,
     include: itemInclude,
   })
-  return toPage(rows.map(toItem), query.limit)
+  return toPage(
+    rows.map((r) => toItem(ctx, r)),
+    query.limit,
+  )
 }
 
-export const getItem = (ctx: TenantContext, id: string) => loadItem(ctx.db, id)
+export const getItem = (ctx: TenantContext, id: string) => loadItem(ctx, ctx.db, id)
 
 export async function createItem(ctx: TenantContext, input: CreateItem) {
   const id = input.id ?? uuidv7()
@@ -164,7 +184,7 @@ export async function createItem(ctx: TenantContext, input: CreateItem) {
     })
     await setItemLinks(tx, ctx, id, input)
     await recordChange(tx, ctx.tenantId, 'item', id, 'upsert')
-    return loadItem(tx, id)
+    return loadItem(ctx, tx, id)
   })
 }
 
@@ -174,7 +194,7 @@ export async function updateItem(ctx: TenantContext, id: string, input: UpdateIt
     await tx.item.update({ where: { id }, data: { ...fields, version: { increment: 1 } } })
     await setItemLinks(tx, ctx, id, { categoryIds, modifierGroupIds })
     await recordChange(tx, ctx.tenantId, 'item', id, 'upsert')
-    return loadItem(tx, id)
+    return loadItem(ctx, tx, id)
   })
 }
 
@@ -185,7 +205,7 @@ export async function setItemArchived(ctx: TenantContext, id: string, archived: 
       data: { archivedAt: archived ? new Date() : null, version: { increment: 1 } },
     })
     await recordChange(tx, ctx.tenantId, 'item', id, archived ? 'archive' : 'restore')
-    return loadItem(tx, id)
+    return loadItem(ctx, tx, id)
   })
 }
 

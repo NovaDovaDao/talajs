@@ -4,6 +4,7 @@ import { createMiddleware } from 'hono/factory'
 import { bearerToken } from '../auth/jwt.js'
 import { forbidden, HttpError, notFound } from '../errors.js'
 import type { FiscalAdapter } from '../fiscal.js'
+import type { ImageOptions } from '../images.js'
 import { sha256Hex, TERMINAL_TOKEN_PREFIX } from '../lib/secrets.js'
 import type { PaymentAdapter } from '../payments.js'
 import {
@@ -125,9 +126,26 @@ export function paymentServices<E>(options: PaymentServices<E>, env: E) {
   }
 }
 
-export function tenantMiddleware<E>(options: PaymentServices<E> = {}) {
+/**
+ * The image storage, and the public URL pictures are served under: `publicUrl` if set, otherwise
+ * this API's own `/v1/public/images`, worked out from the request so any mount path works.
+ */
+export function imageServices<E>(images: ImageOptions<E> | undefined, env: E, requestUrl: string) {
+  if (!images) return {}
+  const url = new URL(requestUrl)
+  const mount = url.pathname.slice(0, Math.max(0, url.pathname.indexOf('/v1/')))
+  const base = images.publicUrl
+    ? resolveConfig(images.publicUrl, env).replace(/\/+$/, '')
+    : `${url.origin}${mount}/v1/public/images`
+  return { imageStorage: resolveConfig(images.storage, env), imageBase: base }
+}
+
+export function tenantMiddleware<E>(options: PaymentServices<E> = {}, images?: ImageOptions<E>) {
   return createMiddleware<TalaEnv<E>>(async (c, next) => {
-    const services = paymentServices(options, c.env)
+    const services = {
+      ...paymentServices(options, c.env),
+      ...imageServices(images, c.env, c.req.url),
+    }
     const parsed = Id.safeParse(c.req.param('tenantId'))
     if (!parsed.success) throw notFound('Tenant')
     const tenantId = parsed.data
