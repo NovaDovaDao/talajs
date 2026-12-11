@@ -1,0 +1,40 @@
+name: Set up Tala
+description: >-
+  pnpm, Node, anvil (for @talajs/usdc), dependencies, and Chromium for the register's browser
+  tests. Shared by ci.yml and release.yml so their test environments can't drift apart. Postgres
+  is a service, so each job declares it itself.
+
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version-file: .node-version
+        cache: pnpm
+    # anvil (a local Ethereum node) for the @talajs/usdc tests.
+    - uses: foundry-rs/foundry-toolchain@v1
+      with:
+        version: stable
+        cache: true
+    - shell: bash
+      run: pnpm install --frozen-lockfile
+    - name: Cache Playwright browsers
+      id: playwright-cache
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/ms-playwright
+        key: ${{ runner.os }}-playwright-${{ hashFiles('pnpm-lock.yaml') }}
+        restore-keys: |
+          ${{ runner.os }}-playwright-
+    # Chromium for the register's component tests (Vitest browser mode). The system packages it
+    # needs come from APT, so the runner image is pinned (ubuntu-24.04) in the workflows: on
+    # 26.04, `--with-deps` asks for font packages that no longer exist.
+    - name: Install Playwright Chromium
+      shell: bash
+      run: |
+        if [ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]; then
+          pnpm --filter @talajs/register exec playwright install --with-deps chromium
+        else
+          pnpm --filter @talajs/register exec playwright install-deps chromium
+        fi
