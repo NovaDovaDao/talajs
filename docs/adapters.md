@@ -86,6 +86,23 @@ interface Mailer {
 
 `@talajs/api/email/resend` is a Resend implementation over plain `fetch`. Throw on failure so the queue retries; honour `idempotencyKey` if your provider supports one (receipts use `tala-receipt/<orderId>`). Pass `render` in the consumer's `receipts` options to replace the built-in receipt layout.
 
+## Pictures: `ImageStorage`
+
+```ts
+interface ImageStorage {
+  put(key: string, bytes: Uint8Array, contentType: string): Promise<void>
+  get(key: string): Promise<{ body: ReadableStream; contentType: string } | null>
+  delete(key: string): Promise<void>
+  transform?(original, options: { width: number; format: 'image/avif' | 'image/webp' | 'image/jpeg' | 'image/png' }): Promise<{ body; contentType } | null>
+}
+```
+
+Pass it as `createTalaApp({ images: { storage } })`, and as `createTalaMcp({ images })` so tools can link to pictures.
+
+- **Keys** look like `t/<tenant>/i/<image>`. `delete` must succeed when the key is already gone.
+- **`transform`** resizes to `width` without enlarging, and re-encodes to `format`. Return `null` (or leave it out) to serve the original at every size. Tala caches whatever it returns at the edge, so each size is made about once.
+- **The R2 implementation** is in `examples/worker/src/images.ts`. It stores originals in an R2 bucket and resizes with the Cloudflare Images binding. Costs are in [`docs/design/images.md`](design/images.md).
+
 ## Events: `hooks.onEvent`
 
 ```ts

@@ -10,11 +10,13 @@ import type { Mailer } from './email/types.js'
 import { errorResponse, HttpError, toHttpError } from './errors.js'
 import { type EventQueue, publishEvents } from './events/publish.js'
 import type { FiscalAdapter } from './fiscal.js'
+import type { ImageOptions } from './images.js'
 import { authenticate, dbMiddleware, tenantMiddleware } from './middleware/index.js'
 import type { PaymentAdapter } from './payments.js'
 import { registerCatalogRoutes } from './routes/catalog.js'
 import { registerCustomerRoutes } from './routes/customers.js'
 import { registerFiscalRoutes } from './routes/fiscal.js'
+import { registerItemImageRoutes, registerPublicImageRoute } from './routes/images.js'
 import { registerInventoryRoutes } from './routes/inventory.js'
 import { registerKitchenRoutes } from './routes/kitchen.js'
 import { registerOrderRoutes } from './routes/orders.js'
@@ -78,6 +80,11 @@ export interface TalaAppOptions<E> {
    * value to `createTalaAuth`, which otherwise only lets invited people sign up.
    */
   allowSelfServeTenants?: boolean | SelfServeTenants
+  /**
+   * Item pictures: where originals are stored and how they're resized, e.g. R2 with Cloudflare
+   * Images. Without it, items have no pictures and uploads answer 501.
+   */
+  images?: ImageOptions<E>
   /** Serve the OpenAPI document at `/openapi.json` (default true). */
   openapi?: boolean
 }
@@ -122,6 +129,9 @@ export function createTalaApp<E = unknown>(options: TalaAppOptions<E>) {
   app.use('/v1/checkout/*', dbMiddleware(options.db), publishEvents(options.events?.queue))
   app.use('/v1/webhooks/*', dbMiddleware(options.db), publishEvents(options.events?.queue))
   registerCheckoutRoutes(app, paymentOptions)
+  // Pictures are public: storefronts and chat clients have no sign-in.
+  app.use('/v1/public/images/*', dbMiddleware(options.db))
+  registerPublicImageRoute(app, options.images)
   if (options.invitations) {
     app.on('GET', '/v1/invitations/:token{tala_i_[A-Za-z0-9_-]+}', dbMiddleware(options.db))
     registerInvitationPreviewRoute(app)
@@ -146,11 +156,12 @@ export function createTalaApp<E = unknown>(options: TalaAppOptions<E>) {
     publishEvents(options.events?.queue),
     authenticate(adapters),
   )
-  app.use('/v1/tenants/:tenantId', tenantMiddleware<E>(paymentOptions))
-  app.use('/v1/tenants/:tenantId/*', tenantMiddleware<E>(paymentOptions))
+  app.use('/v1/tenants/:tenantId', tenantMiddleware<E>(paymentOptions, options.images))
+  app.use('/v1/tenants/:tenantId/*', tenantMiddleware<E>(paymentOptions, options.images))
 
   registerTenancyRoutes(app, team)
   registerCatalogRoutes(app)
+  registerItemImageRoutes(app)
   registerInventoryRoutes(app)
   registerCustomerRoutes(app)
   registerOrderRoutes(app)

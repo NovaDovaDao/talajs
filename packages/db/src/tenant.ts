@@ -28,6 +28,7 @@ const MODEL_SCOPE: Record<Prisma.ModelName, Scope> = {
   Category: 'tenant-owned',
   Item: 'tenant-owned',
   ItemCategory: 'tenant-owned',
+  ItemImage: 'tenant-owned',
   Variant: 'tenant-owned',
   ModifierGroup: 'tenant-owned',
   Modifier: 'tenant-owned',

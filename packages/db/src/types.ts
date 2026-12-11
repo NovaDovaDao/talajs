@@ -8,6 +8,7 @@ export type {
   CustomerTag,
   Item,
   ItemCategory,
+  ItemImage,
   ItemModifierGroup,
   Membership,
   Modifier,

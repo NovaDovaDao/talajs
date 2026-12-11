@@ -47,6 +47,7 @@ export {
   type StoredDocument,
   type Transmission,
 } from './fiscal.js'
+export type { ImageBody, ImageOptions, ImageStorage } from './images.js'
 export {
   clientIp,
   consumeRateLimit,

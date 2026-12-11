@@ -33,7 +33,7 @@ See [`docs/mcp.md`](../../docs/mcp.md) for setup, connecting Claude, the tools, 
 |---|---|
 | `get_business_overview` | Stores, currencies, time zones, tax rates, your role. |
 | `list_categories` | Menu categories. |
-| `list_items`, `get_item` | Items, variants, prices; an item's modifier groups and options. |
+| `list_items`, `get_item` | Items, variants, prices and picture links; an item's modifier groups and options. |
 | `list_modifier_groups`, `get_modifier_group` | Groups, options, price changes, which items use them. |
 | `list_stock_levels`, `get_stock_level` | Stock by name ("espresso" finds "Espresso beans (Bourbon)") and recent movements. |
 | `sales_summary` | Sales for a date range, by day, item, payment method or discount. |
@@ -56,6 +56,7 @@ All read tools need `tala:read` and work for any role; the API still limits peop
 | `db` | The same per-request client factory as `createTalaApp`. |
 | `auth` | Your `createTalaAuth` instance, with `oauth` set. |
 | `events` | The event queue, as for `createTalaApp`, for events from applied changes. |
+| `images` | The same `images` as `createTalaApp`, so tools can link to item pictures. Links point at the API next to this server (`/tala/mcp` → `/tala`) unless `images.publicUrl` is set. |
 | `allowedOrigins` | Browser origins allowed to call the server. Claude calls server to server and needs none. |
 | `rateLimitPerGrant` | Requests a minute per connection. Default 60. |
 | `rateLimitPerBusiness` | Requests a minute per business. Default 300. |

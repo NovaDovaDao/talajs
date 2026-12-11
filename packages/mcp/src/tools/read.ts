@@ -12,6 +12,7 @@ import type {
   TaxRate,
   Tenant,
 } from '@talajs/contracts'
+import { imageSrc } from '@talajs/contracts'
 import { z } from 'zod'
 import { localTime, money, today } from './format.js'
 import { defineTool, READ, type StoreInfo, type ToolContext, ToolError } from './types.js'
@@ -181,6 +182,7 @@ export const readTools = [
         name: i.name,
         variants: i.variants.map(variantOut),
         modifierGroupIds: i.modifierGroupIds,
+        picture: i.images[0] ? imageSrc(i.images[0], 512) : null,
       }))
     },
   }),
@@ -207,6 +209,7 @@ export const readTools = [
         categoryIds: item.categoryIds,
         variants: item.variants.map(variantOut),
         modifierGroups: groups.map(groupOut),
+        pictures: item.images.map((i) => ({ url: imageSrc(i, 1024), alt: i.alt })),
         currency: ctx.currency,
       }
     },

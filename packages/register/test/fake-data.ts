@@ -67,6 +67,7 @@ export function cafeCatalog(): Catalog {
     taxRateId: tax.id,
     variants,
     modifierGroupIds,
+    images: [],
     archivedAt: null,
   })
   const items = [

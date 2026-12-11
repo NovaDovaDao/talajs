@@ -1,6 +1,7 @@
 import type { MemberRole, TalaDb, TenantDb } from '@talajs/db'
 import type { Context } from 'hono'
 import type { FiscalAdapter } from './fiscal.js'
+import type { ImageStorage } from './images.js'
 import type { PaymentAdapter } from './payments.js'
 
 /** Who is calling, as established by an auth adapter. */
@@ -63,6 +64,10 @@ export interface TenantContext {
   fiscal: FiscalAdapter | null
   /** Ids of domain events written during this request, queued once it succeeds. */
   events: string[]
+  /** Where item pictures are kept (see `images` in createTalaApp); absent when not set up. */
+  imageStorage?: ImageStorage | undefined
+  /** The public URL item pictures are served under, without a trailing slash. */
+  imageBase?: string | undefined
 }
 
 export interface TalaVariables {

@@ -259,9 +259,34 @@ model Item {
   variants       Variant[]
   modifierGroups ItemModifierGroup[]
   storeItems     StoreItem[]
+  images         ItemImage[]
 
   @@unique([tenantId, id])
   @@map("item")
+  @@schema("tala")
+}
+
+/// One picture of an item: the original, stored by the deployment's image storage under `key`.
+/// Sizes are made on request. A replaced picture is a new row (ids are never reused, so URLs can
+/// be cached for good).
+model ItemImage {
+  id          String   @id @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  itemId      String   @map("item_id") @db.Uuid
+  position    Int      @default(0)
+  key         String
+  contentType String   @map("content_type")
+  width       Int
+  height      Int
+  bytes       Int
+  alt         String?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  item Item @relation(fields: [tenantId, itemId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, itemId, position])
+  @@map("item_image")
   @@schema("tala")
 }
 

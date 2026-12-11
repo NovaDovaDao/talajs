@@ -111,6 +111,24 @@ export default {
 
 See `examples/worker` for the full wiring (queue, dead-letter queue, cron).
 
+## Item pictures
+
+Pass `images` to store pictures of items. Tala keeps one original per picture and makes each size the first time it's asked for:
+
+```ts
+const tala = createTalaApp<Env>({ db, auth, images: { storage: (env) => r2Images(env.IMAGES_BUCKET, env.IMAGES) } })
+```
+
+- **Uploading.** `POST /items/{id}/images` takes the picture itself as the body: JPEG, PNG, WebP or AVIF, up to 10 MB, managers only. The type and size are read from the file, not the header.
+- **Changing and removing.** `PATCH …/images/{imageId}` changes the description (`alt`) or moves the picture (`position` 0 makes it the main one). `DELETE` removes it.
+- **Serving.** Items list their pictures in `images`, main one first, each with a public `url`. Append `?w=96|256|512|1024|1600` for a size. AVIF or WebP is picked for browsers that take them.
+  - Responses are cached for a year (`immutable`): a replaced picture gets a new id and URL.
+  - A removed picture may still be served from caches for a while.
+- **Without `images`,** items have no pictures and uploads answer 501.
+- **Where links point.** Picture URLs use the API's own address. Set `images.publicUrl` to serve them from somewhere else.
+
+`ImageStorage` is in [`docs/adapters.md`](../../docs/adapters.md). The example worker has an implementation for R2 and Cloudflare Images.
+
 ## Terminals and offline sync
 
 Registers pair with a one-time code and then use their own token (`tala_t_…`), which is checked before your auth adapters. They push offline sales to `/sync/push` and pull catalog changes from `/sync/pull`. Conflicts and anything odd land in the review queue (`/review-items`). The protocol is in [`docs/sync-protocol.md`](../../docs/sync-protocol.md).

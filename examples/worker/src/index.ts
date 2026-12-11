@@ -20,6 +20,7 @@ import { createTalaMcp, talaWellKnown } from '@talajs/mcp'
 import { usdcOnBase } from '@talajs/usdc'
 import { wompi } from '@talajs/wompi'
 import { Hono } from 'hono'
+import { r2Images } from './images.js'
 
 // Reference deployment: Tala mounted at /tala next to the consumer's own routes.
 // `Env` is generated from wrangler.jsonc by `wrangler types` (worker-configuration.d.ts).
@@ -81,6 +82,9 @@ const auth = createTalaAuth<AppEnv>({
   oauth: (env) => ({ resource: `${env.PUBLIC_ORIGIN}/tala/mcp`, adminPath: '/admin' }),
 })
 
+// Item pictures: originals in R2, resized on request (src/images.ts).
+const images = { storage: (env: AppEnv) => r2Images(env.IMAGES_BUCKET, env.IMAGES) }
+
 const tala = createTalaApp<AppEnv>({
   db,
   auth: [
@@ -107,6 +111,7 @@ const tala = createTalaApp<AppEnv>({
   encryptionKey: (env) => env.TALA_ENCRYPTION_KEY,
   // Domain events go to a queue; the `queue` handler below processes them.
   events: { queue: (env) => env.TALA_EVENTS },
+  images,
 })
 
 const app = new Hono<{ Bindings: AppEnv }>()
@@ -124,7 +129,12 @@ app.get('/health', async (c) => {
 app.on(['GET', 'POST'], '/tala/auth/*', (c) => auth.handler(c.req.raw, c.env, c.executionCtx))
 
 // MCP: add `https://<PUBLIC_ORIGIN>/tala/mcp` as a custom connector in Claude.
-const mcp = createTalaMcp<AppEnv>({ db, auth, events: { queue: (env) => env.TALA_EVENTS } })
+const mcp = createTalaMcp<AppEnv>({
+  db,
+  auth,
+  events: { queue: (env) => env.TALA_EVENTS },
+  images,
+})
 app.all('/tala/mcp', (c) => mcp(c.req.raw, c.env, c.executionCtx))
 // OAuth discovery documents live at the origin root; this answers only Tala's.
 const wellKnown = talaWellKnown<AppEnv>({ auth })

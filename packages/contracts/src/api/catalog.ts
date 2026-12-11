@@ -167,6 +167,57 @@ export const UpdateVariant = z
   .meta({ id: 'UpdateVariant' })
 export type UpdateVariant = z.infer<typeof UpdateVariant>
 
+/**
+ * Widths an item image is served at, in pixels. Ask for `url?w=<width>`: any other width gets the
+ * next size up (or the largest), and no `w` gets the largest. Images are never enlarged.
+ */
+export const IMAGE_WIDTHS = [96, 256, 512, 1024, 1600] as const
+/** The served width for a requested one: the next size up, or the largest. */
+export function imageWidth(requested?: number): (typeof IMAGE_WIDTHS)[number] {
+  const largest = IMAGE_WIDTHS[IMAGE_WIDTHS.length - 1] ?? 1600
+  if (requested === undefined || !Number.isFinite(requested)) return largest
+  return IMAGE_WIDTHS.find((w) => w >= requested) ?? largest
+}
+
+/** An image's URL at a size: for a 96px tile on a 2x screen, ask for 192 (served at 256). */
+export const imageSrc = (image: { url: string }, width: number) =>
+  `${image.url}?w=${imageWidth(width)}`
+
+/** Picture formats accepted on upload. */
+export const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/avif'] as const
+/** Largest upload accepted, in bytes (10 MB). */
+export const MAX_IMAGE_BYTES = 10 * 1024 * 1024
+/** Most pictures one item can have. */
+export const MAX_ITEM_IMAGES = 12
+
+export const ItemImage = z
+  .object({
+    id: Id,
+    /** Public, cacheable, no sign-in needed. Append `?w=` with one of `IMAGE_WIDTHS`. */
+    url: z.string(),
+    /** Describes the picture for people who can't see it. */
+    alt: z.string().nullable(),
+    /** Of the original. */
+    width: z.number().int(),
+    height: z.number().int(),
+    /** The first (lowest) is the item's main picture. */
+    position: z.number().int(),
+  })
+  .meta({ id: 'ItemImage' })
+export type ItemImage = z.infer<typeof ItemImage>
+
+export const UpdateItemImage = z
+  .object({
+    alt: z.string().trim().max(300).nullable().optional(),
+    position: z.number().int().min(0).max(1000).optional(),
+  })
+  .meta({ id: 'UpdateItemImage' })
+export type UpdateItemImage = z.infer<typeof UpdateItemImage>
+
+export const ItemImageUploadQuery = z.object({
+  alt: z.string().trim().max(300).optional(),
+})
+
 export const Item = z
   .object({
     id: Id,
@@ -178,6 +229,8 @@ export const Item = z
     variants: z.array(Variant),
     categoryIds: z.array(Id),
     modifierGroupIds: z.array(Id),
+    /** In order; the first is the main picture. Empty when there are none. */
+    images: z.array(ItemImage),
     ...archived,
     ...timestamps,
   })

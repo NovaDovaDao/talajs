@@ -78,6 +78,12 @@ export const ErrorCode = z.enum([
   'fiscal_error',
   /** The tax authority didn't answer; try again shortly. */
   'fiscal_unavailable',
+  /** The upload isn't a picture Tala accepts (JPEG, PNG, WebP or AVIF). */
+  'unsupported_image',
+  /** The upload is over the size limit; the message says what it is. */
+  'too_large',
+  /** The deployment doesn't have this feature set up (e.g. no image storage). */
+  'not_configured',
   'internal_error',
 ])
 export type ErrorCode = z.infer<typeof ErrorCode>

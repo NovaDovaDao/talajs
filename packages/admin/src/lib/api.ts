@@ -20,6 +20,8 @@ export interface Api {
   patch<T>(path: string, body: unknown): Promise<T>
   put<T>(path: string, body: unknown): Promise<T>
   del<T>(path: string): Promise<T>
+  /** Send a file as the request body (a picture), with its own content type. */
+  upload<T>(path: string, file: Blob, query?: Query): Promise<T>
   /** A non-JSON response as text (CSV exports). */
   text(path: string, query?: Query): Promise<string>
   /** A file (a zip, a document) and the name the server gives it. */
@@ -42,12 +44,14 @@ export function createApi(apiBase: string, auth: Auth, onUnauthenticated: () => 
       if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, String(v))
     }
     const headers: Record<string, string> = { ...(await auth.headers()) }
-    if (body !== undefined) headers['content-type'] = 'application/json'
+    const file = body instanceof Blob ? body : null
+    if (file) headers['content-type'] = file.type || 'application/octet-stream'
+    else if (body !== undefined) headers['content-type'] = 'application/json'
     const res = await fetch(url, {
       method,
       headers,
       credentials: 'include',
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      ...(body === undefined ? {} : { body: file ?? JSON.stringify(body) }),
     })
     const text = await res.text()
     if (raw && res.ok) return text as T
@@ -71,6 +75,7 @@ export function createApi(apiBase: string, auth: Auth, onUnauthenticated: () => 
     patch: (path, body) => request('PATCH', path, body),
     put: (path, body) => request('PUT', path, body),
     del: (path) => request('DELETE', path),
+    upload: (path, file, query) => request('POST', path, file, query),
     text: (path, query) => request<string>('GET', path, undefined, query, true),
     async download(path, query) {
       const url = new URL(path.replace(/^\//, ''), base)
