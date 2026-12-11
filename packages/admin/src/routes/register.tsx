@@ -1,7 +1,13 @@
 import { type ExtraTender, NOTICE, Register as RegisterScreen, useWakeLock } from '@talajs/register'
 import { Button } from '@talajs/ui/components/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@talajs/ui/components/dropdown-menu'
 import { SidebarTrigger } from '@talajs/ui/components/sidebar'
-import { Coffee, Maximize2, Minimize2, Wallet } from 'lucide-react'
+import { Coffee, Maximize2, Minimize2, Monitor, Wallet } from 'lucide-react'
 import { useMemo } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
@@ -11,10 +17,46 @@ import { Confirm } from '@/components/confirm'
 import { PageHeader } from '@/components/page'
 import { EmptyState } from '@/components/states'
 import { useCounterMode } from '@/lib/counter-mode'
+import { useCustomerDisplay } from '@/lib/display'
 import { useCheckoutModules } from '@/lib/payments'
 import { errorMessage } from '@/lib/queries'
 import { useOnlineRegisterData } from '@/lib/register-data'
 import { useTenant } from '@/lib/session'
+
+/** Opens the customer display in a new window; when it's open, offers to bring it back or stop. */
+function DisplayButton({ display }: { display: ReturnType<typeof useCustomerDisplay> }) {
+  if (!display.paired) {
+    return (
+      <Button
+        variant="outline"
+        className="h-11 min-w-11"
+        aria-label="Customer display: open a window to show customers their order"
+        title="Customer display"
+        onClick={display.open}
+      >
+        <Monitor />
+      </Button>
+    )
+  }
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="outline"
+          className="h-11 min-w-11 border-primary text-primary"
+          aria-label="Customer display is on"
+          title="Customer display is on"
+        >
+          <Monitor />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem onSelect={display.open}>Show the display window</DropdownMenuItem>
+        <DropdownMenuItem onSelect={display.stop}>Turn off the display</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
 
 function CounterModeButton() {
   const [on, set] = useCounterMode()
@@ -58,6 +100,7 @@ export function Register() {
   const modules = useCheckoutModules()
   const [counter] = useCounterMode()
   useWakeLock(counter)
+  const display = useCustomerDisplay(store?.id ?? null)
 
   const extras = useMemo<ExtraTender[]>(
     () =>
@@ -65,8 +108,14 @@ export function Register() {
         id: m.provider,
         label: m.label,
         icon: <Wallet />,
-        render: ({ order, onPaid, onClose }) => (
-          <CheckoutDialog order={order} module={m} onPaid={onPaid} onClose={onClose} />
+        render: ({ order, onPaid, onClose, showOnDisplay }) => (
+          <CheckoutDialog
+            order={order}
+            module={m}
+            onPaid={onPaid}
+            onClose={onClose}
+            onQr={showOnDisplay}
+          />
         ),
       })),
     [modules],
@@ -101,6 +150,7 @@ export function Register() {
         toolbar={
           <>
             <ClockButton />
+            <DisplayButton display={display} />
             <CounterModeButton />
           </>
         }
@@ -113,6 +163,7 @@ export function Register() {
           toast.info(`Order ${order.number} is still open in Orders & tabs`, NOTICE)
         }
         errorMessage={errorMessage}
+        display={display.channel}
       />
     </div>
   )

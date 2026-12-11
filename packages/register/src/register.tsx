@@ -21,6 +21,13 @@ import { ReceiptSheet } from './components/receipt'
 import { TabsSheet } from './components/tabs-sheet'
 import { type Paid, TenderSheet } from './components/tender'
 import type { ExtraTender, RegisterData } from './data'
+import {
+  cartDisplay,
+  type DisplayChannel,
+  type DisplayQr,
+  type DisplayState,
+  orderDisplay,
+} from './display'
 import { useMedia, WIDE } from './hooks/use-media'
 import { money } from './money'
 
@@ -46,6 +53,8 @@ export interface RegisterProps {
   onLinesAdded?: (order: Order) => void
   /** Turns an error from `data` into a message. */
   errorMessage?: (error: unknown) => string
+  /** The customer display, if one is open: it's sent the order as it's rung up and paid. */
+  display?: DisplayChannel | null
 }
 
 const defaultMessage = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -69,6 +78,7 @@ export function Register({
   onOrderLeftOpen,
   onLinesAdded,
   errorMessage = defaultMessage,
+  display = null,
 }: RegisterProps) {
   const client = useQueryClient()
   const wide = useMedia(WIDE)
@@ -107,6 +117,9 @@ export function Register({
   const [buyer, setBuyer] = useState<TaxProfile | null>(null)
   const [receipt, setReceipt] = useState<Paid | null>(null)
   const [busy, setBusy] = useState(false)
+  /** The order being paid as it stands now (after partial payments and discounts). */
+  const [paying, setPaying] = useState<Order | null>(null)
+  const [qr, setQr] = useState<DisplayQr | null>(null)
   const flashTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const tabNameId = useId()
 
@@ -289,6 +302,42 @@ export function Register({
 
   const total = money(cart.totals.totalMinor, index.currency)
 
+  // The customer display follows the register: the receipt, then a payment, then the cart.
+  const store = catalog.data?.store
+  const displayState = useMemo((): DisplayState | null => {
+    if (!store) return null
+    if (receipt) {
+      return {
+        kind: 'done',
+        storeName: store.name,
+        currency: receipt.order.currency,
+        totalMinor: receipt.order.totalMinor,
+        changeMinor: receipt.changeMinor,
+      }
+    }
+    const order = charging ? (paying ?? charging) : null
+    if (order) {
+      return {
+        kind: 'pay',
+        ...orderDisplay(order, index, store),
+        paidMinor: order.paidMinor,
+        dueMinor: order.balanceDueMinor,
+        qr,
+      }
+    }
+    if (cart.lines.length > 0) return { kind: 'cart', ...cartDisplay(cart, index, store) }
+    return { kind: 'idle', storeName: store.name }
+  }, [store, receipt, charging, paying, qr, cart, index])
+  // Sent only when it changes, or to a newly opened display.
+  const sent = useRef<{ to: DisplayChannel | null; json: string }>({ to: null, json: '' })
+  useEffect(() => {
+    if (!display || !displayState) return
+    const json = JSON.stringify(displayState)
+    if (sent.current.to === display && sent.current.json === json) return
+    sent.current = { to: display, json }
+    display.send(displayState)
+  }, [display, displayState])
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center gap-2 border-b px-3 py-2">
@@ -469,8 +518,16 @@ export function Register({
           buyer={buyer}
           onBuyer={setBuyer}
           onError={fail}
-          onPaid={(paid) => void finish(paid)}
+          onOrder={setPaying}
+          onQr={setQr}
+          onPaid={(paid) => {
+            setPaying(null)
+            setQr(null)
+            void finish(paid)
+          }}
           onClose={(order) => {
+            setPaying(null)
+            setQr(null)
             setCharging(null)
             setBuyer(null)
             void refreshTabs()
