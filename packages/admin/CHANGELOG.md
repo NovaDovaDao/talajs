@@ -1,5 +1,34 @@
 # @talajs/admin
 
+## 0.13.0
+
+### Minor Changes
+
+- 2566aff: The kitchen screen is now turned on per store. Run `tala-db migrate` (migration `0020`).
+  
+  - **Off by default,** for new stores and existing ones. A store that doesn't use a kitchen screen no longer piles up tickets that are hours old.
+  - **Turning it on.** Managers turn it on under Stores, or from the Kitchen page. The screen starts with what's sold from then on, never a backlog. Turning it off and on again starts from scratch.
+  - **API.**
+    - `Store` has `kitchenSince`, the time the screen was turned on, or `null` while it's off.
+    - `kitchenScreen: true | false` on store create and update turns it on or off.
+    - `GET /kitchen/tickets` returns `enabled: false` and no tickets while it's off.
+  - **Admin.** The Kitchen menu item only shows for stores that have the screen on.
+- 2566aff: Charts on the Overview, for managers.
+  
+  - **The day at a glance.** Today's sales, orders, average order and tips, each compared with the same weekday last week up to the same time of day.
+  - **Charts.**
+    - Today's sales by hour, against a typical day: the average of the last four of that weekday.
+    - Sales for each of the last 14 days.
+    - Busy hours: average orders by weekday and hour over four weeks.
+    - Best sellers over the last 7 days.
+    - How people paid today.
+  - **Tables too.** Each chart has a table view for exact numbers.
+  - **API.** All of it comes from one request, `GET /reports/overview?storeId=`, which needs a manager or above. Days follow the store's time zone and day cut-off.
+
+### Patch Changes
+
+- 2566aff: The register fits beside the sidebar. Before, the page scrolled sideways and the order panel was cut off at some window sizes.
+
 ## 0.12.0
 
 ### Minor Changes
