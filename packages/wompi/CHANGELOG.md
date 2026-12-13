@@ -1,5 +1,11 @@
 # @talajs/wompi
 
+## 0.15.0
+
+### Patch Changes
+
+- @talajs/api@0.15.0
+
 ## 0.14.0
 
 ### Patch Changes
