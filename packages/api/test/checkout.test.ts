@@ -133,6 +133,8 @@ describe('customer checkout', () => {
     const payment = created.body.payments[0]
     expect(payment).toMatchObject({ status: 'PENDING', provider: 'fake-wallet' })
     expect(payment.checkoutToken).toMatch(/^[A-Za-z0-9_-]{32}$/)
+    // The whole link, at the default /pay on the API's own host.
+    expect(payment.checkoutUrl).toBe(`http://localhost/pay/${payment.checkoutToken}`)
     // The amount is reserved: no second payment beyond the balance.
     expect(
       (await api.post(`/orders/${order.id}/payments`, { method: 'CASH', amountMinor: 1 })).status,
@@ -239,5 +241,47 @@ describe('customer checkout', () => {
       input: { all: true },
     })
     expect(out.body).toMatchObject({ result: { sent: 900 }, module: { status: 'NEEDS_FUNDS' } })
+  })
+})
+
+describe('checkout page address', () => {
+  const pendingWith = async (target: typeof app) => {
+    const ctx = await cafe({ target })
+    const order = (
+      await ctx.api.post('/orders', {
+        storeId: ctx.store.id,
+        lines: [{ variantId: ctx.ids.croissant, quantity: 1, modifierIds: [] }],
+      })
+    ).body
+    const address = `0x${crypto.randomUUID().replace(/-/g, '')}`
+    await ctx.api.put('/payment-modules/fake-wallet', { settings: { address } })
+    const created = await ctx.api.post(`/orders/${order.id}/payments`, {
+      method: 'CRYPTO',
+      amountMinor: order.totalMinor,
+    })
+    expect(created.status, JSON.stringify(created.body)).toBe(201)
+    return created.body.payments[0] as { checkoutToken: string; checkoutUrl: string }
+  }
+
+  it('uses a configured path on the same host', async () => {
+    float = 10_00
+    const target = createTestApp({
+      payments: [wallet],
+      encryptionKey: KEY,
+      checkout: { url: '/gw/' },
+    })
+    const p = await pendingWith(target)
+    expect(p.checkoutUrl).toBe(`http://localhost/gw/${p.checkoutToken}`)
+  })
+
+  it('uses a configured host', async () => {
+    float = 10_00
+    const target = createTestApp({
+      payments: [wallet],
+      encryptionKey: KEY,
+      checkout: { url: () => 'https://pay.example.cafe' },
+    })
+    const p = await pendingWith(target)
+    expect(p.checkoutUrl).toBe(`https://pay.example.cafe/${p.checkoutToken}`)
   })
 })

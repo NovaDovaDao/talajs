@@ -123,9 +123,14 @@ export const Payment = z
     failureReason: z.string().nullable(),
     /**
      * For payments the customer completes (a QR code or link): the token for the checkout page.
-     * Show `<admin>/pay/<checkoutToken>` as a QR code while the payment is `PENDING`.
+     * Prefer `checkoutUrl`, which is the whole link.
      */
     checkoutToken: z.string().nullable(),
+    /**
+     * The customer's checkout page for this payment (the deployment's `checkout.url` plus the
+     * token). Show it as a QR code or send it as a link while the payment is `PENDING`.
+     */
+    checkoutUrl: z.string().nullable(),
     /** An unpaid checkout is canceled after this. */
     expiresAt: Timestamp.nullable(),
     /** Who paid, when the provider reports it (e.g. a wallet address). */

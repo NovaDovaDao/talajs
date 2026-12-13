@@ -1,4 +1,4 @@
-import { type AdminRuntimeConfig, serveAdmin } from '@talajs/admin'
+import { type AdminRuntimeConfig, serveAdmin, serveCheckout } from '@talajs/admin'
 import {
   createTalaApp,
   createTalaConsumer,
@@ -141,6 +141,11 @@ const wellKnown = talaWellKnown<AppEnv>({ auth })
 app.get('/.well-known/*', (c) => wellKnown(c.req.raw, c.env))
 
 app.route('/tala', tala)
+
+// The customer's checkout page, where payment QR codes and links open (/pay/<token>, the API's
+// default `checkout.url`). Public, with no admin around it. Keep it outside Cloudflare Access too.
+const checkout = serveCheckout<AppEnv>({ assets: (env) => env.ADMIN, apiBase: '/tala' })
+app.get('/pay/*', (c) => checkout(c.req.raw, c.env))
 
 // The admin web app: built-in sign-in for merchants, Cloudflare Access on the operator host.
 const adminFor = (auth: (env: AppEnv) => AdminRuntimeConfig['auth']) =>

@@ -46,6 +46,20 @@ export interface ServeAdminOptions<E> {
 
 const looksLikeFile = (path: string) => /\.[a-z0-9]+$/i.test(path)
 
+/**
+ * A file from the assets binding. The request is a fresh one with only what asset caching needs:
+ * copying the incoming request also copies routing metadata that makes the binding answer 404.
+ */
+function fetchAsset(assets: AssetsBinding, request: Request, url: URL, path: string) {
+  const forwarded = new Headers()
+  for (const name of ['accept', 'accept-encoding', 'if-none-match', 'if-modified-since', 'range']) {
+    const value = request.headers.get(name)
+    if (value) forwarded.set(name, value)
+  }
+  const method = request.method === 'HEAD' ? 'HEAD' : 'GET'
+  return assets.fetch(new Request(new URL(path, url.origin), { method, headers: forwarded }))
+}
+
 export function serveAdmin<E>(options: ServeAdminOptions<E>) {
   const base = `/${(options.basePath ?? '/').replace(/^\/+|\/+$/g, '')}/`.replace('//', '/')
 
@@ -61,26 +75,10 @@ export function serveAdmin<E>(options: ServeAdminOptions<E>) {
     }
 
     const assets = options.assets(env)
-    // A fresh request with only what asset caching needs: copying the incoming request also
-    // copies routing metadata that makes the assets binding answer 404.
-    const forwarded = new Headers()
-    for (const name of [
-      'accept',
-      'accept-encoding',
-      'if-none-match',
-      'if-modified-since',
-      'range',
-    ]) {
-      const value = request.headers.get(name)
-      if (value) forwarded.set(name, value)
-    }
-    const method = request.method === 'HEAD' ? 'HEAD' : 'GET'
-    const assetRequest = (path: string) =>
-      new Request(new URL(path, url.origin), { method, headers: forwarded })
-    let res = await assets.fetch(assetRequest(`/${rest}`))
+    let res = await fetchAsset(assets, request, url, `/${rest}`)
     // In-app routes (/admin/orders/123) get the app shell.
     if ((res.status === 404 || rest === '') && !looksLikeFile(rest)) {
-      res = await assets.fetch(assetRequest('/index.html'))
+      res = await fetchAsset(assets, request, url, '/index.html')
     }
     if (!(res.headers.get('content-type') ?? '').includes('text/html')) return res
 
@@ -89,5 +87,83 @@ export function serveAdmin<E>(options: ServeAdminOptions<E>) {
     headers.delete('content-length')
     headers.set('cache-control', 'no-cache')
     return new Response(html, { status: res.status === 404 ? 200 : res.status, headers })
+  }
+}
+
+export interface ServeCheckoutOptions<E> {
+  /**
+   * Where the page is mounted (default `/pay`). Match `checkout.url` in `createTalaApp`, so the
+   * links payments carry open it.
+   */
+  basePath?: string
+  assets: (env: E) => AssetsBinding
+  /** Where the Tala API is mounted: a path on this host (e.g. `/tala`) or a full URL. */
+  apiBase: string | ((env: E) => string)
+}
+
+const escapeAttribute = (value: string) =>
+  value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
+
+/**
+ * Serve the customer's checkout page (`<basePath>/<token>`), the page payment QR codes and links
+ * open. It's a small page of its own: no admin, sign-in or menus. It sends no referrer (the token
+ * is in the path), asks not to be indexed, and has a strict Content Security Policy.
+ *
+ *     const checkout = serveCheckout<Env>({ assets: (env) => env.ADMIN, apiBase: '/tala' })
+ *     app.get('/pay/*', (c) => checkout(c.req.raw, c.env))
+ *
+ * With the admin mounted at `/`, register this route before the admin's.
+ */
+export function serveCheckout<E>(options: ServeCheckoutOptions<E>) {
+  const base = `/${(options.basePath ?? '/pay').replace(/^\/+|\/+$/g, '')}/`.replace('//', '/')
+
+  return async (request: Request, env: E): Promise<Response> => {
+    const url = new URL(request.url)
+    if (url.pathname !== base.slice(0, -1) && !url.pathname.startsWith(base)) {
+      return new Response('Not found', { status: 404 })
+    }
+    const rest = url.pathname.slice(base.length)
+    const assets = options.assets(env)
+
+    // Only what the page loads: its scripts, styles and fonts, and the icon.
+    if (looksLikeFile(rest)) {
+      if (!rest.startsWith('assets/') && rest !== 'favicon.svg') {
+        return new Response('Not found', { status: 404 })
+      }
+      return fetchAsset(assets, request, url, `/${rest}`)
+    }
+
+    const page = await fetchAsset(assets, request, url, '/checkout.html')
+    if (!page.ok) return page
+    const apiBase = typeof options.apiBase === 'function' ? options.apiBase(env) : options.apiBase
+    const api = new URL(apiBase, url).origin
+    const html = (await page.text())
+      .replace('<base href="/" />', `<base href="${base}" />`)
+      .replace(
+        '<meta name="tala-api-base" content="/tala" />',
+        `<meta name="tala-api-base" content="${escapeAttribute(apiBase)}" />`,
+      )
+    return new Response(html, {
+      headers: {
+        'content-type': 'text/html; charset=utf-8',
+        // Each link is one payment: nothing to cache, and nothing for search engines.
+        'cache-control': 'no-store',
+        'x-robots-tag': 'noindex, nofollow',
+        'referrer-policy': 'no-referrer',
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': [
+          "default-src 'none'",
+          "script-src 'self'",
+          // Inline style attributes (toasts, positioning); no inline scripts.
+          "style-src 'self' 'unsafe-inline'",
+          "img-src 'self' data:",
+          "font-src 'self'",
+          `connect-src ${api === url.origin ? "'self'" : `'self' ${api}`}`,
+          "base-uri 'self'",
+          "form-action 'none'",
+          "frame-ancestors 'none'",
+        ].join('; '),
+      },
+    })
   }
 }

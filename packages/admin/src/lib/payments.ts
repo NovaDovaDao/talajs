@@ -24,7 +24,3 @@ export function useCheckoutModules() {
 export function useCheckoutModulesLoading() {
   return usePaymentModules().isPending
 }
-
-/** The page the customer opens from the QR code: `<admin>/pay/<token>`. */
-export const checkoutUrl = (token: string) =>
-  new URL(`pay/${token}`, new URL(document.baseURI)).href

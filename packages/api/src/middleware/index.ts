@@ -140,11 +140,31 @@ export function imageServices<E>(images: ImageOptions<E> | undefined, env: E, re
   return { imageStorage: resolveConfig(images.storage, env), imageBase: base }
 }
 
-export function tenantMiddleware<E>(options: PaymentServices<E> = {}, images?: ImageOptions<E>) {
+export interface CheckoutOptions<E> {
+  /** A path on the API's host (default `/pay`) or a full URL. */
+  url?: Configurable<string, E>
+}
+
+/** Where the checkout page is, as a full URL without a trailing slash. */
+export function checkoutBase<E>(
+  checkout: CheckoutOptions<E> | undefined,
+  env: E,
+  requestUrl: string,
+) {
+  const configured = checkout?.url ? resolveConfig(checkout.url, env) : '/pay'
+  return new URL(configured, requestUrl).href.replace(/\/+$/, '')
+}
+
+export function tenantMiddleware<E>(
+  options: PaymentServices<E> = {},
+  images?: ImageOptions<E>,
+  checkout?: CheckoutOptions<E>,
+) {
   return createMiddleware<TalaEnv<E>>(async (c, next) => {
     const services = {
       ...paymentServices(options, c.env),
       ...imageServices(images, c.env, c.req.url),
+      checkoutBase: checkoutBase(checkout, c.env, c.req.url),
     }
     const parsed = Id.safeParse(c.req.param('tenantId'))
     if (!parsed.success) throw notFound('Tenant')

@@ -3,12 +3,10 @@ import { Button } from '@talajs/ui/components/button'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, Copy, Loader2, Wallet } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { useParams } from 'react-router'
 import { toast } from 'sonner'
 import { ApiError } from '@/lib/api'
-import { money } from '@/lib/format'
-import { useApp } from '@/lib/session'
-import { AuthPage } from './sign-in'
+import { money } from './money'
+import { type CheckoutApi, CheckoutPage } from './page'
 
 /** EIP-1193, as injected by wallet apps' browsers (Coinbase Wallet, Base, MetaMask). */
 interface Eip1193 {
@@ -62,9 +60,7 @@ const walletError = (error: unknown) => {
 }
 
 /** The customer's page, opened from the register's QR code. Public: no sign-in. */
-export function Pay() {
-  const { token = '' } = useParams()
-  const { api } = useApp()
+export function Pay({ token, api }: { token: string; api: CheckoutApi }) {
   const client = useQueryClient()
   const [step, setStep] = useState<'idle' | 'connecting' | 'signing' | 'sending'>('idle')
   const [error, setError] = useState<string | null>(null)
@@ -77,40 +73,40 @@ export function Pay() {
 
   if (view.isPending) {
     return (
-      <AuthPage title="Payment">
+      <CheckoutPage title="Payment">
         <Loader2 className="mx-auto size-6 animate-spin" />
-      </AuthPage>
+      </CheckoutPage>
     )
   }
   if (view.error || !view.data) {
     return (
-      <AuthPage title="Payment">
+      <CheckoutPage title="Payment">
         <p className="text-sm text-muted-foreground">
           This payment link isn't valid. Ask for a new one at the counter.
         </p>
-      </AuthPage>
+      </CheckoutPage>
     )
   }
   const v = view.data
   const total = money(v.totalMinor, v.currency)
   if (v.status === 'SUCCESS') {
     return (
-      <AuthPage title={v.businessName}>
+      <CheckoutPage title={v.businessName}>
         <div className="flex flex-col items-center gap-2 py-4 text-center">
           <CheckCircle2 className="size-12 text-green-600" />
           <p className="font-heading text-lg font-semibold">Paid {total}</p>
           <p className="text-sm text-muted-foreground">Thank you!</p>
         </div>
-      </AuthPage>
+      </CheckoutPage>
     )
   }
   if (v.status !== 'PENDING') {
     return (
-      <AuthPage title={v.businessName}>
+      <CheckoutPage title={v.businessName}>
         <p className="text-sm text-muted-foreground">
           This payment is no longer open. Ask for a new one at the counter.
         </p>
-      </AuthPage>
+      </CheckoutPage>
     )
   }
 
@@ -132,7 +128,7 @@ export function Pay() {
       }
     }
     return (
-      <AuthPage title={v.businessName} description={`Pay ${total} (test: no money moves)`}>
+      <CheckoutPage title={v.businessName} description={`Pay ${total} (test: no money moves)`}>
         <div className="grid grid-cols-2 gap-2">
           <Button size="lg" onClick={() => answer(true)}>
             Approve
@@ -142,7 +138,7 @@ export function Pay() {
           </Button>
         </div>
         {error && <p className="text-sm text-destructive">{error}</p>}
-      </AuthPage>
+      </CheckoutPage>
     )
   }
 
@@ -187,7 +183,10 @@ export function Pay() {
   }
   const here = window.location.href
   return (
-    <AuthPage title={v.businessName} description={`Pay ${total} in USDC on ${data.network.name}`}>
+    <CheckoutPage
+      title={v.businessName}
+      description={`Pay ${total} in USDC on ${data.network.name}`}
+    >
       <div className="flex flex-col gap-4">
         <div className="rounded-md border p-4 text-center">
           <p className="font-heading text-3xl font-semibold">
@@ -247,7 +246,7 @@ export function Pay() {
           {v.businessName} ({data.payTo.slice(0, 6)}…{data.payTo.slice(-4)}). Nothing else.
         </p>
       </div>
-    </AuthPage>
+    </CheckoutPage>
   )
 }
 
@@ -256,7 +255,7 @@ function Redirect({ url, business, total }: { url: string; business: string; tot
     window.location.replace(url)
   }, [url])
   return (
-    <AuthPage title={business} description={`Pay ${total}`}>
+    <CheckoutPage title={business} description={`Pay ${total}`}>
       <div className="flex flex-col items-center gap-3 py-2 text-center">
         <Loader2 className="size-6 animate-spin" />
         <p className="text-sm text-muted-foreground">Opening the payment page…</p>
@@ -264,6 +263,6 @@ function Redirect({ url, business, total }: { url: string; business: string; tot
           <a href={url}>Continue to payment</a>
         </Button>
       </div>
-    </AuthPage>
+    </CheckoutPage>
   )
 }

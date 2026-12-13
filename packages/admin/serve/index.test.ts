@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { serveAdmin } from './index'
+import { serveAdmin, serveCheckout } from './index'
 
 const files: Record<string, [string, string]> = {
   '/index.html': [
     '<html><head><base href="/" /></head><body></body></html>',
+    'text/html; charset=utf-8',
+  ],
+  '/checkout.html': [
+    '<html><head><base href="/" /><meta name="tala-api-base" content="/tala" /></head></html>',
     'text/html; charset=utf-8',
   ],
   '/assets/app.js': ['console.log(1)', 'text/javascript'],
@@ -56,5 +60,65 @@ describe('serveAdmin', () => {
     })
     const res = await root(new Request('https://cafe.test/orders'), {})
     expect(await res.text()).toContain('<base href="/" />')
+  })
+})
+
+describe('serveCheckout', () => {
+  const checkout = serveCheckout({ assets: () => assets, apiBase: '/tala' })
+  const pay = (path: string) => checkout(new Request(`https://cafe.test${path}`), {})
+
+  it('serves the checkout page, not the admin, for any token under the default /pay', async () => {
+    for (const path of ['/pay/tok_123', '/pay/unknown-or-expired', '/pay/tok_123/']) {
+      const res = await pay(path)
+      expect(res.status).toBe(200)
+      const html = await res.text()
+      expect(html).toContain('<base href="/pay/" />')
+      expect(html).toContain('<meta name="tala-api-base" content="/tala" />')
+      expect(html).not.toContain('<body></body>')
+      expect(res.headers.get('x-robots-tag')).toBe('noindex, nofollow')
+      expect(res.headers.get('referrer-policy')).toBe('no-referrer')
+      expect(res.headers.get('cache-control')).toBe('no-store')
+      const csp = res.headers.get('content-security-policy') ?? ''
+      expect(csp).toContain("default-src 'none'")
+      expect(csp).toContain("script-src 'self'")
+      expect(csp).toContain("connect-src 'self'")
+      expect(csp).toContain("frame-ancestors 'none'")
+    }
+  })
+
+  it('serves its assets and nothing else of the admin build', async () => {
+    expect(await (await pay('/pay/assets/app.js')).text()).toBe('console.log(1)')
+    expect((await pay('/pay/index.html')).status).toBe(404)
+    expect((await pay('/pay/tala-admin.json')).status).toBe(404)
+    expect((await pay('/admin/')).status).toBe(404)
+  })
+
+  it('uses a custom base path and an API on another origin', async () => {
+    const custom = serveCheckout({
+      basePath: '/gw/',
+      assets: () => assets,
+      apiBase: () => 'https://api.example.cafe/tala',
+    })
+    const res = await custom(new Request('https://pay.example.cafe/gw/tok_1'), {})
+    const html = await res.text()
+    expect(html).toContain('<base href="/gw/" />')
+    expect(html).toContain('content="https://api.example.cafe/tala"')
+    expect(res.headers.get('content-security-policy')).toContain(
+      "connect-src 'self' https://api.example.cafe",
+    )
+    expect((await custom(new Request('https://pay.example.cafe/pay/tok_1'), {})).status).toBe(404)
+  })
+
+  it('answers ahead of an admin mounted at /', async () => {
+    const admin = serveAdmin({
+      assets: () => assets,
+      config: { apiBase: '/tala', auth: { mode: 'access' } },
+    })
+    const route = (path: string) => {
+      const req = new Request(`https://cafe.test${path}`)
+      return path.startsWith('/pay/') ? checkout(req, {}) : admin(req, {})
+    }
+    expect(await (await route('/pay/tok_1')).text()).toContain('tala-api-base')
+    expect(await (await route('/orders')).text()).toContain('<body></body>')
   })
 })

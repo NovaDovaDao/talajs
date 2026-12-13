@@ -65,7 +65,7 @@ Cash is built in. Every call gets the business's `account`:
 **With `charge`:** Tala records the payment `PENDING`, which reserves its amount against the balance, then calls `charge` **outside** any database transaction and stores the outcome. A thrown error becomes a `FAILED` payment.
 
 **With `checkout`:**
-- The payment stays `PENDING` with a random checkout token and an expiry. The register shows `<admin>/pay/<token>`.
+- The payment stays `PENDING` with a random checkout token and an expiry. Its `checkoutUrl` is the customer's checkout page (`/pay/<token>` by default, see `checkout.url`), which the register shows as a QR code.
 - The public `GET /v1/checkout/{token}` returns `view`; `POST` calls `submit`. A `view` of `{ redirectUrl }` sends the customer to a page the provider hosts.
 - For hosted pages, `check` settles it: the register polls `POST …/payments/{id}/check`; a `webhook` (signature verified with the business's account) prompts a check too. Its body is never trusted for the outcome.
 - Settling only changes a payment that's still `PENDING`, so it happens exactly once. A provider reporting a payment Tala already canceled opens a review item.

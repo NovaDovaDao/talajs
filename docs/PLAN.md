@@ -561,7 +561,7 @@ Design: [`docs/design/mcp.md`](design/mcp.md). Guide: [`docs/mcp.md`](mcp.md).
 - **Built:**
   - the async payment core and payment modules in `@talajs/api`, with migration `0005`;
   - `@talajs/usdc`;
-  - in the admin: the Payments page, the register's "How is the customer paying?" and QR checkout, the public `/pay/:token` page, and refund failures with their reason.
+  - in the admin: the Payments page, the register's "How is the customer paying?" and QR checkout, the public `/pay/:token` page (now its own small page, `serveCheckout`), and refund failures with their reason.
 - **Verified:**
   - in workerd: api 107 tests (with a fake checkout adapter); usdc 3 end to end through the API against a local anvil chain and an EIP-3009 test token;
   - in headless Chrome against `wrangler dev` and a Base Sepolia fork (the real USDC contract), with a scripted EIP-1193 wallet: set up, "Needs funds" then "Ready", charge a latte, scan, sign, paid with no customer ETH, the order completes, a refund fails for lack of float with the exact message, then succeeds after funding.

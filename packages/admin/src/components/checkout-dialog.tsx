@@ -19,7 +19,6 @@ import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { MoneyInput } from '@/components/money-input'
 import { money } from '@/lib/format'
-import { checkoutUrl } from '@/lib/payments'
 import { errorMessage } from '@/lib/queries'
 import { useApp, useTenant } from '@/lib/session'
 
@@ -149,7 +148,7 @@ export function CheckoutDialog({
   }
 
   const canConfirm = tenant.can('MANAGER')
-  const url = payment?.checkoutToken ? checkoutUrl(payment.checkoutToken) : null
+  const url = payment?.checkoutUrl ?? null
   const expiresAt = payment?.expiresAt ?? null
   // The customer scans it from their side of the counter, when a display is open.
   useEffect(() => {
