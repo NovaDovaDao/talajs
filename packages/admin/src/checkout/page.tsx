@@ -1,0 +1,68 @@
+import type { ErrorBody } from '@talajs/contracts'
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@talajs/ui/components/card'
+import type { ReactNode } from 'react'
+import { ApiError } from '@/lib/api'
+
+/** One card in the middle of the screen: the whole checkout page. */
+export function CheckoutPage({
+  title,
+  description,
+  children,
+}: {
+  title: string
+  description?: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <main className="flex min-h-svh items-center justify-center bg-muted/40 p-6">
+      <Card className="w-full max-w-sm">
+        <CardHeader>
+          <CardTitle className="font-heading text-xl">{title}</CardTitle>
+          {description && <CardDescription>{description}</CardDescription>}
+        </CardHeader>
+        <CardContent>{children}</CardContent>
+      </Card>
+    </main>
+  )
+}
+
+export interface CheckoutApi {
+  get<T>(path: string): Promise<T>
+  post<T>(path: string, body: unknown): Promise<T>
+}
+
+/** The public checkout API: no sign-in, no cookies. */
+export function checkoutApi(apiBase: string): CheckoutApi {
+  const base = new URL(apiBase.replace(/\/?$/, '/'), document.baseURI)
+  async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const res = await fetch(new URL(path.replace(/^\//, ''), base), {
+      method,
+      credentials: 'omit',
+      ...(body === undefined
+        ? {}
+        : { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }),
+    })
+    const text = await res.text()
+    const json = text ? JSON.parse(text) : null
+    if (!res.ok) {
+      const error = (json as ErrorBody | null)?.error
+      throw new ApiError(
+        res.status,
+        error?.code ?? 'internal_error',
+        error?.message ?? res.statusText,
+        error?.details,
+      )
+    }
+    return json as T
+  }
+  return {
+    get: (path) => request('GET', path),
+    post: (path, body) => request('POST', path, body),
+  }
+}

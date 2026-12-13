@@ -212,6 +212,10 @@ interface Money {
 const sumWhere = (rows: Money[], status: string) =>
   rows.reduce((sum, r) => (r.status === status ? sum + r.amountMinor : sum), 0)
 
+/** The customer's page for a payment they finish themselves. */
+export const checkoutLink = (ctx: Pick<TenantContext, 'checkoutBase'>, token: string) =>
+  `${ctx.checkoutBase ?? '/pay'}/${encodeURIComponent(token)}`
+
 /** Paid = successful payments − successful refunds. Balance due only applies to open orders. */
 function withBalance<
   O extends { status: string; totalMinor: number; payments: (Money & { refunds: Money[] })[] },
@@ -246,6 +250,7 @@ export async function loadOrder(
     payments: order.payments.map(({ refunds, paymentType, ...p }) => ({
       ...p,
       label: paymentLabel(ctx, { ...p, paymentType }),
+      checkoutUrl: p.checkoutToken ? checkoutLink(ctx, p.checkoutToken) : null,
     })),
     refunds: order.payments.flatMap((p) => p.refunds),
   }

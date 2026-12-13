@@ -11,7 +11,12 @@ import { errorResponse, HttpError, toHttpError } from './errors.js'
 import { type EventQueue, publishEvents } from './events/publish.js'
 import type { FiscalAdapter } from './fiscal.js'
 import type { ImageOptions } from './images.js'
-import { authenticate, dbMiddleware, tenantMiddleware } from './middleware/index.js'
+import {
+  authenticate,
+  type CheckoutOptions,
+  dbMiddleware,
+  tenantMiddleware,
+} from './middleware/index.js'
 import type { PaymentAdapter } from './payments.js'
 import { registerCatalogRoutes } from './routes/catalog.js'
 import { registerCustomerRoutes } from './routes/customers.js'
@@ -85,6 +90,13 @@ export interface TalaAppOptions<E> {
    * Images. Without it, items have no pictures and uploads answer 501.
    */
   images?: ImageOptions<E>
+  /**
+   * The customer's checkout page, for payments finished on their phone (QR codes, links):
+   * `url` is where `serveCheckout` from @talajs/admin is mounted, as a path on the API's host
+   * (default `/pay`) or a full URL (`https://pay.example.com`). Payments carry `checkoutUrl`,
+   * this plus the token.
+   */
+  checkout?: CheckoutOptions<E>
   /** Serve the OpenAPI document at `/openapi.json` (default true). */
   openapi?: boolean
 }
@@ -156,8 +168,14 @@ export function createTalaApp<E = unknown>(options: TalaAppOptions<E>) {
     publishEvents(options.events?.queue),
     authenticate(adapters),
   )
-  app.use('/v1/tenants/:tenantId', tenantMiddleware<E>(paymentOptions, options.images))
-  app.use('/v1/tenants/:tenantId/*', tenantMiddleware<E>(paymentOptions, options.images))
+  app.use(
+    '/v1/tenants/:tenantId',
+    tenantMiddleware<E>(paymentOptions, options.images, options.checkout),
+  )
+  app.use(
+    '/v1/tenants/:tenantId/*',
+    tenantMiddleware<E>(paymentOptions, options.images, options.checkout),
+  )
 
   registerTenancyRoutes(app, team)
   registerCatalogRoutes(app)

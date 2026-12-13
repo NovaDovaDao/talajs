@@ -129,6 +129,17 @@ const tala = createTalaApp<Env>({ db, auth, images: { storage: (env) => r2Images
 
 `ImageStorage` is in [`docs/adapters.md`](../../docs/adapters.md). The example worker has an implementation for R2 and Cloudflare Images.
 
+## Checkout links
+
+Payments the customer completes (a QR code or a link, like USDC or Wompi) carry `checkoutUrl`: the customer's checkout page plus the payment's token. By default it's `/pay/<token>` on the API's host. Serve that page with `serveCheckout` from [`@talajs/admin`](../admin#the-customers-checkout-page), or build your own on `GET/POST /v1/checkout/{token}`.
+
+```ts
+createTalaApp<Env>({ db, auth, checkout: { url: '/checkout' } })                    // a path on this host
+createTalaApp<Env>({ db, auth, checkout: { url: (env) => env.CHECKOUT_ORIGIN } })   // or a full URL
+```
+
+`checkoutToken` is still there for clients that build the link themselves.
+
 ## Terminals and offline sync
 
 Registers pair with a one-time code and then use their own token (`tala_t_…`), which is checked before your auth adapters. They push offline sales to `/sync/push` and pull catalog changes from `/sync/pull`. Conflicts and anything odd land in the review queue (`/review-items`). The protocol is in [`docs/sync-protocol.md`](../../docs/sync-protocol.md).

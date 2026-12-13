@@ -68,6 +68,8 @@ export interface TenantContext {
   imageStorage?: ImageStorage | undefined
   /** The public URL item pictures are served under, without a trailing slash. */
   imageBase?: string | undefined
+  /** Where the customer's checkout page is served, without a trailing slash. */
+  checkoutBase?: string | undefined
 }
 
 export interface TalaVariables {

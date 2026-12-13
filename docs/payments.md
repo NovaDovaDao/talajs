@@ -15,7 +15,12 @@ Cash is built in. Other methods come from **payment modules**: adapters you add 
    `wrangler secret put TALA_ENCRYPTION_KEY` with `openssl rand -base64 32`. Keep a copy somewhere safe.
 2. In the Cron Trigger, cancel checkouts nobody paid: `sweepCheckouts(db)` from `@talajs/api`. They're also canceled when someone looks at them, and they expire on-chain anyway.
 3. Run `tala-db migrate`: migration `0005` adds payment modules and checkouts.
-4. Serve the admin. The customer's checkout page is `<admin>/pay/<token>`, so it must be reachable without signing in. Don't put Cloudflare Access in front of it.
+4. Serve the customer's checkout page with `serveCheckout` from `@talajs/admin`. Payment QR codes and links open it at `/pay/<token>`, so it must be reachable without signing in: don't put Cloudflare Access in front of it.
+   ```ts
+   const checkout = serveCheckout<Env>({ assets: (env) => env.ADMIN, apiBase: '/tala' })
+   app.get('/pay/*', (c) => checkout(c.req.raw, c.env))
+   ```
+   With the admin mounted at `/`, add this route before the admin's. To put the page somewhere else, set `checkout: { url }` in `createTalaApp` (a path like `/checkout`, or a full URL) and the same `basePath` in `serveCheckout`. Each payment's `checkoutUrl` is the whole link.
 
 `examples/worker` does all of this, on Base Sepolia by default (`USDC_NETWORK`).
 

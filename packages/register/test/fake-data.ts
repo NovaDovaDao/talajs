@@ -334,6 +334,7 @@ export function fakeData(
         asset: null,
         failureReason: null,
         checkoutToken: null,
+        checkoutUrl: null,
         expiresAt: null,
         payer: null,
         reference: tender.reference ?? null,

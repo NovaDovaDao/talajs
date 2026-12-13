@@ -54,6 +54,7 @@ export {
   type RateLimitResult,
   type RateLimitRule,
 } from './lib/rate-limit.js'
+export type { CheckoutOptions } from './middleware/index.js'
 export {
   type ChargeRequest,
   type ChargeResult,

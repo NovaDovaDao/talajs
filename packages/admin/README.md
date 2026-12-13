@@ -42,6 +42,21 @@ app.all('/admin/*', (c) => admin(c.req.raw, c.env))
 
 `run_worker_first` matters: without it, the asset layer could answer requests meant for the API or your own routes.
 
+### The customer's checkout page
+
+Payments the customer completes (USDC, Wompi) carry a `checkoutUrl`, `/pay/<token>` by default, which the register shows as a QR code. Serve that page with `serveCheckout`. It's a small page of its own, built from the same `dist/`: no admin, sign-in or menus, and only the code the page needs.
+
+```ts
+import { serveCheckout } from '@talajs/admin'
+
+const checkout = serveCheckout<Env>({ assets: (env) => env.ADMIN, apiBase: '/tala' })
+app.get('/pay/*', (c) => checkout(c.req.raw, c.env))   // before the admin, if it's mounted at /
+```
+
+- `basePath` (default `/pay`) must match `checkout.url` in `createTalaApp`. `apiBase` is where the API is mounted, a path or a full URL.
+- The page sends `X-Robots-Tag: noindex`, `Referrer-Policy: no-referrer` (the token is in the path), `Cache-Control: no-store` and a strict Content Security Policy. An unknown or expired token shows a short message, never the admin.
+- Keep it outside Cloudflare Access: customers don't sign in.
+
 ## Runtime config (`tala-admin.json`)
 
 ```json
@@ -58,7 +73,7 @@ app.all('/admin/*', (c) => admin(c.req.raw, c.env))
 
 ```sh
 pnpm dev     # Vite on 127.0.0.1:5173, proxying /tala to the example worker on :8787
-pnpm build   # dist/ (the app) and server/ (serveAdmin)
+pnpm build   # dist/ (the app) and server/ (serveAdmin, serveCheckout)
 pnpm test
 ```
 
