@@ -341,6 +341,73 @@ describe('payment', () => {
     await vi.waitFor(() => expect(byText('span', '$6.60')).toBeTruthy())
   })
 
+  it('puts a customer on the sale, spends their points, and shows what they earned', async () => {
+    const fake = await mount(TABLET, {
+      discounts: { limitBps: 1000, managerPin: '2222', reasons: [] },
+      customers: { people: [{ name: 'Ada', phone: '5550100', points: 500 }], redemptionRate: 200 },
+    })
+    await userEvent.click(tile('Croissant'))
+    await userEvent.click(tile('Croissant'))
+    await userEvent.click(button(/^Charge$/))
+    await vi.waitFor(() => expect(button('Add customer')).toBeTruthy())
+    await userEvent.click(button('Add customer'))
+    await userEvent.fill(page.getByLabelText('Search customers'), 'ad')
+    await vi.waitFor(() => expect(button(/^Ada/)).toBeTruthy())
+    await userEvent.click(button(/^Ada/))
+    await vi.waitFor(() =>
+      expect(document.querySelector('[data-points]')?.textContent).toBe('500 points · worth $2.50'),
+    )
+
+    await userEvent.click(button('Use points'))
+    await userEvent.click(button('Take $2.50 off'))
+    // $6.60 − $2.50 of points before tax: $3.50 + 10% = $3.85.
+    await vi.waitFor(() => expect(byText('span', '−$2.50')).toBeTruthy())
+    expect(fake.calls).toContain('redeem:250:500')
+    expect(document.querySelector('[data-points]')?.textContent).toBe('0 points')
+    // Changing the customer now would leave points spent for someone else.
+    expect(button('Use points')).toBeUndefined()
+
+    await userEvent.click(
+      document.querySelector('[aria-label="Remove Points"]') as HTMLButtonElement,
+    )
+    await vi.waitFor(() =>
+      expect(document.querySelector('[data-points]')?.textContent).toBe('500 points · worth $2.50'),
+    )
+    await userEvent.click(button('Use points'))
+    await userEvent.fill(page.getByLabelText('Take off with points'), '1.00')
+    await userEvent.click(button('Take $1.00 off'))
+    await vi.waitFor(() => expect(byText('span', '−$1.00')).toBeTruthy())
+
+    await userEvent.click(button(/Cash/))
+    await userEvent.click(button('Exact'))
+    await userEvent.click(button(/^Take .* cash$/))
+    await vi.waitFor(() => expect(document.querySelector('[data-loyalty]')).toBeTruthy())
+    // $5.50 paid → 55 points; 300 were left.
+    expect(document.querySelector('[data-loyalty]')?.textContent).toBe(
+      '+55 points · 355 points now',
+    )
+  })
+
+  it('adds a new customer from what was searched', async () => {
+    const fake = await mount(TABLET, {
+      customers: { people: [], redemptionRate: 200 },
+    })
+    await userEvent.click(tile('Croissant'))
+    await userEvent.click(button(/^Charge$/))
+    await vi.waitFor(() => expect(button('Add customer')).toBeTruthy())
+    await userEvent.click(button('Add customer'))
+    await userEvent.fill(page.getByLabelText('Search customers'), '555 0199')
+    await vi.waitFor(() => expect(byText('p', 'No customer found.')).toBeTruthy())
+    await userEvent.click(button('New customer'))
+    expect((page.getByLabelText('Phone').element() as HTMLInputElement).value).toBe('555 0199')
+    await userEvent.fill(page.getByLabelText('Name'), 'Grace')
+    await userEvent.click(button('Save and add to the order'))
+    await vi.waitFor(() => expect(byText('span', 'Grace')).toBeTruthy())
+    expect(fake.calls).toContain('customer:Grace:555 0199:')
+    // No points yet: nothing to spend.
+    expect(button('Use points')).toBeUndefined()
+  })
+
   it("offers the business's own payment types, and asks for a reference when required", async () => {
     const fake = await mount(TABLET, {
       paymentTypes: [{ name: 'Bank transfer', method: 'OTHER', requireReference: true }],

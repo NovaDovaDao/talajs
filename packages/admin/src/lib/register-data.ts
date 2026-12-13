@@ -1,7 +1,9 @@
 import type {
   Category,
+  Customer,
   FiscalAccount,
   Item,
+  LoyaltyProgram,
   ModifierGroup,
   Order,
   OrderHeader,
@@ -170,6 +172,28 @@ export function useOnlineRegisterData(
               expectedVersion: order.version,
             }),
           ),
+      },
+      customers: {
+        search: async (q) =>
+          (await api.get<Page<Customer>>(path('/customers'), { q, limit: 20 })).data,
+        create: (input) => api.post<Customer>(path('/customers'), input),
+        attach: (order, customerId) =>
+          changed(
+            api.patch<Order>(path(`/orders/${order.id}`), {
+              customerId,
+              expectedVersion: order.version,
+            }),
+          ),
+        loyalty: {
+          program: () => api.get<LoyaltyProgram>(path('/loyalty')),
+          redeem: (order, input) =>
+            changed(
+              api.post<Order>(path(`/orders/${order.id}/loyalty`), {
+                ...input,
+                expectedVersion: order.version,
+              }),
+            ),
+        },
       },
       // Business invoices, when the business issues tax documents.
       ...(fiscal?.status === 'ACTIVE' && fiscal.forms.taxProfile.length > 0

@@ -6,12 +6,13 @@ import {
   type UpdateCustomer,
   uuidv7,
 } from '@talajs/contracts'
-import { notFound } from '../errors.js'
+import { HttpError, notFound } from '../errors.js'
 import { afterCursor, toKeysetPage } from '../lib/keyset.js'
 import { toPage, withCursor } from '../lib/pagination.js'
 import type { TenantContext, TenantTx } from '../types.js'
 import { storeFilter } from './access.js'
 import { archivedFilter } from './archive.js'
+import { balanceOf, balancesOf } from './loyalty.js'
 
 const customerSelect = {
   id: true,
@@ -19,6 +20,7 @@ const customerSelect = {
   email: true,
   phone: true,
   marketingOptIn: true,
+  referredById: true,
   archivedAt: true,
   createdAt: true,
   updatedAt: true,
@@ -27,15 +29,31 @@ const customerSelect = {
 
 type CustomerRow = { tags: { tag: { name: string } }[] }
 
-function toCustomer<R extends CustomerRow>(row: R) {
+function toCustomer<R extends CustomerRow>(row: R, loyaltyPoints: number) {
   const { tags, ...rest } = row
-  return { ...rest, tags: tags.map((t) => t.tag.name).sort() }
+  return { ...rest, tags: tags.map((t) => t.tag.name).sort(), loyaltyPoints }
 }
 
-async function loadCustomer(tx: Pick<TenantTx, 'customer'>, id: string) {
+async function loadCustomer(tx: Pick<TenantTx, 'customer' | 'loyaltyEntry'>, id: string) {
   const row = await tx.customer.findUnique({ where: { id }, select: customerSelect })
   if (!row) throw notFound('Customer')
-  return toCustomer(row)
+  return toCustomer(row, await balanceOf(tx, id))
+}
+
+/** A referrer must be another customer of this business. */
+async function checkReferrer(
+  tx: Pick<TenantTx, 'customer'>,
+  id: string,
+  referredById: string | null | undefined,
+) {
+  if (!referredById) return
+  if (referredById === id) {
+    throw new HttpError(422, 'validation_error', "A customer can't refer themselves", {
+      path: ['referredById'],
+    })
+  }
+  const found = await tx.customer.findUnique({ where: { id: referredById }, select: { id: true } })
+  if (!found) throw notFound('Referring customer')
 }
 
 /** Replace a customer's tags, creating tags that don't exist yet. */
@@ -72,7 +90,14 @@ export async function listCustomers(
     take: query.limit + 1,
     select: customerSelect,
   })
-  return toPage(rows.map(toCustomer), query.limit)
+  const balances = await balancesOf(
+    ctx.db,
+    rows.map((r) => r.id),
+  )
+  return toPage(
+    rows.map((r) => toCustomer(r, balances.get(r.id) ?? 0)),
+    query.limit,
+  )
 }
 
 export const getCustomer = (ctx: TenantContext, id: string) => loadCustomer(ctx.db, id)
@@ -81,6 +106,7 @@ export async function createCustomer(ctx: TenantContext, input: CreateCustomer) 
   const { tags, ...fields } = input
   const id = input.id ?? uuidv7()
   return ctx.db.$transaction(async (tx) => {
+    await checkReferrer(tx, id, fields.referredById)
     await tx.customer.create({ data: { ...fields, id, tenantId: ctx.tenantId } })
     if (tags.length > 0) await setTags(tx, ctx, id, tags)
     return loadCustomer(tx, id)
@@ -90,6 +116,7 @@ export async function createCustomer(ctx: TenantContext, input: CreateCustomer) 
 export async function updateCustomer(ctx: TenantContext, id: string, input: UpdateCustomer) {
   const { tags, ...fields } = input
   return ctx.db.$transaction(async (tx) => {
+    await checkReferrer(tx, id, fields.referredById)
     await tx.customer.update({ where: { id }, data: fields })
     if (tags) await setTags(tx, ctx, id, tags)
     return loadCustomer(tx, id)

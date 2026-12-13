@@ -104,6 +104,12 @@ export function ReceiptSheet({
               </div>
             ))}
         </dl>
+        {order.customer && order.loyalty && (
+          <p className="border-t pt-3 text-center text-sm" data-loyalty>
+            {order.loyalty.earned > 0 ? `+${order.loyalty.earned} points · ` : ''}
+            {order.customer.loyaltyPoints} points now
+          </p>
+        )}
         {order.fiscal && (
           <div className="flex flex-col items-center gap-2 border-t pt-3 text-xs" data-fiscal>
             <span className="font-medium">{order.fiscal.label}</span>

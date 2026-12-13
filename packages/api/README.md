@@ -85,7 +85,7 @@ createTalaApp<Env>({
 
 ## Events, receipts and the queue
 
-Changes write domain events (`order.completed`, `order.voided`, `payment.succeeded`, `payment.failed`, `refund.succeeded`) to an outbox table in the same transaction. Once the request succeeds, their ids are sent to a Cloudflare Queue:
+Changes write domain events (`order.completed`, `order.voided`, `payment.succeeded`, `payment.failed`, `refund.succeeded`, `loyalty.changed`) to an outbox table in the same transaction. Once the request succeeds, their ids are sent to a Cloudflare Queue:
 
 ```ts
 import { createTalaApp, createTalaConsumer, redeliverEvents } from '@talajs/api'
@@ -128,6 +128,16 @@ const tala = createTalaApp<Env>({ db, auth, images: { storage: (env) => r2Images
 - **Where links point.** Picture URLs use the API's own address. Set `images.publicUrl` to serve them from somewhere else.
 
 `ImageStorage` is in [`docs/adapters.md`](../../docs/adapters.md). The example worker has an implementation for R2 and Cloudflare Images.
+
+## Loyalty points
+
+Each business can run a points program (`GET`/`PUT /loyalty`, owners change it). It's off until an owner turns it on. The rules follow the Deloco protocol's loyalty facet, so the program can move on-chain later. Design: [`docs/design/loyalty.md`](../../docs/design/loyalty.md).
+
+- **Earning.** A completed order with a customer on it earns points on what was paid, tips excluded. This includes orders synced from offline registers. Regulars earn faster (tiers by completed orders), and a referred customer's first qualifying order gives them a welcome bonus and their referrer points.
+- **Spending.** `POST /orders/{id}/loyalty` takes an amount off an open order with the customer's points. It's online only. The points come back if the discount is removed (`DELETE /orders/{id}/discounts/{discountId}`) or the order voided.
+- **Refunds** take back points in proportion to the money refunded, so a balance can go below zero.
+- **Reading.** `Customer.loyaltyPoints` is the balance. `GET /customers/{id}/loyalty` has the history, and managers adjust it with `POST /customers/{id}/loyalty/adjustments`. Orders carry `customer` (with the balance) and `loyalty` (`{ earned, redeemed }`).
+- **Events.** Each change emits `loyalty.changed` with `{ customerId, entryIds }`.
 
 ## Checkout links
 

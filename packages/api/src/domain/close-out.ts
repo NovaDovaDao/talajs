@@ -196,7 +196,7 @@ export async function closeOut(ctx: TenantContext, q: CloseOutQuery): Promise<Cl
     cash: { takenMinor: cashTaken, refundedMinor: cashRefunded, expectedMinor: expected },
     discounts: [...discountRows]
       .map(([key, t]) => {
-        const [source, label] = key.split('\u0000') as ['PROMOTION' | 'MANUAL', string]
+        const [source, label] = key.split('\u0000') as ['PROMOTION' | 'MANUAL' | 'LOYALTY', string]
         return { label, source, ...t }
       })
       .sort((a, b) => b.amountMinor - a.amountMinor || a.label.localeCompare(b.label)),

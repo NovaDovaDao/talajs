@@ -15,6 +15,7 @@ import { ArrowLeft, Pencil } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { ArchiveButton, ArchivedBadge } from '@/components/archive'
+import { CustomerPoints } from '@/components/customer-loyalty'
 import { OrderStatusBadge } from '@/components/order-status'
 import { PageBody, PageHeader } from '@/components/page'
 import { ErrorState, Loading, LoadMore } from '@/components/states'
@@ -192,6 +193,7 @@ export function CustomerDetail() {
                   </div>
                 </CardContent>
               </Card>
+              <CustomerPoints customer={c} />
               <Notes customerId={c.id} />
             </div>
             <History customerId={c.id} />

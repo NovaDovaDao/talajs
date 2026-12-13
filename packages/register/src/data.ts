@@ -1,7 +1,9 @@
 import type {
   Category,
+  Customer,
   FiscalField,
   Item,
+  LoyaltyProgram,
   ModifierGroup,
   Order,
   OrderHeader,
@@ -76,6 +78,8 @@ export interface RegisterData {
   invoices?: BusinessInvoices
   /** Present when the register can discount orders (online: the limit is checked there). */
   discounts?: RegisterDiscounts
+  /** Present when the register can put customers on orders and spend their points (online). */
+  customers?: RegisterCustomers
   /**
    * Present when staff can mark items sold out from the register (online). A long press on an
    * item offers it; sold-out items stay on screen, greyed out, to put back on sale.
@@ -111,6 +115,31 @@ export interface RegisterDiscounts {
    * apply. Absent: no code button.
    */
   applyCode?(order: Order, code: string): Promise<Order>
+}
+
+/** A new customer, as the register adds them. At least one of the three. */
+export interface NewCustomer {
+  name: string | null
+  phone: string | null
+  email: string | null
+}
+
+/**
+ * Customers at the register: look one up or add one, put them on the order, and spend their
+ * loyalty points (docs/design/loyalty.md). Points are earned by the API when the order completes.
+ */
+export interface RegisterCustomers {
+  /** By name, phone or email. */
+  search(q: string): Promise<Customer[]>
+  create(input: NewCustomer): Promise<Customer>
+  /** Put a customer on the order, or take them off (`null`). */
+  attach(order: Order, customerId: string | null): Promise<Order>
+  /** Present when points can be spent: the business's program (off or on) and the redemption. */
+  loyalty?: {
+    program(): Promise<LoyaltyProgram>
+    /** An amount off the order, paid with the customer's points. Taken off like a discount. */
+    redeem(order: Order, input: { id: string; amountMinor: number }): Promise<Order>
+  }
 }
 
 /** Buyers' tax details for business invoices (the business's tax-document adapter's fields). */

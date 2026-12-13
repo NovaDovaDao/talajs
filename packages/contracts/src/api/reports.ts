@@ -15,7 +15,7 @@ export type ReportQuery = z.infer<typeof ReportQuery>
 
 /**
  * `discount`: one row per promotion (`promotion:<id>`) and per manual discount reason
- * (`manual:<reason>`), with the orders it was on and what it took off.
+ * (`manual:<reason>`) and for points spent (`loyalty`), with the orders it was on and what it took off.
  */
 export const SalesGroupBy = z.enum(['day', 'item', 'payment_method', 'discount'])
 
@@ -155,7 +155,7 @@ export const CloseOut = z
     discounts: z.array(
       z.object({
         label: z.string(),
-        source: z.enum(['PROMOTION', 'MANUAL']),
+        source: z.enum(['PROMOTION', 'MANUAL', 'LOYALTY']),
         count: z.number().int(),
         amountMinor: z.number().int(),
       }),

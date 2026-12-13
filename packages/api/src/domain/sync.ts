@@ -18,6 +18,7 @@ import { canAccessStore } from './access.js'
 import { getCategory } from './categories.js'
 import { issueForOrder } from './fiscal.js'
 import { getItem } from './items.js'
+import { returnAllRedemptions, settleOrder } from './loyalty.js'
 import { getModifierGroup } from './modifiers.js'
 import {
   committedMinor,
@@ -458,6 +459,7 @@ const complete: Handler<'order.complete'> = async (h, p) => {
       },
     })
   }
+  await settleOrder(ctx, tx, p.orderId)
   await emit(ctx, tx, 'order.completed', p.orderId)
 }
 
@@ -489,6 +491,7 @@ const voidOrder: Handler<'order.void'> = async (h, p) => {
       voidReason: p.reason,
     },
   })
+  await returnAllRedemptions(ctx, tx, p.orderId)
   await emit(ctx, tx, 'order.voided', p.orderId)
 }
 

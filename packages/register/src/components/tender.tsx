@@ -1,7 +1,8 @@
 import type { Order, PaymentType, TaxProfile } from '@talajs/contracts'
-import { uuidv7 } from '@talajs/contracts'
+import { redemptionValueMinor, uuidv7 } from '@talajs/contracts'
 import { Button } from '@talajs/ui/components/button'
 import { Input } from '@talajs/ui/components/input'
+import { useQuery } from '@tanstack/react-query'
 import {
   ArrowLeft,
   Banknote,
@@ -9,7 +10,9 @@ import {
   CreditCard,
   HandCoins,
   Percent,
+  Sparkles,
   Ticket,
+  UserRound,
   X,
 } from 'lucide-react'
 import { useId, useState } from 'react'
@@ -17,6 +20,7 @@ import type { ExtraTender, RegisterData, Tender } from '../data'
 import type { DisplayQr } from '../display'
 import { cashSuggestions, money } from '../money'
 import { BuyerSheet, buyerLabel } from './buyer'
+import { CustomerSheet, customerLabel } from './customer'
 import { DiscountSheet } from './discount'
 import { MoneyField } from './money-field'
 import { Panel } from './panel'
@@ -69,6 +73,9 @@ export function TenderSheet({
   const [extra, setExtra] = useState<ExtraTender | null>(null)
   const [picking, setPicking] = useState(false)
   const [discounting, setDiscounting] = useState(false)
+  const [findingCustomer, setFindingCustomer] = useState(false)
+  /** The amount to take off with points; null when that field is closed. */
+  const [spending, setSpending] = useState<number | null>(null)
   /** The promo code being typed; null when the field is closed. */
   const [code, setCode] = useState<string | null>(null)
   const [codeError, setCodeError] = useState<string | null>(null)
@@ -134,6 +141,46 @@ export function TenderSheet({
     }
   }
 
+  const loyalty = data.customers?.loyalty
+  const program = useQuery({
+    queryKey: ['register', data.key, 'loyalty'],
+    queryFn: () => (loyalty ? loyalty.program() : null),
+    enabled: !!loyalty,
+  })
+  const pointsOn = program.data?.active === true
+  const balance = order.customer?.loyaltyPoints ?? 0
+  const pointsWorth = pointsOn
+    ? redemptionValueMinor(program.data?.redemptionRate ?? 1, balance, currency)
+    : 0
+  const maxPoints = Math.min(pointsWorth, due)
+
+  const attach = async (customerId: string | null) => {
+    if (!data.customers) return
+    setBusy(true)
+    try {
+      changed(await data.customers.attach(order, customerId))
+      setFindingCustomer(false)
+      setSpending(null)
+    } catch (error) {
+      onError(error)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const spendPoints = async () => {
+    if (!loyalty || !spending || spending > maxPoints) return
+    setBusy(true)
+    try {
+      changed(await loyalty.redeem(order, { id: uuidv7(), amountMinor: spending }))
+      setSpending(null)
+    } catch (error) {
+      onError(error)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const type = typeof step === 'object' ? step : null
   const needsReference = type?.requireReference === true && !reference.trim()
 
@@ -174,6 +221,18 @@ export function TenderSheet({
           setPicking(false)
         }}
         onClose={() => setPicking(false)}
+        onError={onError}
+      />
+    )
+  }
+
+  if (findingCustomer && data.customers) {
+    return (
+      <CustomerSheet
+        customers={data.customers}
+        dataKey={data.key}
+        onPick={(c) => void attach(c.id)}
+        onClose={() => setFindingCustomer(false)}
         onError={onError}
       />
     )
@@ -308,6 +367,92 @@ export function TenderSheet({
           </p>
         )}
 
+        {step === 'choose' && data.customers && (
+          <div className="flex flex-col gap-2 rounded-lg border p-3" data-customer>
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex min-w-0 flex-col">
+                <span className="text-xs text-muted-foreground">Customer</span>
+                <span className="truncate text-sm font-medium">
+                  {order.customer ? customerLabel(order.customer) : 'None'}
+                </span>
+                {order.customer && pointsOn && (
+                  <span className="text-xs text-muted-foreground tabular-nums" data-points>
+                    {balance} points
+                    {pointsWorth > 0 ? ` · worth ${money(pointsWorth, currency)}` : ''}
+                  </span>
+                )}
+              </span>
+              {order.customer ? (
+                <span className="flex gap-1">
+                  {pointsOn && maxPoints > 0 && spending === null && (
+                    <Button
+                      variant="outline"
+                      className="h-11"
+                      disabled={busy}
+                      onClick={() => setSpending(maxPoints)}
+                    >
+                      <Sparkles /> Use points
+                    </Button>
+                  )}
+                  <Button
+                    variant="ghost"
+                    className="h-11"
+                    disabled={busy}
+                    onClick={() => void attach(null)}
+                  >
+                    Remove
+                  </Button>
+                </span>
+              ) : (
+                <Button
+                  variant="outline"
+                  className="h-11"
+                  disabled={busy}
+                  onClick={() => setFindingCustomer(true)}
+                >
+                  <UserRound /> Add customer
+                </Button>
+              )}
+            </div>
+            {spending !== null && (
+              <form
+                className="flex flex-col gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  void spendPoints()
+                }}
+              >
+                <MoneyField
+                  label="Take off with points"
+                  value={spending}
+                  onChange={(v) => setSpending(v ?? 0)}
+                  currency={currency}
+                />
+                {spending > maxPoints && (
+                  <p className="text-sm text-destructive">At most {money(maxPoints, currency)}.</p>
+                )}
+                <div className="flex gap-2">
+                  <Button
+                    type="submit"
+                    className="h-11 flex-1"
+                    disabled={busy || spending <= 0 || spending > maxPoints}
+                  >
+                    Take {money(spending, currency)} off
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="h-11"
+                    onClick={() => setSpending(null)}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </form>
+            )}
+          </div>
+        )}
+
         {step === 'choose' && data.discounts && (
           <div className="flex flex-col gap-2 rounded-lg border p-3">
             {order.discounts.map((d) => (
@@ -326,7 +471,7 @@ export function TenderSheet({
                   <span className="tabular-nums text-primary">
                     −{money(d.amountMinor, currency)}
                   </span>
-                  {(d.source === 'MANUAL' || d.code) && (
+                  {(d.source === 'MANUAL' || d.source === 'LOYALTY' || d.code) && (
                     <Button
                       size="icon-sm"
                       variant="ghost"

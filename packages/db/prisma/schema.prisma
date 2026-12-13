@@ -92,6 +92,8 @@ model Tenant {
   promotions      Promotion[]
   priceChanges    PriceChange[]
   orderDiscounts  OrderDiscount[]
+  loyaltyProgram  LoyaltyProgram?
+  loyaltyEntries  LoyaltyEntry[]
 
   @@map("tenant")
   @@schema("tala")
@@ -478,6 +480,8 @@ model Customer {
   email          String?
   phone          String?
   marketingOptIn Boolean   @default(false) @map("marketing_opt_in")
+  /// Who referred them, for referral points (docs/design/loyalty.md).
+  referredById   String?   @map("referred_by_id") @db.Uuid
   archivedAt     DateTime? @map("archived_at") @db.Timestamptz(3)
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -487,6 +491,9 @@ model Customer {
   tags        CustomerTag[]
   orders      Order[]
   taxProfiles CustomerTaxProfile[]
+  referredBy  Customer?            @relation("CustomerReferral", fields: [tenantId, referredById], references: [tenantId, id], onDelete: Restrict, map: "customer_referred_by_fkey")
+  referrals   Customer[]           @relation("CustomerReferral")
+  loyalty     LoyaltyEntry[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, email])
@@ -612,6 +619,7 @@ model Order {
   payments        Payment[]
   fiscalDocuments FiscalDocument[]
   discounts       OrderDiscount[]
+  loyaltyEntries  LoyaltyEntry[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, storeId, number])
@@ -741,6 +749,8 @@ enum DiscountKind {
 enum DiscountSource {
   PROMOTION
   MANUAL
+  /// The customer's loyalty points.
+  LOYALTY
 
   @@map("discount_source")
   @@schema("tala")
@@ -776,11 +786,12 @@ model OrderDiscount {
   removedBy     String?        @map("removed_by")
   removedReason String?        @map("removed_reason")
 
-  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  order     Order      @relation(fields: [tenantId, orderId], references: [tenantId, id], onDelete: Cascade)
-  line      OrderLine? @relation(fields: [tenantId, lineId], references: [tenantId, id], onDelete: Cascade)
-  promotion Promotion? @relation(fields: [tenantId, promotionId], references: [tenantId, id], onDelete: Restrict)
-  payment   Payment?   @relation(fields: [tenantId, paymentId], references: [tenantId, id], onDelete: Restrict)
+  tenant    Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  order     Order          @relation(fields: [tenantId, orderId], references: [tenantId, id], onDelete: Cascade)
+  line      OrderLine?     @relation(fields: [tenantId, lineId], references: [tenantId, id], onDelete: Cascade)
+  promotion Promotion?     @relation(fields: [tenantId, promotionId], references: [tenantId, id], onDelete: Restrict)
+  payment   Payment?       @relation(fields: [tenantId, paymentId], references: [tenantId, id], onDelete: Restrict)
+  loyalty   LoyaltyEntry[]
 
   @@unique([tenantId, id])
   @@index([tenantId, orderId])
@@ -1821,5 +1832,73 @@ model PriceChange {
   @@unique([tenantId, id])
   @@index([status, effectiveAt])
   @@map("price_change")
+  @@schema("tala")
+}
+
+/// A business's loyalty program (docs/design/loyalty.md). Rules after Deloco's `LoyaltyFacet`.
+model LoyaltyProgram {
+  tenantId          String   @id @map("tenant_id") @db.Uuid
+  active            Boolean  @default(false)
+  /// Points per 1 whole unit of the currency spent.
+  pointsPerUnit     Int      @default(10) @map("points_per_unit")
+  /// Points per 1 whole unit of discount.
+  redemptionRate    Int      @default(200) @map("redemption_rate")
+  minimumSpendMinor Int      @default(0) @map("minimum_spend_minor")
+  /// 0: no cap.
+  maxPointsPerOrder Int      @default(0) @map("max_points_per_order")
+  referrerBounty    Int      @default(0) @map("referrer_bounty")
+  refereeWelcome    Int      @default(0) @map("referee_welcome")
+  /// `[{ minOrders, multiplierBps }]`, checked by Zod in contracts.
+  tiers             Json     @default("[{\"minOrders\": 3, \"multiplierBps\": 11000}, {\"minOrders\": 10, \"multiplierBps\": 12500}]")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@map("loyalty_program")
+  @@schema("tala")
+}
+
+enum LoyaltyEntryKind {
+  EARN
+  /// A referred customer's bonus on their first qualifying order.
+  WELCOME
+  /// The referrer's points for that order.
+  REFERRAL
+  REDEEM
+  /// Points from a redemption given back (discount removed, order voided, or it came to less).
+  RETURN
+  /// Taken back by a refund.
+  CLAWBACK
+  ADJUST
+
+  @@map("loyalty_entry_kind")
+  @@schema("tala")
+}
+
+/// The points ledger: a balance is the sum of a customer's entries.
+model LoyaltyEntry {
+  id         String           @id @db.Uuid
+  tenantId   String           @map("tenant_id") @db.Uuid
+  customerId String           @map("customer_id") @db.Uuid
+  kind       LoyaltyEntryKind
+  points     Int
+  orderId    String?          @map("order_id") @db.Uuid
+  discountId String?          @map("discount_id") @db.Uuid
+  /// For EARN: the spend it was worked out on (refunds take back in proportion).
+  spendMinor Int?             @map("spend_minor")
+  note       String?
+  actor      String
+  createdAt  DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant   Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  customer Customer       @relation(fields: [tenantId, customerId], references: [tenantId, id], onDelete: Restrict)
+  order    Order?         @relation(fields: [tenantId, orderId], references: [tenantId, id], onDelete: Restrict)
+  discount OrderDiscount? @relation(fields: [tenantId, discountId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, customerId, createdAt])
+  @@index([tenantId, orderId])
+  @@map("loyalty_entry")
   @@schema("tala")
 }

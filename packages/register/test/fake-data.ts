@@ -1,5 +1,6 @@
 import {
   allocateDiscounts,
+  type Customer,
   type Order,
   priceOrder,
   type TaxProfile,
@@ -126,6 +127,11 @@ export function fakeData(
       /** Promo codes: percent off the whole order, in basis points. */
       codes?: Record<string, number>
     }
+    /** Customers with points; 10 points per $1 earned, `redemptionRate` points per $1 off. */
+    customers?: {
+      people: { name: string; phone?: string; points: number }[]
+      redemptionRate: number
+    }
   } = {},
 ) {
   if (opts.pricesIncludeTax) catalog.store.pricesIncludeTax = true
@@ -161,6 +167,28 @@ export function fakeData(
   const modifiers = new Map(
     catalog.modifierGroups.flatMap((g) => g.modifiers.map((m) => [m.id, m] as const)),
   )
+  const people: Customer[] = (opts.customers?.people ?? []).map((p) => ({
+    id: id(),
+    name: p.name,
+    phone: p.phone ?? null,
+    email: null,
+    marketingOptIn: false,
+    tags: [],
+    loyaltyPoints: p.points,
+    referredById: null,
+    archivedAt: null,
+    createdAt: now(),
+    updatedAt: now(),
+  }))
+  const summary = (c: Customer) => ({
+    id: c.id,
+    name: c.name,
+    phone: c.phone,
+    email: c.email,
+    loyaltyPoints: c.loyaltyPoints,
+  })
+  /** Points spent per discount, to give back. */
+  const spent = new Map<string, { customerId: string; points: number }>()
   const rate = (taxRateId: string | null) =>
     catalog.taxRates.find((r) => r.id === taxRateId)?.rateBps ?? 0
 
@@ -304,6 +332,8 @@ export function fakeData(
         refunds: [],
         discounts: [],
         fiscal: null,
+        customer: null,
+        loyalty: null,
       } as unknown as Order
       return save(reprice(o))
     },
@@ -368,12 +398,21 @@ export function fakeData(
             receipt: [{ label: 'Número de control', value: 'DTE-01-M001P001-000000000000001' }],
           }
         : null
+      const person = people.find((c) => c.id === o.customerId)
+      let loyalty = o.loyalty
+      if (person) {
+        const earned = Math.floor((o.totalMinor * 10) / 100)
+        person.loyaltyPoints += earned
+        loyalty = { earned, redeemed: o.loyalty?.redeemed ?? 0 }
+      }
       return save({
         ...o,
         status: 'COMPLETED',
         completedAt: now(),
         taxProfileId: business ?? null,
         fiscal,
+        loyalty,
+        customer: person ? summary(person) : o.customer,
       } as Order)
     },
   }
@@ -429,7 +468,19 @@ export function fakeData(
       async remove(order, discountId) {
         calls.push(`remove-discount:${discountId}`)
         const o = get(order.id)
-        return save(reprice({ ...o, discounts: o.discounts.filter((d) => d.id !== discountId) }))
+        const back = spent.get(discountId)
+        const person = back && people.find((c) => c.id === back.customerId)
+        if (back && person) {
+          person.loyaltyPoints += back.points
+          spent.delete(discountId)
+        }
+        return save(
+          reprice({
+            ...o,
+            discounts: o.discounts.filter((d) => d.id !== discountId),
+            customer: person ? summary(person) : o.customer,
+          }),
+        )
       },
     }
     if (codes) {
@@ -458,6 +509,91 @@ export function fakeData(
         }
         return save(reprice({ ...o, discounts: [...o.discounts, discount] }))
       }
+    }
+  }
+  if (opts.customers) {
+    const { redemptionRate } = opts.customers
+    data.customers = {
+      async search(q) {
+        const needle = q.toLowerCase()
+        return people.filter((c) => c.name?.toLowerCase().includes(needle) || c.phone?.includes(q))
+      },
+      async create(input) {
+        calls.push(`customer:${input.name ?? ''}:${input.phone ?? ''}:${input.email ?? ''}`)
+        const c: Customer = {
+          id: id(),
+          ...input,
+          marketingOptIn: false,
+          tags: [],
+          loyaltyPoints: 0,
+          referredById: null,
+          archivedAt: null,
+          createdAt: now(),
+          updatedAt: now(),
+        }
+        people.push(c)
+        return c
+      },
+      async attach(order, customerId) {
+        calls.push(`attach:${customerId ?? 'none'}`)
+        const o = get(order.id)
+        if (o.discounts.some((d) => d.source === 'LOYALTY')) {
+          throw new Error(
+            'Points are spent on this order: take them off before changing the customer',
+          )
+        }
+        const person = people.find((c) => c.id === customerId)
+        return save({ ...o, customerId, customer: person ? summary(person) : null } as Order)
+      },
+      loyalty: {
+        async program() {
+          return {
+            active: true,
+            pointsPerUnit: 10,
+            redemptionRate,
+            minimumSpendMinor: 0,
+            maxPointsPerOrder: 0,
+            referrerBounty: 0,
+            refereeWelcome: 0,
+            tiers: [],
+            updatedAt: now(),
+          }
+        },
+        async redeem(order, input) {
+          const o = get(order.id)
+          const person = people.find((c) => c.id === o.customerId)
+          if (!person) throw new Error('Add the customer to the order first')
+          const points = Math.ceil((input.amountMinor * redemptionRate) / 100)
+          if (points > person.loyaltyPoints) throw new Error('Not enough points')
+          calls.push(`redeem:${input.amountMinor}:${points}`)
+          person.loyaltyPoints -= points
+          spent.set(input.id, { customerId: person.id, points })
+          const discount = {
+            id: input.id,
+            lineId: null,
+            source: 'LOYALTY' as const,
+            promotionId: null,
+            code: null,
+            paymentId: null,
+            label: 'Points',
+            kind: 'AMOUNT' as const,
+            value: input.amountMinor,
+            amountMinor: 0,
+            addedLine: false,
+            appliedBy: 'me',
+            approvedBy: null,
+            createdAt: now(),
+          }
+          return save(
+            reprice({
+              ...o,
+              discounts: [...o.discounts, discount],
+              customer: summary(person),
+              loyalty: { earned: 0, redeemed: (o.loyalty?.redeemed ?? 0) + points },
+            }),
+          )
+        },
+      },
     }
   }
   if (opts.invoices) {
