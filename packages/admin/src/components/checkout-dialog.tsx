@@ -1,5 +1,6 @@
 import type { Order, PaymentModule, PaymentPreview } from '@talajs/contracts'
 import { uuidv7 } from '@talajs/contracts'
+import type { DisplayQr } from '@talajs/register'
 import { Button } from '@talajs/ui/components/button'
 import {
   Dialog,
@@ -31,11 +32,14 @@ export function CheckoutDialog({
   module,
   onPaid,
   onClose,
+  onQr,
 }: {
   order: Order
   module: PaymentModule
   onPaid?: (order: Order) => void
   onClose: () => void
+  /** The QR code to show on the customer display while it's here (null takes it down). */
+  onQr?: (qr: DisplayQr | null) => void
 }) {
   const { api } = useApp()
   const tenant = useTenant()
@@ -146,6 +150,13 @@ export function CheckoutDialog({
 
   const canConfirm = tenant.can('MANAGER')
   const url = payment?.checkoutToken ? checkoutUrl(payment.checkoutToken) : null
+  const expiresAt = payment?.expiresAt ?? null
+  // The customer scans it from their side of the counter, when a display is open.
+  useEffect(() => {
+    if (!onQr) return
+    onQr(url ? { url, label: module.label, expiresAt } : null)
+    return () => onQr(null)
+  }, [onQr, url, module.label, expiresAt])
   const left = payment?.expiresAt ? Math.max(0, new Date(payment.expiresAt).getTime() - now) : 0
   const clock = `${Math.floor(left / 60_000)}:${String(Math.floor((left % 60_000) / 1000)).padStart(2, '0')}`
 

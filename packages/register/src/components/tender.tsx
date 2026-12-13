@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { useId, useState } from 'react'
 import type { ExtraTender, RegisterData, Tender } from '../data'
+import type { DisplayQr } from '../display'
 import { cashSuggestions, money } from '../money'
 import { BuyerSheet, buyerLabel } from './buyer'
 import { DiscountSheet } from './discount'
@@ -43,6 +44,8 @@ export function TenderSheet({
   onPaid,
   onClose,
   onError,
+  onOrder,
+  onQr,
 }: {
   order: Order
   data: RegisterData
@@ -56,6 +59,10 @@ export function TenderSheet({
   /** Closed with the order still open (some or nothing paid). */
   onClose: (order: Order) => void
   onError: (error: unknown) => void
+  /** The order changed here (a payment, a discount): for the customer display. */
+  onOrder?: (order: Order) => void
+  /** A checkout's QR code to show on the customer display, or null to take it down. */
+  onQr?: (qr: DisplayQr | null) => void
 }) {
   const [order, setOrder] = useState(initial)
   const [step, setStep] = useState<Step>('choose')
@@ -83,6 +90,7 @@ export function TenderSheet({
 
   const after = (next: Order, changeMinor: number, label: string) => {
     setOrder(next)
+    onOrder?.(next)
     if (next.balanceDueMinor <= 0) return onPaid({ order: next, changeMinor })
     setLastPaid(`${label}. ${money(next.balanceDueMinor, currency)} left to pay.`)
     setAmount(next.balanceDueMinor)
@@ -95,6 +103,7 @@ export function TenderSheet({
   /** The order changed (a discount): the amount follows the new balance. */
   const changed = (next: Order) => {
     setOrder(next)
+    onOrder?.(next)
     setAmount(next.balanceDueMinor)
     setTendered(null)
   }
@@ -190,9 +199,14 @@ export function TenderSheet({
       order,
       onPaid: (next) => {
         setExtra(null)
+        onQr?.(null)
         after(next, 0, 'Paid')
       },
-      onClose: () => setExtra(null),
+      onClose: () => {
+        setExtra(null)
+        onQr?.(null)
+      },
+      showOnDisplay: (qr) => onQr?.(qr),
     })
   }
 

@@ -12,6 +12,7 @@ import type {
   TaxRate,
 } from '@talajs/contracts'
 import type { ReactNode } from 'react'
+import type { DisplayQr } from './display'
 
 /** Everything the register needs to sell in one store. */
 export interface Catalog {
@@ -126,6 +127,14 @@ export interface ExtraTender {
   id: string
   label: string
   icon?: ReactNode
-  /** Rendered instead of the tender sheet; call `onPaid` with the updated order. */
-  render(props: { order: Order; onPaid: (order: Order) => void; onClose: () => void }): ReactNode
+  /**
+   * Rendered instead of the tender sheet; call `onPaid` with the updated order. Call
+   * `showOnDisplay` with the checkout's QR code to put it on the customer display.
+   */
+  render(props: {
+    order: Order
+    onPaid: (order: Order) => void
+    onClose: () => void
+    showOnDisplay: (qr: DisplayQr | null) => void
+  }): ReactNode
 }

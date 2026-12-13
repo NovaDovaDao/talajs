@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { Toaster } from 'sonner'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
-import { Register } from '../src'
+import { type DisplayChannel, type DisplayState, Register } from '../src'
 import { fakeData } from './fake-data'
 import './setup.css'
 
@@ -17,6 +17,7 @@ let host: HTMLElement | null = null
 async function mount(
   [width, height]: readonly [number, number],
   opts?: Parameters<typeof fakeData>[1],
+  display?: DisplayChannel,
 ) {
   await page.viewport(width, height)
   const fake = fakeData(undefined, opts)
@@ -29,7 +30,7 @@ async function mount(
   await act(async () => {
     root?.render(
       <QueryClientProvider client={client}>
-        <Register data={fake.data} title="Main" />
+        <Register data={fake.data} title="Main" display={display ?? null} />
         <Toaster />
       </QueryClientProvider>,
     )
@@ -183,6 +184,46 @@ describe('the item sheet', () => {
     await userEvent.click(button('Add · $5.50'))
     await vi.waitFor(() => expect(count()).toBe(1))
     expect(total().textContent).toBe('$6.05') // + 10% tax
+  })
+})
+
+describe('customer display', () => {
+  it('follows the sale: the cart, what is left to pay, the change, then a welcome', async () => {
+    const sent: DisplayState[] = []
+    const last = () => sent[sent.length - 1]
+    await mount(TABLET, undefined, { send: (state) => sent.push(state) })
+    await vi.waitFor(() => expect(last()?.kind).toBe('idle'))
+
+    await userEvent.click(tile('Croissant'))
+    await userEvent.click(tile('Croissant'))
+    await vi.waitFor(() =>
+      expect(last()).toMatchObject({
+        kind: 'cart',
+        lines: [{ name: 'Croissant', quantity: 2, amountMinor: 600 }],
+        taxMinor: 60,
+        totalMinor: 660,
+      }),
+    )
+
+    await userEvent.click(button(/^Charge$/))
+    await vi.waitFor(() => expect(last()).toMatchObject({ kind: 'pay', dueMinor: 660, qr: null }))
+    await userEvent.click(button('Cash'))
+    await userEvent.click(button(/^Half/))
+    await userEvent.click(button(/^Take \$3\.30 cash/))
+    await vi.waitFor(() =>
+      expect(last()).toMatchObject({ kind: 'pay', paidMinor: 330, dueMinor: 330 }),
+    )
+
+    await userEvent.click(button('Cash'))
+    await userEvent.click(button('$5.00'))
+    await userEvent.click(button(/^Take \$3\.30 cash/))
+    await vi.waitFor(() => expect(last()).toMatchObject({ kind: 'done', changeMinor: 170 }))
+
+    await userEvent.click(button('New sale'))
+    await vi.waitFor(() => expect(last()?.kind).toBe('idle'))
+    // Only changes are sent.
+    const kinds = sent.map((s) => s.kind)
+    expect(kinds.filter((k, i) => k === kinds[i - 1] && k === 'idle')).toEqual([])
   })
 })
 
