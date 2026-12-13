@@ -116,8 +116,13 @@ export async function salesReport(ctx: TenantContext, q: SalesReportQuery): Prom
       GROUP BY 1, 2`
     rows = raw
       .map((r) => ({
-        key: r.source === 'PROMOTION' ? `promotion:${r.key}` : `manual:${r.key}`,
-        label: r.source === 'PROMOTION' ? r.label : `${r.label} (manual)`,
+        key:
+          r.source === 'PROMOTION'
+            ? `promotion:${r.key}`
+            : r.source === 'LOYALTY'
+              ? 'loyalty'
+              : `manual:${r.key}`,
+        label: r.source === 'PROMOTION' || r.source === 'LOYALTY' ? r.label : `${r.label} (manual)`,
         orders: r.orders,
         amountMinor: r.amountMinor,
       }))

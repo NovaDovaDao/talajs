@@ -14,6 +14,10 @@ export const Customer = z
     phone: z.string().nullable(),
     marketingOptIn: z.boolean(),
     tags: z.array(z.string()),
+    /** Loyalty points balance (docs/design/loyalty.md). Can be below zero after a refund. */
+    loyaltyPoints: z.number().int(),
+    /** The customer who referred them, for referral points. */
+    referredById: Id.nullable(),
     archivedAt: Timestamp.nullable(),
     createdAt: Timestamp,
     updatedAt: Timestamp,
@@ -29,6 +33,7 @@ export const CreateCustomer = z
     phone: Phone.nullable().default(null),
     marketingOptIn: z.boolean().default(false),
     tags: z.array(TagName).default([]),
+    referredById: Id.nullable().default(null),
   })
   .meta({ id: 'CreateCustomer' })
 export type CreateCustomer = z.infer<typeof CreateCustomer>
@@ -41,6 +46,7 @@ export const UpdateCustomer = z
     phone: Phone.nullable().optional(),
     marketingOptIn: z.boolean().optional(),
     tags: z.array(TagName).optional(),
+    referredById: Id.nullable().optional(),
   })
   .meta({ id: 'UpdateCustomer' })
 export type UpdateCustomer = z.infer<typeof UpdateCustomer>

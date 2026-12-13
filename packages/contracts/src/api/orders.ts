@@ -73,7 +73,8 @@ export const OrderLine = z
   .meta({ id: 'OrderLine' })
 export type OrderLine = z.infer<typeof OrderLine>
 
-export const DiscountSource = z.enum(['PROMOTION', 'MANUAL'])
+/** `LOYALTY`: the customer's points, spent on the whole order (docs/design/loyalty.md). */
+export const DiscountSource = z.enum(['PROMOTION', 'MANUAL', 'LOYALTY'])
 export type DiscountSource = z.infer<typeof DiscountSource>
 
 export const DiscountKind = z.enum(['AMOUNT', 'PERCENT'])
@@ -215,6 +216,19 @@ const orderFields = {
   updatedAt: Timestamp,
 }
 
+/** The customer on an order, with their points balance. */
+export const OrderCustomer = z
+  .object({
+    id: Id,
+    name: z.string().nullable(),
+    email: z.string().nullable(),
+    phone: z.string().nullable(),
+    /** Points balance now (it can be below zero after a refund). */
+    loyaltyPoints: z.number().int(),
+  })
+  .meta({ id: 'OrderCustomer' })
+export type OrderCustomer = z.infer<typeof OrderCustomer>
+
 /** An order without its lines and payments, as returned by lists. */
 export const OrderHeader = z.object(orderFields).meta({ id: 'OrderHeader' })
 export type OrderHeader = z.infer<typeof OrderHeader>
@@ -229,6 +243,12 @@ export const Order = z
     discounts: z.array(OrderDiscount),
     /** The sale's current tax document, when the business issues them. */
     fiscal: FiscalDocument.nullable(),
+    customer: OrderCustomer.nullable(),
+    /**
+     * Loyalty points on this order, once it has any: `earned` (net of refunds, welcome bonus
+     * included) and `redeemed` (spent on it).
+     */
+    loyalty: z.object({ earned: z.number().int(), redeemed: z.number().int() }).nullable(),
   })
   .meta({ id: 'Order' })
 export type Order = z.infer<typeof Order>

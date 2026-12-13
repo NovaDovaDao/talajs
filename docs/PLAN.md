@@ -347,6 +347,11 @@ Verified, in `examples/worker/test/spike-db.test.ts` (inside workerd, through a 
     - One original per image in the business's storage (R2 in the example worker), resized on request to a few fixed widths and cached for good.
     - Behind an `ImageStorage` interface passed to `createTalaApp`, so `api` doesn't depend on Cloudflare.
     - Free at café scale. Hosted Cloudflare Images was rejected: it charges per image delivered.
+20. **Loyalty points (2026-12-13).** Design: [`docs/design/loyalty.md`](design/loyalty.md).
+    - Built into Tala rather than on the Deloco protocol (`NovaDovaDao/deloco-protocol`). Deloco only sees on-chain sales, knows customers by wallet, and would add an online step to the sale.
+    - Follows Deloco's `LoyaltyFacet` rules: points per unit spent, a redemption rate, minimum spend, a per-order cap, referral points, and multipliers for regulars (Deloco's 1.1× and 1.25× as defaults, configurable).
+    - A ledger per customer in Postgres. Each change emits `loyalty.changed`, which is the hook for moving to Deloco once several businesses share points.
+    - Points are earned when an order completes (offline sales too) and spent online at the register as a discount. Refunds take back points in proportion, and a balance can go below zero; Deloco shrinks the refund instead.
 11. **MCP server for merchants (2026-11-29).** A new, optional `@talajs/mcp` lets people manage their business from Claude (custom connectors) and other MCP clients, as themselves. Design: [`docs/design/mcp.md`](design/mcp.md).
     - **Sign-in:** OAuth 2.1 through `@talajs/auth`, on `@better-auth/oauth-provider`. No API keys.
     - **Scope of a connection:** each one is bound to one business and to the person's current role. Tools call the REST API in-process as the person, so there's no second permission system.
@@ -637,6 +642,11 @@ Things only the maintainer can do. Updated at each milestone; tick them off here
 - [ ] Hacienda asks for infrastructure in jurisdictions with extradition and legal-assistance treaties with El Salvador: check the database's region.
 - [ ] `@talajs/dte-sv` is a new package: first publish by hand, then its trusted publisher (RELEASING.md, "Adding a package").
 - [ ] Rotate the npm token in `~/.npmrc`: it was printed into a Claude session on 2026-12-03.
+
+**Loyalty points (§7.20)**
+- [ ] After deploying: `tala-db migrate` (migration `0022`).
+- [ ] Customers → Loyalty: choose the rates (10 points per $1 and 200 points for $1 off, 5% back, by default), then turn it on.
+- [ ] Ask the accountant how points spent should appear on the tax document. Today they're an order-wide discount, shown as `montoDescu` on each line like any other discount.
 
 **Promotions (0.9.0)**
 - [ ] After deploying: `tala-db migrate` (migrations `0014`, `0015` and `0016`).

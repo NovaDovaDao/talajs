@@ -102,9 +102,9 @@ export function registerPromotionRoutes<E>(app: TalaApp<E>) {
       method: 'delete',
       path: tenantPath('/orders/{id}/discounts/{discountId}'),
       tags: ['Orders'],
-      summary: 'Remove a manual discount or a promo code',
+      summary: 'Remove a manual discount, a promo code or points',
       description:
-        'Only on open orders. Removing any discount from a code takes the whole code off, with any free item it added. A payment promotion comes off with its payment (cancel the payment) instead.',
+        'Only on open orders. Removing any discount from a code takes the whole code off, with any free item it added. Removing points gives them back. A payment promotion comes off with its payment (cancel the payment) instead.',
       request: { params: OrderDiscountParams },
       responses: { 200: json(Order, 'The order'), ...errorResponses },
     }),

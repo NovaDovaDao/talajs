@@ -1,5 +1,6 @@
 import type { MemberRole } from '@talajs/contracts'
 import {
+  Award,
   Boxes,
   ChefHat,
   ClipboardList,
@@ -94,6 +95,13 @@ export const NAV: NavGroup[] = [
         role: 'STAFF',
         key: 'c',
         keywords: 'guests regulars',
+      },
+      {
+        to: 'loyalty',
+        label: 'Loyalty',
+        icon: Award,
+        role: 'MANAGER',
+        keywords: 'points rewards regulars referrals',
       },
       {
         to: 'promotions',

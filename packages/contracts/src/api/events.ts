@@ -13,6 +13,8 @@ export const EventType = z.enum([
   'payment.succeeded',
   'payment.failed',
   'refund.succeeded',
+  /** A customer's points changed: `{ customerId, entryIds }` (comma-separated). */
+  'loyalty.changed',
   'shift.started',
   'shift.ended',
   'timecard.corrected',

@@ -30,6 +30,13 @@ import { assertStoreAccess } from './access.js'
 import { audit } from './audit.js'
 import { allocate, storedDiscountSelect } from './discounts.js'
 import { issueForOrder, orderDocument } from './fiscal.js'
+import {
+  assertNoRedemptions,
+  orderLoyalty,
+  returnAllRedemptions,
+  settleOrder,
+  takeBackForRefund,
+} from './loyalty.js'
 import { accountFor, moduleOf } from './payment-modules.js'
 import { paymentTypeFor } from './payment-types.js'
 import {
@@ -231,7 +238,7 @@ function withBalance<
 
 export async function loadOrder(
   ctx: TenantContext,
-  tx: Pick<TenantTx, 'order' | 'fiscalDocument'>,
+  tx: Pick<TenantTx, 'order' | 'fiscalDocument' | 'customer' | 'loyaltyEntry'>,
   id: string,
 ) {
   const row = await tx.order.findUnique({ where: { id }, select: orderSelect })
@@ -241,6 +248,7 @@ export async function loadOrder(
   const allocated = allocate(row.lines, row.discounts)
   return {
     fiscal: row.status === 'COMPLETED' ? await orderDocument(ctx, tx, id) : null,
+    ...(await orderLoyalty(tx, id, row.customerId)),
     ...order,
     lines: order.lines.map((l) => ({ ...l, discountMinor: allocated.byLine.get(l.id) ?? 0 })),
     discounts: order.discounts.map((d) => ({
@@ -758,11 +766,21 @@ export async function updateOrder(ctx: TenantContext, id: string, input: UpdateO
     await lockOrder(ctx, tx, id, expectedVersion)
     const current = await tx.order.findUnique({
       where: { id },
-      select: { isTab: true, tabName: true },
+      select: { isTab: true, tabName: true, customerId: true },
     })
     const isTab = fields.isTab ?? current?.isTab
     const tabName = fields.tabName === undefined ? current?.tabName : fields.tabName
     if (isTab && !tabName) throw invalid('A tab needs a name', { path: ['tabName'] })
+    if (fields.customerId !== undefined && fields.customerId !== current?.customerId) {
+      await assertNoRedemptions(tx, id)
+      if (fields.customerId) {
+        const customer = await tx.customer.findUnique({
+          where: { id: fields.customerId },
+          select: { archivedAt: true },
+        })
+        if (!customer || customer.archivedAt) throw notFound('Customer')
+      }
+    }
     await tx.order.update({ where: { id }, data: fields })
     return loadOrder(ctx, tx, id)
   })
@@ -839,6 +857,7 @@ export async function voidOrder(ctx: TenantContext, id: string, input: VoidReque
         voidReason: input.reason,
       },
     })
+    await returnAllRedemptions(ctx, tx, id)
     await emit(ctx, tx, 'order.voided', id)
     return loadOrder(ctx, tx, id)
   })
@@ -874,6 +893,7 @@ export async function completeOrder(ctx: TenantContext, id: string, input: Compl
     })
     // The sale's tax document, if the business issues them: built here, sent after.
     await issueForOrder(ctx, tx, id)
+    await settleOrder(ctx, tx, id)
     await emit(ctx, tx, 'order.completed', id)
     return loadOrder(ctx, tx, id)
   })
@@ -1442,6 +1462,7 @@ export async function createRefund(ctx: TenantContext, id: string, input: Create
       where: { id },
       data: { refundedMinor: { increment: input.amountMinor } },
     })
+    await takeBackForRefund(ctx, tx, id)
     await emit(ctx, tx, 'refund.succeeded', id, { refundId, paymentId: input.paymentId })
     return null
   })
@@ -1482,6 +1503,7 @@ export async function createRefund(ctx: TenantContext, id: string, input: Create
         where: { id },
         data: { refundedMinor: { increment: input.amountMinor } },
       })
+      await takeBackForRefund(ctx, tx, id)
       await emit(ctx, tx, 'refund.succeeded', id, { refundId, paymentId: input.paymentId })
     }
     return loadOrder(ctx, tx, id)

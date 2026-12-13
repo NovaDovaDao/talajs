@@ -10,6 +10,7 @@ import {
 import { HttpError, notFound } from '../errors.js'
 import type { TenantContext } from '../types.js'
 import { audit } from './audit.js'
+import { removeRedemption } from './loyalty.js'
 import { committedMinor, loadOrder, lockOrder, reprice } from './orders.js'
 import { removePromotionDiscounts } from './promotions.js'
 
@@ -34,12 +35,14 @@ export interface PricedLineRow {
   voidedAt: Date | null
 }
 
-/** Promotions first, then manual discounts, each in the order they were added. */
+const SOURCE_ORDER: Record<string, number> = { PROMOTION: 0, MANUAL: 1, LOYALTY: 2 }
+
+/** Promotions first, then manual discounts, then points, each in the order they were added. */
 export function discountRules(discounts: StoredDiscount[]): DiscountRule[] {
   return [...discounts]
     .sort(
       (a, b) =>
-        (a.source === 'PROMOTION' ? 0 : 1) - (b.source === 'PROMOTION' ? 0 : 1) ||
+        (SOURCE_ORDER[a.source] ?? 1) - (SOURCE_ORDER[b.source] ?? 1) ||
         a.createdAt.getTime() - b.createdAt.getTime() ||
         a.id.localeCompare(b.id),
     )
@@ -252,6 +255,18 @@ export async function removeDiscount(
         subjectType: 'order',
         subjectId: orderId,
         details: { discountId, code: discount.code, reason: discount.label },
+      })
+      return loadOrder(ctx, tx, orderId)
+    }
+    if (discount.source === 'LOYALTY') {
+      await removeRedemption(ctx, tx, discountId)
+      await reprice(tx, locked)
+      await audit(tx, ctx.tenantId, {
+        actor: ctx.actor,
+        action: 'discount.removed',
+        subjectType: 'order',
+        subjectId: orderId,
+        details: { discountId, reason: 'Points' },
       })
       return loadOrder(ctx, tx, orderId)
     }
