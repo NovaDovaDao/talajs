@@ -1,5 +1,12 @@
 # @talajs/usdc
 
+## 0.17.0
+
+### Patch Changes
+
+- Updated dependencies [59fb712]
+  - @talajs/api@0.17.0
+
 ## 0.16.0
 
 ### Patch Changes
