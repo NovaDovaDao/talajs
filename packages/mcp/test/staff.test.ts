@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { business, call, connect, mcpClient, person } from './helpers.js'
 
-/** Ana worked 14:00 to 18:00 El Salvador time on 2026-12-14 and clocked in an hour ago. */
+/**
+ * Ana worked 14:00 to 18:00 El Salvador time on 2026-11-10 and clocked in an hour ago. The
+ * fixed shift is weeks before any run, so it never shares a pay period with today's open one
+ * (hours_summary reports the whole pay period).
+ */
 async function withHours() {
   const b = await business()
   const ana = (await b.op('POST', '/staff', { displayName: 'Ana', storeIds: [b.store.id] })).json
@@ -14,8 +18,8 @@ async function withHours() {
       kind,
       at,
     })
-  await add('CLOCK_IN', '2026-12-14T20:00:00Z')
-  await add('CLOCK_OUT', '2026-12-15T00:00:00Z')
+  await add('CLOCK_IN', '2026-11-10T20:00:00Z')
+  await add('CLOCK_OUT', '2026-11-11T00:00:00Z')
   await add('CLOCK_IN', new Date(Date.now() - 3_600_000).toISOString())
   return { ...b, ana }
 }
@@ -32,18 +36,18 @@ describe('staff tools', () => {
     const working = await call(manager, 'who_is_working')
     expect(working.data.working).toMatchObject([{ staff: 'Ana', onBreak: false }])
 
-    const shifts = await call(manager, 'list_shifts', { from: '2026-12-14', to: '2026-12-14' })
+    const shifts = await call(manager, 'list_shifts', { from: '2026-11-10', to: '2026-11-10' })
     expect(shifts.data.shifts).toMatchObject([
       {
         staff: 'Ana',
-        businessDay: '2026-12-14',
-        start: '2026-12-14 14:00 -06:00',
-        end: '2026-12-14 18:00 -06:00',
+        businessDay: '2026-11-10',
+        start: '2026-11-10 14:00 -06:00',
+        end: '2026-11-10 18:00 -06:00',
         workedHours: 4,
       },
     ])
 
-    const summary = { date: '2026-12-14', staffProfileId: b.ana.id }
+    const summary = { date: '2026-11-10', staffProfileId: b.ana.id }
     const asManager = await call(manager, 'hours_summary', summary)
     expect(asManager.data.people[0]).toMatchObject({ staff: 'Ana', workedHours: 4, shifts: 1 })
     expect(asManager.data.people[0]).not.toHaveProperty('grossPay')
@@ -62,7 +66,7 @@ describe('staff tools', () => {
     const b = await withHours()
     const manager = await mcpClient(await connect(await person([b.tenantId], 'MANAGER')))
     const { data } = await call(manager, 'hours_summary', {
-      date: '2026-12-14',
+      date: '2026-11-10',
       staffProfileId: b.ana.id,
     })
     const out = data.people[0].punches.find((p: any) => p.kind === 'CLOCK_OUT')
@@ -70,22 +74,22 @@ describe('staff tools', () => {
     const proposed = await call(manager, 'propose_timecard_correction', {
       action: 'adjust',
       eventId: out.eventId,
-      at: '2026-12-14T18:30:00-06:00',
+      at: '2026-11-10T18:30:00-06:00',
       reason: 'Closed late',
     })
     expect(proposed.isError, JSON.stringify(proposed.data)).toBe(false)
     expect(proposed.data).toMatchObject({
       summary: 'Move "Ana"\'s clock out',
       changes: [
-        { field: 'CLOCK_OUT', before: '2026-12-14 18:00 -06:00', after: '2026-12-14 18:30 -06:00' },
+        { field: 'CLOCK_OUT', before: '2026-11-10 18:00 -06:00', after: '2026-11-10 18:30 -06:00' },
       ],
     })
-    const before = await call(manager, 'list_shifts', { from: '2026-12-14', to: '2026-12-14' })
+    const before = await call(manager, 'list_shifts', { from: '2026-11-10', to: '2026-11-10' })
     expect(before.data.shifts[0].workedHours).toBe(4)
 
     const applied = await call(manager, 'apply_proposal', { proposalId: proposed.data.proposalId })
     expect(applied.data.status).toBe('APPLIED')
-    const after = await call(manager, 'list_shifts', { from: '2026-12-14', to: '2026-12-14' })
+    const after = await call(manager, 'list_shifts', { from: '2026-11-10', to: '2026-11-10' })
     expect(after.data.shifts[0].workedHours).toBe(4.5)
   })
 })
