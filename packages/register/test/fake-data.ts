@@ -117,6 +117,8 @@ export function fakeData(
     invoices?: boolean
     /** Staff can mark items sold out from the register. */
     availability?: boolean
+    /** The store takes online orders: these arrive paid (`arriveOnline` adds more). */
+    online?: { name: string; item: string; pickupInMinutes?: number }[]
     /** Items (by name) pinned first in the Popular row. */
     pinned?: string[]
     /** Manual discounts: staff up to `limitBps`, more with the manager's PIN. */
@@ -630,5 +632,58 @@ export function fakeData(
       },
     }
   }
-  return { data, orders, calls }
+  /** A paid online order arrives, for `item` (by name). */
+  const arriveOnline = async (o: { name: string; item: string; pickupInMinutes?: number }) => {
+    const item = catalog.items.find((i) => i.name === o.item)
+    const variantId = item?.variants[0]?.id
+    if (!variantId) throw new Error(`No item ${o.item}`)
+    const placed = get(
+      (
+        await data.openOrder({
+          id: uuidv7(),
+          lines: [{ id: uuidv7(), variantId, quantity: 1, modifierIds: [] }],
+        })
+      ).id,
+    )
+    calls.pop()
+    orders.set(placed.id, {
+      ...placed,
+      source: 'ONLINE',
+      fulfillment: 'PAID',
+      contactName: o.name,
+      contactEmail: `${o.name.toLowerCase()}@example.com`,
+      pickupAt: o.pickupInMinutes
+        ? new Date(Date.now() + o.pickupInMinutes * 60_000).toISOString()
+        : null,
+      paidAt: now(),
+    } as Order)
+  }
+  if (opts.online) {
+    const seed = opts.online
+    let seeded: Promise<void> | null = null
+    const update = (order: Order, fields: Partial<Order>) =>
+      save({ ...get(order.id), ...fields, version: get(order.id).version + 1 } as Order)
+    data.online = {
+      async list() {
+        seeded ??= seed.reduce((p, o) => p.then(() => arriveOnline(o)), Promise.resolve())
+        await seeded
+        return [...orders.values()]
+          .filter((o) => o.fulfillment === 'PAID' || o.fulfillment === 'READY')
+          .map((o) => structuredClone(o))
+      },
+      async ready(order) {
+        calls.push(`online-ready:${order.number}`)
+        return update(order, { fulfillment: 'READY', readyAt: now() })
+      },
+      async pickedUp(order) {
+        calls.push(`online-picked-up:${order.number}`)
+        return update(order, { fulfillment: 'PICKED_UP', status: 'COMPLETED' })
+      },
+      async cancel(order, reason) {
+        calls.push(`online-cancel:${order.number}:${reason}`)
+        return update(order, { fulfillment: 'CANCELED', status: 'VOIDED', voidReason: reason })
+      },
+    }
+  }
+  return { data, orders, calls, arriveOnline }
 }

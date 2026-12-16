@@ -59,6 +59,9 @@ const walletError = (error: unknown) => {
   return (error as Error).message ?? 'Something went wrong. Try again.'
 }
 
+/** Set when an online order's status page sent the customer here: the way back to it. */
+const orderToken = /^#order=([A-Za-z0-9_-]+)$/.exec(window.location.hash)?.[1] ?? null
+
 /** The customer's page, opened from the register's QR code. Public: no sign-in. */
 export function Pay({ token, api }: { token: string; api: CheckoutApi }) {
   const client = useQueryClient()
@@ -96,6 +99,13 @@ export function Pay({ token, api }: { token: string; api: CheckoutApi }) {
           <CheckCircle2 className="size-12 text-green-600" />
           <p className="font-heading text-lg font-semibold">Paid {total}</p>
           <p className="text-sm text-muted-foreground">Thank you!</p>
+          {orderToken && (
+            <Button asChild variant="outline" className="mt-2">
+              <a href={`${window.location.pathname.replace(/[^/]+\/?$/, '')}order/${orderToken}`}>
+                See your order
+              </a>
+            </Button>
+          )}
         </div>
       </CheckoutPage>
     )

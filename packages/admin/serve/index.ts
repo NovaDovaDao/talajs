@@ -167,3 +167,40 @@ export function serveCheckout<E>(options: ServeCheckoutOptions<E>) {
     })
   }
 }
+
+export interface ServeShopOptions<E> {
+  /** Where the widget is mounted (default `/shop`): the script is `<basePath>/shop.js`. */
+  basePath?: string
+  assets: (env: E) => AssetsBinding
+}
+
+/**
+ * Serve the `<tala-shop>` storefront widget (`<basePath>/shop.js`) for websites to load:
+ *
+ *     const shop = serveShop<Env>({ assets: (env) => env.ADMIN })
+ *     app.get('/shop/*', (c) => shop(c.req.raw, c.env))
+ *
+ * Any site may load it (CORS is open), and it's cached for a few minutes, so a new release
+ * reaches websites soon. With the admin mounted at `/`, register this route before the admin's.
+ */
+export function serveShop<E>(options: ServeShopOptions<E>) {
+  const base = `/${(options.basePath ?? '/shop').replace(/^\/+|\/+$/g, '')}/`.replace('//', '/')
+
+  return async (request: Request, env: E): Promise<Response> => {
+    const url = new URL(request.url)
+    const cors = {
+      'access-control-allow-origin': '*',
+      'access-control-allow-methods': 'GET, HEAD, OPTIONS',
+    }
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors })
+    if (url.pathname !== `${base}shop.js`) return new Response('Not found', { status: 404 })
+    const res = await fetchAsset(options.assets(env), request, url, '/shop/shop.js')
+    if (!res.ok) return res
+    const headers = new Headers(res.headers)
+    for (const [k, v] of Object.entries(cors)) headers.set(k, v)
+    headers.set('content-type', 'text/javascript; charset=utf-8')
+    headers.set('cache-control', 'public, max-age=300')
+    headers.set('x-content-type-options', 'nosniff')
+    return new Response(res.body, { status: res.status, headers })
+  }
+}

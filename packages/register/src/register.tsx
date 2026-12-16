@@ -16,6 +16,7 @@ import {
 } from './components/cart'
 import { ALL, Favourites, ItemFilters, ItemGrid } from './components/item-grid'
 import { ItemSheet } from './components/item-sheet'
+import { OnlineButton } from './components/online-sheet'
 import { Panel } from './components/panel'
 import { ReceiptSheet } from './components/receipt'
 import { TabsSheet } from './components/tabs-sheet'
@@ -345,6 +346,7 @@ export function Register({
         <Button variant="outline" className="h-11" onClick={() => setTabsOpen(true)}>
           <Receipt /> Tabs
         </Button>
+        {data.online && <OnlineButton data={data} online={data.online} />}
         {toolbar}
       </div>
       <div className="flex min-h-0 flex-1">

@@ -20,6 +20,7 @@ import { issueForOrder } from './fiscal.js'
 import { getItem } from './items.js'
 import { returnAllRedemptions, settleOrder } from './loyalty.js'
 import { getModifierGroup } from './modifiers.js'
+import { markPaidIfCovered } from './online-fields.js'
 import {
   committedMinor,
   type LockedOrder,
@@ -416,6 +417,7 @@ const pay: Handler<'order.pay'> = async (h, p) => {
     })
   }
   await emit(ctx, tx, 'payment.succeeded', p.orderId, { paymentId: p.paymentId })
+  await markPaidIfCovered(ctx, tx, p.orderId)
   await flagOverpayment(h, p.orderId)
 }
 

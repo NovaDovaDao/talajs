@@ -34,6 +34,8 @@ const orderSelect = {
   tabName: true,
   status: true,
   openedAt: true,
+  fulfillment: true,
+  pickupAt: true,
 } satisfies Prisma.OrderSelect
 type OrderRow = Prisma.OrderGetPayload<{ select: typeof orderSelect }>
 
@@ -63,6 +65,7 @@ function toTicket(order: OrderRow, lines: LineRow[]): KitchenTicket {
     tabName: order.tabName,
     status: order.status as 'OPEN' | 'COMPLETED',
     openedAt: order.openedAt.toISOString(),
+    ...(order.fulfillment ? { pickupAt: order.pickupAt?.toISOString() ?? null } : {}),
     lines: sorted.map(toLine),
   }
 }
@@ -81,7 +84,12 @@ export async function kitchenTickets(ctx: TenantContext, q: KitchenQuery): Promi
     where: {
       addedAt: { gte: since },
       voidedAt: null,
-      order: { storeId: q.storeId, status: { in: ['OPEN', 'COMPLETED'] } },
+      order: {
+        storeId: q.storeId,
+        status: { in: ['OPEN', 'COMPLETED'] },
+        // Online orders go to the kitchen once paid.
+        OR: [{ fulfillment: null }, { fulfillment: { notIn: ['AWAITING_PAYMENT', 'CANCELED'] } }],
+      },
     },
     select: { ...lineSelect, order: { select: orderSelect } },
   })

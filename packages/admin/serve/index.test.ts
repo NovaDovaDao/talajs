@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { serveAdmin, serveCheckout } from './index'
+import { serveAdmin, serveCheckout, serveShop } from './index'
 
 const files: Record<string, [string, string]> = {
   '/index.html': [
@@ -11,6 +11,7 @@ const files: Record<string, [string, string]> = {
     'text/html; charset=utf-8',
   ],
   '/assets/app.js': ['console.log(1)', 'text/javascript'],
+  '/shop/shop.js': ['customElements.define()', 'application/javascript'],
 }
 const assets = {
   async fetch(req: Request) {
@@ -120,5 +121,27 @@ describe('serveCheckout', () => {
     }
     expect(await (await route('/pay/tok_1')).text()).toContain('tala-api-base')
     expect(await (await route('/orders')).text()).toContain('<body></body>')
+  })
+})
+
+describe('serveShop', () => {
+  const shop = serveShop({ assets: () => assets })
+  const at = (path: string, method = 'GET') =>
+    shop(new Request(`https://cafe.test${path}`, { method }), {})
+
+  it('serves the widget to any website, cached briefly', async () => {
+    const res = await at('/shop/shop.js')
+    expect(res.status).toBe(200)
+    expect(await res.text()).toBe('customElements.define()')
+    expect(res.headers.get('access-control-allow-origin')).toBe('*')
+    expect(res.headers.get('content-type')).toBe('text/javascript; charset=utf-8')
+    expect(res.headers.get('cache-control')).toBe('public, max-age=300')
+    expect((await at('/shop/shop.js', 'OPTIONS')).status).toBe(204)
+  })
+
+  it('serves nothing else', async () => {
+    expect((await at('/shop/../index.html')).status).toBe(404)
+    expect((await at('/shop/assets/app.js')).status).toBe(404)
+    expect((await at('/shop/')).status).toBe(404)
   })
 })

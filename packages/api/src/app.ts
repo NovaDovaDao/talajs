@@ -25,12 +25,14 @@ import { registerItemImageRoutes, registerPublicImageRoute } from './routes/imag
 import { registerInventoryRoutes } from './routes/inventory.js'
 import { registerKitchenRoutes } from './routes/kitchen.js'
 import { registerLoyaltyRoutes } from './routes/loyalty.js'
+import { registerOnlineRoutes } from './routes/online.js'
 import { registerOrderRoutes } from './routes/orders.js'
 import { registerCheckoutRoutes, registerPaymentRoutes } from './routes/payments.js'
 import { registerPriceChangeRoutes } from './routes/price-changes.js'
 import { registerPromotionRoutes } from './routes/promotions.js'
 import { registerProposalRoutes } from './routes/proposals.js'
 import { registerReportRoutes } from './routes/reports.js'
+import { registerShopRoutes } from './routes/shop.js'
 import { registerStaffRoutes } from './routes/staff.js'
 import { registerPairingRoute, registerSyncRoutes } from './routes/sync.js'
 import {
@@ -142,6 +144,14 @@ export function createTalaApp<E = unknown>(options: TalaAppOptions<E>) {
   app.use('/v1/checkout/*', dbMiddleware(options.db), publishEvents(options.events?.queue))
   app.use('/v1/webhooks/*', dbMiddleware(options.db), publishEvents(options.events?.queue))
   registerCheckoutRoutes(app, paymentOptions)
+  // The shop API: a channel's publishable key, CORS open to any website.
+  registerShopRoutes(app, {
+    db: options.db,
+    queue: options.events?.queue,
+    services: paymentOptions,
+    images: options.images,
+    checkout: options.checkout,
+  })
   // Pictures are public: storefronts and chat clients have no sign-in.
   app.use('/v1/public/images/*', dbMiddleware(options.db))
   registerPublicImageRoute(app, options.images)
@@ -190,6 +200,7 @@ export function createTalaApp<E = unknown>(options: TalaAppOptions<E>) {
   registerPaymentRoutes(app)
   registerPromotionRoutes(app)
   registerLoyaltyRoutes(app)
+  registerOnlineRoutes(app)
   registerPriceChangeRoutes(app)
   registerKitchenRoutes(app)
   registerStaffRoutes(app)
@@ -205,6 +216,12 @@ export function createTalaApp<E = unknown>(options: TalaAppOptions<E>) {
       type: 'apiKey',
       in: 'header',
       name: 'Cf-Access-Jwt-Assertion',
+    })
+    app.openAPIRegistry.registerComponent('securitySchemes', 'shopKey', {
+      type: 'apiKey',
+      in: 'header',
+      name: 'x-tala-key',
+      description: "A channel's publishable key, for the shop API",
     })
     app.doc31('/openapi.json', {
       openapi: '3.1.0',

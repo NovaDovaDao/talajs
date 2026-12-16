@@ -195,6 +195,40 @@ export function useOnlineRegisterData(
             ),
         },
       },
+      // Online orders, once the store has been set up for them (paused stores still finish theirs).
+      ...(store.onlineOrders || store.onlineHours.length > 0
+        ? {
+            online: {
+              list: async () => {
+                const page = await api.get<{ data: { id: string }[] }>(path('/orders'), {
+                  storeId: store.id,
+                  fulfillment: 'PAID,READY',
+                  limit: 50,
+                })
+                return Promise.all(page.data.map((o) => api.get<Order>(path(`/orders/${o.id}`))))
+              },
+              ready: (order: Order) =>
+                changed(
+                  api.post<Order>(path(`/orders/${order.id}/ready`), {
+                    expectedVersion: order.version,
+                  }),
+                ),
+              pickedUp: (order: Order) =>
+                changed(
+                  api.post<Order>(path(`/orders/${order.id}/picked-up`), {
+                    expectedVersion: order.version,
+                  }),
+                ),
+              cancel: (order: Order, reason: string) =>
+                changed(
+                  api.post<Order>(path(`/orders/${order.id}/cancel-online`), {
+                    expectedVersion: order.version,
+                    reason,
+                  }),
+                ),
+            },
+          }
+        : {}),
       // Business invoices, when the business issues tax documents.
       ...(fiscal?.status === 'ACTIVE' && fiscal.forms.taxProfile.length > 0
         ? {

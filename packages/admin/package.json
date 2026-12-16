@@ -27,8 +27,8 @@
   ],
   "scripts": {
     "dev": "vite",
-    "build": "vite build && tsc -p tsconfig.serve.json",
-    "typecheck": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.serve.json",
+    "build": "vite build && vite build -c vite.shop.config.ts && tsc -p tsconfig.serve.json",
+    "typecheck": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.serve.json && tsc --noEmit -p tsconfig.shop.json",
     "test": "vitest run",
     "preview": "vite preview"
   },
@@ -44,6 +44,7 @@
     "@vitejs/plugin-react": "^6",
     "lucide-react": "^1.75.0",
     "oauth4webapi": "^3.8.8",
+    "preact": "^10.29.8",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router": "^8.5.2",

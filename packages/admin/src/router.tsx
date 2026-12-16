@@ -93,6 +93,7 @@ export function createAppRouter() {
               },
               { path: 'activity', lazy: page(() => import('./routes/activity'), 'Activity') },
               { path: 'loyalty', lazy: page(() => import('./routes/loyalty'), 'Loyalty') },
+              { path: 'channels', lazy: page(() => import('./routes/channels'), 'Channels') },
               {
                 path: 'promotions',
                 lazy: page(() => import('./routes/promotions'), 'Promotions'),

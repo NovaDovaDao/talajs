@@ -85,6 +85,22 @@ export interface RegisterData {
    * item offers it; sold-out items stay on screen, greyed out, to put back on sale.
    */
   availability?: { set(itemId: string, available: boolean): Promise<void> }
+  /** Present when the store takes online orders (online): the Online button and its list. */
+  online?: RegisterOnline
+}
+
+/**
+ * Online orders at the counter (docs/design/online-ordering.md): paid ones show up to be made,
+ * marked ready, handed over, or canceled and refunded. The register polls `list`.
+ */
+export interface RegisterOnline {
+  /** Paid online orders in this store not yet picked up (`fulfillment` PAID or READY). */
+  list(): Promise<Order[]>
+  ready(order: Order): Promise<Order>
+  /** Hands it over: completes the order. */
+  pickedUp(order: Order): Promise<Order>
+  /** Refunds what was paid and emails the customer `reason`. */
+  cancel(order: Order, reason: string): Promise<Order>
 }
 
 /** A manual discount as the register sends it. */

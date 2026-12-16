@@ -5,5 +5,5 @@
     "types": ["node"],
     "noEmit": true
   },
-  "include": ["vite.config.ts", "vitest.config.ts", "serve/**/*.test.ts"]
+  "include": ["vite.config.ts", "vite.shop.config.ts", "vitest.config.ts", "serve/**/*.test.ts"]
 }

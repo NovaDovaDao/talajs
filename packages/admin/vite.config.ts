@@ -11,14 +11,14 @@ const adminPort = Number(process.env.TALA_ADMIN_PORT ?? 5173)
 const apiPort = Number(process.env.TALA_API_PORT ?? 8787)
 
 /**
- * In development, `/pay/<token>` opens the checkout page, as `serveCheckout` does in a Worker.
+ * In development, `/pay/<token>` (and `/pay/order/<token>`) opens the checkout page, as `serveCheckout` does in a Worker.
  * (In a build, the page is `checkout.html`, its own entry with none of the admin.)
  */
 const checkoutInDev: Plugin = {
   name: 'tala-checkout-dev',
   configureServer(server) {
     server.middlewares.use((req, _res, next) => {
-      if (req.url && /^\/pay\/[^/.]+\/?(\?.*)?$/.test(req.url)) req.url = '/checkout.html'
+      if (req.url && /^\/pay\/(order\/)?[^/.]+\/?(\?.*)?$/.test(req.url)) req.url = '/checkout.html'
       next()
     })
   },

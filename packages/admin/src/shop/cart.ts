@@ -1,0 +1,70 @@
+/** The widget's cart: pure functions over plain data, kept in localStorage. */
+
+export interface CartLine {
+  /** Same variant and choices = same line. */
+  key: string
+  itemId: string
+  variantId: string
+  name: string
+  /** E.g. "16oz"; null for single-variant items. */
+  variantName: string | null
+  modifierIds: string[]
+  modifierNames: string[]
+  /** The variant's price plus its choices', each. */
+  unitMinor: number
+  quantity: number
+}
+
+export const MAX_QUANTITY = 50
+
+export const lineKey = (variantId: string, modifierIds: string[]) =>
+  [variantId, ...[...modifierIds].sort()].join(':')
+
+export function addLine(cart: CartLine[], line: Omit<CartLine, 'key'>): CartLine[] {
+  const key = lineKey(line.variantId, line.modifierIds)
+  const existing = cart.find((l) => l.key === key)
+  if (!existing) return [...cart, { ...line, key, quantity: Math.min(line.quantity, MAX_QUANTITY) }]
+  return cart.map((l) =>
+    l.key === key ? { ...l, quantity: Math.min(l.quantity + line.quantity, MAX_QUANTITY) } : l,
+  )
+}
+
+/** Zero or less removes the line. */
+export function setQuantity(cart: CartLine[], key: string, quantity: number): CartLine[] {
+  if (quantity <= 0) return cart.filter((l) => l.key !== key)
+  return cart.map((l) => (l.key === key ? { ...l, quantity: Math.min(quantity, MAX_QUANTITY) } : l))
+}
+
+export const cartCount = (cart: CartLine[]) => cart.reduce((n, l) => n + l.quantity, 0)
+export const cartTotal = (cart: CartLine[]) =>
+  cart.reduce((n, l) => n + l.unitMinor * l.quantity, 0)
+
+/** Whether a choice of modifiers satisfies each group's limits; the first problem, or null. */
+export function choiceProblem(
+  groups: { id: string; name: string; minSelect: number; maxSelect: number }[],
+  chosen: Record<string, string[]>,
+): string | null {
+  for (const g of groups) {
+    const n = chosen[g.id]?.length ?? 0
+    if (n < g.minSelect) {
+      return g.minSelect === 1
+        ? `Choose a ${g.name.toLowerCase()}`
+        : `Choose ${g.minSelect} from ${g.name}`
+    }
+    if (n > g.maxSelect) return `Choose up to ${g.maxSelect} from ${g.name}`
+  }
+  return null
+}
+
+/** Formats an amount as the checkout page does, without loading contracts (zod) into the widget. */
+export function money(amountMinor: number, currency: string) {
+  const digits =
+    new Intl.NumberFormat('en-US', { style: 'currency', currency }).resolvedOptions()
+      .maximumFractionDigits ?? 2
+  return new Intl.NumberFormat(undefined, {
+    style: 'currency',
+    currency,
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  }).format(amountMinor / 10 ** digits)
+}
