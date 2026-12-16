@@ -13,6 +13,7 @@ import { ArrowLeft } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { MoneyInput } from '@/components/money-input'
+import { OnlineSettings } from '@/components/online-settings'
 import { PageBody, PageHeader } from '@/components/page'
 import { ErrorState, Loading } from '@/components/states'
 import { useAction, useAll, useResource } from '@/lib/queries'
@@ -89,26 +90,29 @@ export function StoreDetail() {
         ) : !store.data || !items.data || !settings.data ? (
           <Loading rows={6} />
         ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Item</TableHead>
-                <TableHead>Catalog price</TableHead>
-                <TableHead>Sold here</TableHead>
-                <TableHead>Price override</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {items.data.map((item) => (
-                <ItemRow
-                  key={item.id}
-                  store={store.data}
-                  item={item}
-                  setting={byItem.get(item.id)}
-                />
-              ))}
-            </TableBody>
-          </Table>
+          <div className="flex flex-col gap-6">
+            <OnlineSettings store={store.data} />
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Item</TableHead>
+                  <TableHead>Catalog price</TableHead>
+                  <TableHead>Sold here</TableHead>
+                  <TableHead>Price override</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {items.data.map((item) => (
+                  <ItemRow
+                    key={item.id}
+                    store={store.data}
+                    item={item}
+                    setting={byItem.get(item.id)}
+                  />
+                ))}
+              </TableBody>
+            </Table>
+          </div>
         )}
       </PageBody>
     </>

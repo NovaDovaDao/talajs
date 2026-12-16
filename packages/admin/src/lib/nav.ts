@@ -16,6 +16,7 @@ import {
   Monitor,
   Percent,
   ReceiptText,
+  ShoppingBag,
   SlidersHorizontal,
   Sparkles,
   Store,
@@ -102,6 +103,13 @@ export const NAV: NavGroup[] = [
         icon: Award,
         role: 'MANAGER',
         keywords: 'points rewards regulars referrals',
+      },
+      {
+        to: 'channels',
+        label: 'Online channels',
+        icon: ShoppingBag,
+        role: 'MANAGER',
+        keywords: 'online ordering website shop storefront pickup embed',
       },
       {
         to: 'promotions',

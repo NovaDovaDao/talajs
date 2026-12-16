@@ -78,6 +78,10 @@ export const ErrorCode = z.enum([
   'fiscal_error',
   /** The tax authority didn't answer; try again shortly. */
   'fiscal_unavailable',
+  /** The store isn't taking online orders now (paused, closed, or no way to pay online). */
+  'not_accepting',
+  /** A refund through the payment module failed; the message says what to do. */
+  'refund_failed',
   /** The upload isn't a picture Tala accepts (JPEG, PNG, WebP or AVIF). */
   'unsupported_image',
   /** The upload is over the size limit; the message says what it is. */

@@ -32,7 +32,8 @@ import { Confirm } from '@/components/confirm'
 import { FiscalCard } from '@/components/fiscal-card'
 import { FormDialog } from '@/components/form-dialog'
 import { MoneyInput } from '@/components/money-input'
-import { OrderStatusBadge } from '@/components/order-status'
+import { OnlineOrderCard } from '@/components/online-order-card'
+import { FulfillmentBadge, OrderStatusBadge } from '@/components/order-status'
 import { PageBody, PageHeader } from '@/components/page'
 import { ErrorState, Loading } from '@/components/states'
 import { money, when } from '@/lib/format'
@@ -338,9 +339,14 @@ export function OrderDetail() {
             Order {order.number}
             {order.tabName && <span className="text-muted-foreground">· {order.tabName}</span>}
             <OrderStatusBadge status={order.status} isTab={order.isTab} />
+            <FulfillmentBadge fulfillment={order.fulfillment} />
           </span>
         }
-        description={`Opened ${when(order.openedAt)} by ${order.openedBy}${order.source === 'POS' ? ' on a register' : ''}`}
+        description={
+          order.source === 'ONLINE'
+            ? `Placed online ${when(order.openedAt)}`
+            : `Opened ${when(order.openedAt)} by ${order.openedBy}${order.source === 'POS' ? ' on a register' : ''}`
+        }
         actions={
           <>
             {open && (
@@ -520,6 +526,7 @@ export function OrderDetail() {
           </CardContent>
         </Card>
         <div className="flex flex-col gap-4">
+          <OnlineOrderCard order={order} />
           <Card>
             <CardHeader>
               <CardTitle>Money</CardTitle>

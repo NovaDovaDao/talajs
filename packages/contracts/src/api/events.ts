@@ -13,6 +13,14 @@ export const EventType = z.enum([
   'payment.succeeded',
   'payment.failed',
   'refund.succeeded',
+  /** An online order was placed and awaits payment. */
+  'order.placed',
+  /** An online order is paid: it goes to the counter and the kitchen. */
+  'order.paid',
+  /** An online order is ready for pickup. */
+  'order.ready',
+  /** An online order was canceled: `{ reason, refunded }`. */
+  'order.canceled',
   /** A customer's points changed: `{ customerId, entryIds }` (comma-separated). */
   'loyalty.changed',
   'shift.started',

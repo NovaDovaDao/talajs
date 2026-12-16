@@ -41,7 +41,7 @@ import { ArrowDown, ArrowUp, Columns3, Download, ListFilter, ReceiptText, X } fr
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
-import { OrderStatusBadge } from '@/components/order-status'
+import { FulfillmentBadge, OrderStatusBadge } from '@/components/order-status'
 import { PageBody, PageHeader } from '@/components/page'
 import { EmptyState, ErrorState, Loading, LoadMore } from '@/components/states'
 import { money, when } from '@/lib/format'
@@ -686,6 +686,7 @@ export function Orders() {
                     )}
                     <TableCell>
                       <OrderStatusBadge status={o.status} isTab={o.isTab} />
+                      <FulfillmentBadge fulfillment={o.fulfillment} />
                     </TableCell>
                     {has('staff') && <TableCell>{o.staffName ?? '—'}</TableCell>}
                     {has('customer') && (

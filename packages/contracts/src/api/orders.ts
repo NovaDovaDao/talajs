@@ -3,6 +3,7 @@ import { ClientId, Id } from '../ids.js'
 import { MinorUnits, NonNegativeMinorUnits } from '../money.js'
 import { Cursor, Name, Timestamp } from './common.js'
 import { FiscalDocument, FiscalDocumentStatus } from './fiscal.js'
+import { OrderFulfillment } from './online.js'
 
 /**
  * Orders and tabs (docs/PLAN.md §5).
@@ -190,6 +191,21 @@ const orderFields = {
   pricesIncludeTax: z.boolean(),
   /** A business invoice's buyer (tax details); null for a consumer sale. */
   taxProfileId: Id.nullable(),
+  /** Online orders (docs/design/online-ordering.md): the channel it came from. */
+  channelId: Id.nullable(),
+  /** Online orders only: awaiting payment, paid, ready, picked up or canceled. */
+  fulfillment: OrderFulfillment.nullable(),
+  /** Null: as soon as possible (online orders). */
+  pickupAt: Timestamp.nullable(),
+  /** When an unpaid online order is canceled. */
+  paymentDueAt: Timestamp.nullable(),
+  paidAt: Timestamp.nullable(),
+  readyAt: Timestamp.nullable(),
+  contactEmail: z.string().nullable(),
+  contactName: z.string().nullable(),
+  contactPhone: z.string().nullable(),
+  /** The customer's status page for an online order. */
+  statusUrl: z.string().nullable(),
   /** Net of tax, after discounts; `subtotalMinor + taxMinor === totalMinor`. */
   subtotalMinor: z.number().int(),
   /** Discounts on the lines, in the same terms as prices; already taken off the total. */
@@ -294,7 +310,7 @@ export const CreateOrder = z
   .object({
     id: ClientId.optional(),
     storeId: Id,
-    /** Online orders arrive through the storefront API (not yet available). */
+    /** Online orders arrive through the shop API (`/v1/shop`), never here. */
     source: z.enum(['POS', 'ADMIN']).default('ADMIN'),
     customerId: Id.nullable().default(null),
     /** Who is selling: the staff profile clocked in at the register, if any. */
@@ -456,6 +472,12 @@ export const OrderFilter = z.object({
   /** `any`: some money refunded; `full`: all of it; `partial`: some but not all; `none`. */
   refund: z.enum(['any', 'full', 'partial', 'none']).optional(),
   isTab: z.stringbool().optional(),
+  /** Online orders in these states, comma-separated: `PAID,READY`. */
+  fulfillment: z
+    .string()
+    .transform((s) => s.split(',').filter(Boolean))
+    .pipe(z.array(OrderFulfillment).min(1))
+    .optional(),
   customerId: Id.optional(),
   /** Who sold it. */
   staffProfileId: Id.optional(),

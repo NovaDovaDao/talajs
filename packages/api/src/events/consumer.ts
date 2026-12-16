@@ -9,6 +9,7 @@ import {
   receiptAttachments,
   transmitOrder,
 } from '../domain/fiscal.js'
+import { type OnlineEmailData, type OnlineEmailKind, renderOnlineEmail } from '../email/online.js'
 import { type ReceiptData, type RenderedEmail, renderReceipt } from '../email/receipt.js'
 import type { Mailer } from '../email/types.js'
 import type { FiscalAdapter } from '../fiscal.js'
@@ -41,11 +42,23 @@ export interface ReceiptOptions<E> {
   render?(data: ReceiptData): RenderedEmail
 }
 
+export interface OnlineOrderEmailOptions<E> {
+  /** `null` turns these emails off. The receipts mailer can be reused. */
+  mailer: Configurable<Mailer | null, E>
+  /** Replace the built-in layout. */
+  render?(data: OnlineEmailData): RenderedEmail
+}
+
 export interface TalaConsumerOptions<E> {
   db: (env: E) => TalaDb
   hooks?: TalaHooks<E>
   /** Email a receipt when an order with a customer email completes. */
   receipts?: ReceiptOptions<E>
+  /**
+   * Email online orders' customers: pay to confirm, a reminder after a failed payment, paid,
+   * ready, canceled (docs/design/online-ordering.md).
+   */
+  orders?: OnlineOrderEmailOptions<E>
   /**
    * The app's fiscal adapter and encryption key (as in createTalaApp): a completed sale's tax
    * document is sent before its receipt, and a fully refunded sale's is invalidated.
@@ -115,6 +128,18 @@ export function createTalaConsumer<E>(options: TalaConsumerOptions<E>) {
               )
             }
           }
+          const kind = event.orderId ? ONLINE_EMAILS[event.type] : undefined
+          if (options.orders && kind && event.orderId) {
+            await sendOnlineEmail(
+              db,
+              env,
+              options.orders,
+              event.tenantId,
+              event.orderId,
+              kind,
+              event,
+            )
+          }
           if (options.receipts && event.type === 'order.completed' && event.orderId) {
             await sendReceipt(db, env, options.receipts, event.tenantId, event.orderId, services)
           }
@@ -166,6 +191,7 @@ async function sendReceipt<E>(
       tipMinor: true,
       completedAt: true,
       receiptSentAt: true,
+      contactEmail: true,
       customer: { select: { email: true } },
       tenant: { select: { name: true } },
       store: { select: { name: true, timezone: true } },
@@ -200,11 +226,20 @@ async function sendReceipt<E>(
     },
   })
   if (!order || order.tenantId !== tenantId || order.receiptSentAt) return
-  const to = order.customer?.email
+  const to = order.customer?.email ?? order.contactEmail
   const mailer = resolveConfig(receipts.mailer, env)
   if (!to || !mailer) return
 
-  const { tenant, store, customer, receiptSentAt, tenantId: _, discounts, ...rest } = order
+  const {
+    tenant,
+    store,
+    customer,
+    receiptSentAt,
+    contactEmail: _c,
+    tenantId: _,
+    discounts,
+    ...rest
+  } = order
   const allocated = allocate(rest.lines, discounts)
   const document = fiscal ? await orderDocument({ fiscal }, db.forTenant(tenantId), orderId) : null
   const email = (receipts.render ?? renderReceipt)({
@@ -289,4 +324,92 @@ export async function redeliverEvents(options: RedeliverOptions): Promise<number
   })
   if (rows.length > 0) await options.queue.sendBatch(rows.map((r) => ({ body: { eventId: r.id } })))
   return rows.length
+}
+
+const ONLINE_EMAILS: Partial<Record<TalaEvent['type'], OnlineEmailKind>> = {
+  'order.placed': 'placed',
+  'payment.failed': 'reminder',
+  'order.paid': 'paid',
+  'order.ready': 'ready',
+  'order.canceled': 'canceled',
+}
+
+/** One email per order and kind; the reminder only while it's still unpaid, and only once. */
+async function sendOnlineEmail<E>(
+  db: TalaDb,
+  env: E,
+  options: OnlineOrderEmailOptions<E>,
+  tenantId: string,
+  orderId: string,
+  kind: OnlineEmailKind,
+  event: TalaEvent,
+) {
+  const order = await db.client.order.findUnique({
+    where: { id: orderId },
+    select: {
+      tenantId: true,
+      number: true,
+      currency: true,
+      totalMinor: true,
+      fulfillment: true,
+      contactEmail: true,
+      contactName: true,
+      pickupAt: true,
+      paymentDueAt: true,
+      statusUrl: true,
+      remindedAt: true,
+      tenant: { select: { name: true } },
+      store: { select: { name: true, timezone: true } },
+      lines: {
+        where: { voidedAt: null },
+        orderBy: { id: 'asc' },
+        select: { itemName: true, variantName: true, quantity: true },
+      },
+      payments: { where: { status: 'PENDING' }, select: { id: true } },
+    },
+  })
+  if (!order || order.tenantId !== tenantId || !order.fulfillment) return
+  if (!order.contactEmail || !order.statusUrl || !order.paymentDueAt) return
+  if (kind === 'reminder') {
+    // Not when it's paid or canceled, past due, already reminded, or a new checkout is under way.
+    if (order.fulfillment !== 'AWAITING_PAYMENT' || order.remindedAt) return
+    if (order.paymentDueAt <= new Date() || order.payments.length > 0) return
+  }
+  const mailer = resolveConfig(options.mailer, env)
+  if (!mailer) return
+  const email = (options.render ?? renderOnlineEmail)({
+    kind,
+    tenantName: order.tenant.name,
+    storeName: order.store.name,
+    timezone: order.store.timezone,
+    order: {
+      number: order.number,
+      currency: order.currency,
+      totalMinor: order.totalMinor,
+      contactName: order.contactName,
+      pickupAt: order.pickupAt,
+      paymentDueAt: order.paymentDueAt,
+      statusUrl: order.statusUrl,
+      lines: order.lines.map((l) => ({
+        name:
+          l.variantName && l.variantName !== l.itemName
+            ? `${l.itemName} (${l.variantName})`
+            : l.itemName,
+        quantity: l.quantity,
+      })),
+    },
+    reason: typeof event.payload.reason === 'string' ? event.payload.reason : null,
+    refunded: event.payload.refunded === true,
+  })
+  await mailer.send({
+    to: order.contactEmail,
+    ...email,
+    idempotencyKey: `tala-online/${orderId}/${kind}`,
+  })
+  if (kind === 'reminder') {
+    await db.client.order.updateMany({
+      where: { id: orderId, remindedAt: null },
+      data: { remindedAt: new Date() },
+    })
+  }
 }

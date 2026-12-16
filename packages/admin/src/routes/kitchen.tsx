@@ -112,6 +112,14 @@ function TicketCard({
             {ticket.tabName ?? `#${ticket.number}`}
           </h2>
           {ticket.tabName && <p className="text-xs text-muted-foreground">#{ticket.number}</p>}
+          {ticket.pickupAt !== undefined && (
+            <p className="text-xs font-medium text-primary">
+              Online ·{' '}
+              {ticket.pickupAt
+                ? `pickup ${new Intl.DateTimeFormat(undefined, { timeStyle: 'short' }).format(new Date(ticket.pickupAt))}`
+                : 'as soon as possible'}
+            </p>
+          )}
         </div>
         <span
           className={cn(

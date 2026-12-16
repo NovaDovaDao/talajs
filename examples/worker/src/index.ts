@@ -1,4 +1,4 @@
-import { type AdminRuntimeConfig, serveAdmin, serveCheckout } from '@talajs/admin'
+import { type AdminRuntimeConfig, serveAdmin, serveCheckout, serveShop } from '@talajs/admin'
 import {
   createTalaApp,
   createTalaConsumer,
@@ -6,6 +6,7 @@ import {
   redeliverEvents,
   sweepCheckouts,
   sweepFiscal,
+  sweepOnlineOrders,
   sweepPriceChanges,
 } from '@talajs/api'
 import { cloudflareAccess } from '@talajs/api/auth/cloudflare-access'
@@ -147,6 +148,10 @@ app.route('/tala', tala)
 const checkout = serveCheckout<AppEnv>({ assets: (env) => env.ADMIN, apiBase: '/tala' })
 app.get('/pay/*', (c) => checkout(c.req.raw, c.env))
 
+// The <tala-shop> storefront widget, for websites to load (/shop/shop.js). Public, CORS open.
+const shop = serveShop<AppEnv>({ assets: (env) => env.ADMIN })
+app.on(['GET', 'HEAD', 'OPTIONS'], '/shop/*', (c) => shop(c.req.raw, c.env))
+
 // The admin web app: built-in sign-in for merchants, Cloudflare Access on the operator host.
 const adminFor = (auth: (env: AppEnv) => AdminRuntimeConfig['auth']) =>
   serveAdmin<AppEnv>({
@@ -180,6 +185,11 @@ export default {
       mailer: (env) =>
         env.RESEND_API_KEY ? resend({ apiKey: env.RESEND_API_KEY, from: env.RECEIPTS_FROM }) : null,
     },
+    // Online orders: pay to confirm, a reminder, paid, ready, canceled.
+    orders: {
+      mailer: (env) =>
+        env.RESEND_API_KEY ? resend({ apiKey: env.RESEND_API_KEY, from: env.RECEIPTS_FROM }) : null,
+    },
     hooks: {
       async onEvent(event) {
         // Your integrations go here (at least once; key side effects on event.id).
@@ -198,6 +208,11 @@ export default {
         cleanupOAuthClients(client),
         // Asks the providers first, and closes their payment pages.
         sweepCheckouts(client, { payments: payments(env), encryptionKey: env.TALA_ENCRYPTION_KEY }),
+        // Cancels online orders nobody paid for in time, putting their stock back.
+        sweepOnlineOrders(client, {
+          payments: payments(env),
+          encryptionKey: env.TALA_ENCRYPTION_KEY,
+        }),
         // Scheduled price changes whose time has come.
         sweepPriceChanges(client),
         // Retries tax documents, and works through contingencies once Hacienda answers.

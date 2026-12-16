@@ -6,6 +6,7 @@ import { decodeCursor, encodeCursor } from '../lib/keyset.js'
 import type { TenantContext } from '../types.js'
 import { assertStoreAccess } from './access.js'
 import { kindLabel } from './fiscal.js'
+import { onlineFields, onlineSelect } from './online-fields.js'
 import { paymentLabel } from './orders.js'
 
 /**
@@ -45,6 +46,7 @@ const itemSelect = {
   receiptSentAt: true,
   createdAt: true,
   updatedAt: true,
+  ...onlineSelect,
   staffProfile: { select: { displayName: true } },
   customer: { select: { name: true, email: true } },
   payments: {
@@ -79,6 +81,7 @@ function item(ctx: TenantContext, row: Row): OrderListItem {
     completedAt: order.completedAt?.toISOString() ?? null,
     voidedAt: order.voidedAt?.toISOString() ?? null,
     receiptSentAt: order.receiptSentAt?.toISOString() ?? null,
+    ...onlineFields(order),
     createdAt: order.createdAt.toISOString(),
     updatedAt: order.updatedAt.toISOString(),
     paidMinor: paid - order.refundedMinor,
@@ -131,6 +134,7 @@ export async function orderWhere(
   if (filter.storeId) and.push({ storeId: filter.storeId })
   if (filter.status) and.push({ status: filter.status })
   if (filter.isTab !== undefined) and.push({ isTab: filter.isTab })
+  if (filter.fulfillment) and.push({ fulfillment: { in: filter.fulfillment } })
   if (filter.customerId) and.push({ customerId: filter.customerId })
   if (filter.staffProfileId) and.push({ staffProfileId: filter.staffProfileId })
   if (filter.minTotal !== undefined) and.push({ totalMinor: { gte: filter.minTotal } })

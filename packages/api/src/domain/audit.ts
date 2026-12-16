@@ -17,6 +17,7 @@ export interface AuditRecord {
     | 'staff'
     | 'clock_event'
     | 'timecard'
+    | 'channel'
     | 'fiscal_document'
     | 'promotion'
     | 'order'

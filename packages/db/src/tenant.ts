@@ -52,6 +52,8 @@ const MODEL_SCOPE: Record<Prisma.ModelName, Scope> = {
   OrderDiscount: 'tenant-owned',
   LoyaltyProgram: 'tenant-owned',
   LoyaltyEntry: 'tenant-owned',
+  Channel: 'tenant-owned',
+  ChannelItem: 'tenant-owned',
   ProviderEvent: 'system',
   SyncMutation: 'tenant-owned',
   ReviewItem: 'tenant-owned',

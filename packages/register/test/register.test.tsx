@@ -503,3 +503,48 @@ describe('tabs', () => {
     expect(fake.calls.slice(0, 2)).toEqual(['open:Table 4', expect.stringMatching(/^add:.+:1$/)])
   })
 })
+
+describe('online orders', () => {
+  it('shows paid orders to make, and marks them ready or cancels them', async () => {
+    const fake = await mount(TABLET, {
+      online: [
+        { name: 'Ada', item: 'Croissant', pickupInMinutes: 60 },
+        { name: 'Grace', item: 'Brownie' },
+      ],
+    })
+    await vi.waitFor(() => expect(button(/Online/)?.textContent).toContain('2'))
+    await userEvent.click(button(/Online/))
+    await vi.waitFor(() =>
+      expect(document.querySelectorAll('[data-testid=online-order]')).toHaveLength(2),
+    )
+    const cards = [...document.querySelectorAll<HTMLElement>('[data-testid=online-order]')]
+    // As soon as possible first, then by pickup time.
+    expect(cards[0]?.textContent).toContain('Grace')
+    expect(cards[0]?.textContent).toContain('As soon as possible')
+    expect(cards[1]?.textContent).toMatch(/Ada.*Pickup/)
+
+    await userEvent.click(cards[0]?.querySelector('button') as HTMLElement) // Ready
+    await vi.waitFor(() => expect(button(/Online/)?.textContent).toMatch(/Online1$/))
+    expect(fake.calls).toContain('online-ready:2')
+
+    const ada = () =>
+      [...document.querySelectorAll<HTMLElement>('[data-testid=online-order]')].find((c) =>
+        c.textContent?.includes('Ada'),
+      ) as HTMLElement
+    await userEvent.click(
+      [...ada().querySelectorAll('button')].find(
+        (b) => b.textContent === 'Cancel and refund',
+      ) as HTMLElement,
+    )
+    await userEvent.fill(page.getByLabelText('Reason, for the customer'), 'Out of croissants.')
+    // The confirmation's button, on top of the list's.
+    const confirm = [...document.querySelectorAll<HTMLElement>('[role=dialog] button')]
+      .filter((b) => b.textContent === 'Cancel and refund')
+      .at(-1)
+    await userEvent.click(confirm as HTMLElement)
+    await vi.waitFor(() => expect(fake.calls).toContain('online-cancel:1:Out of croissants.'))
+    await vi.waitFor(() =>
+      expect(document.querySelectorAll('[data-testid=online-order]')).toHaveLength(1),
+    )
+  })
+})

@@ -11,5 +11,7 @@
     "exactOptionalPropertyTypes": false,
     "paths": { "@/*": ["./src/*"] }
   },
-  "include": ["src"]
+  "include": ["src"],
+  // The storefront widget is Preact: tsconfig.shop.json.
+  "exclude": ["src/shop/**/*.tsx"]
 }

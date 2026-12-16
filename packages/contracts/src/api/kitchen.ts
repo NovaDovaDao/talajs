@@ -39,6 +39,8 @@ export const KitchenTicket = z
     /** OPEN (a tab or a cart still being paid) or COMPLETED. */
     status: z.enum(['OPEN', 'COMPLETED']),
     openedAt: z.iso.datetime(),
+    /** Online orders: when it's picked up (null: as soon as possible). Absent for other orders. */
+    pickupAt: z.iso.datetime().nullable().optional(),
     /** Lines still to make first, oldest first; then the ones already made. */
     lines: z.array(KitchenLine),
   })

@@ -352,6 +352,12 @@ Verified, in `examples/worker/test/spike-db.test.ts` (inside workerd, through a 
     - Follows Deloco's `LoyaltyFacet` rules: points per unit spent, a redemption rate, minimum spend, a per-order cap, referral points, and multipliers for regulars (Deloco's 1.1× and 1.25× as defaults, configurable).
     - A ledger per customer in Postgres. Each change emits `loyalty.changed`, which is the hook for moving to Deloco once several businesses share points.
     - Points are earned when an order completes (offline sales too) and spent online at the register as a discount. Refunds take back points in proportion, and a balance can go below zero; Deloco shrinks the refund instead.
+21. **Online ordering (2026-12-15).** Design: [`docs/design/online-ordering.md`](design/online-ordering.md).
+    - **Channels**, as in Medusa: each has a publishable key and sells every item or an allow list. Release 1 is the business's own website; partner sites get their own channels in release 2.
+    - **Storefront:** `<tala-shop>`, a web component (Preact, shadow DOM) behind a floating bag, served by `serveShop`. The order status page is part of the checkout page.
+    - **Paid first:** an online order is `AWAITING_PAYMENT` until its payments cover the total, through any payment module with a hosted checkout. Paid orders go to the register and the kitchen at once; each store has a pause switch.
+    - **Pickup** as soon as possible or a time later today, within the store's online hours. Payment is due in 15 minutes, or 30 minutes before a later pickup; the sweep cancels unpaid orders and puts their stock back.
+    - **The email comes first,** so the customer gets the link to pay, a reminder after a failed or expired checkout, and paid, ready and canceled emails.
 11. **MCP server for merchants (2026-11-29).** A new, optional `@talajs/mcp` lets people manage their business from Claude (custom connectors) and other MCP clients, as themselves. Design: [`docs/design/mcp.md`](design/mcp.md).
     - **Sign-in:** OAuth 2.1 through `@talajs/auth`, on `@better-auth/oauth-provider`. No API keys.
     - **Scope of a connection:** each one is bound to one business and to the person's current role. Tools call the REST API in-process as the person, so there's no second permission system.
@@ -642,6 +648,13 @@ Things only the maintainer can do. Updated at each milestone; tick them off here
 - [ ] Hacienda asks for infrastructure in jurisdictions with extradition and legal-assistance treaties with El Salvador: check the database's region.
 - [ ] `@talajs/dte-sv` is a new package: first publish by hand, then its trusted publisher (RELEASING.md, "Adding a package").
 - [ ] Rotate the npm token in `~/.npmrc`: it was printed into a Claude session on 2026-12-03.
+
+**Online ordering (§7.21)**
+- [ ] After deploying: `tala-db migrate` (migration `0023`).
+- [ ] Add `sweepOnlineOrders` to the Cron Trigger next to `sweepCheckouts`, and `orders: { mailer }` to `createTalaConsumer` (the example worker does both).
+- [ ] Each store's page: set the online pickup hours and preparation time, then turn online orders on.
+- [ ] Online channels → New channel → Embed: paste the snippet into the café's website. Place a test order paid with USDC and pick it up at the register.
+- [ ] Decide which items go online (the channel's allow list), and whether a partner should get its own channel in release 2.
 
 **Loyalty points (§7.20)**
 - [ ] After deploying: `tala-db migrate` (migration `0022`).

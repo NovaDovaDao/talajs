@@ -3,6 +3,7 @@ import { Id } from '../ids.js'
 import { Currency, MinorUnits, NonNegativeMinorUnits } from '../money.js'
 import { TaxRateBps } from '../pricing.js'
 import { Name, NameSearchQuery, Slug, Timestamp } from './common.js'
+import { storeOnlineFields, updateStoreOnlineFields } from './online.js'
 
 const SortOrder = z.number().int().min(0).max(1_000_000)
 const archived = { archivedAt: Timestamp.nullable() }
@@ -24,6 +25,7 @@ export const Store = z
     dayCutoffMinutes: z.number().int(),
     /** When the kitchen screen was turned on; null when it's off. It shows lines added since. */
     kitchenSince: z.iso.datetime().nullable(),
+    ...storeOnlineFields,
     ...archived,
     ...timestamps,
   })
@@ -66,6 +68,7 @@ export const UpdateStore = z
     dayCutoffMinutes: z.number().int().min(0).max(1439).optional(),
     /** Turn the kitchen screen on (it shows what's added from now on) or off. */
     kitchenScreen: z.boolean().optional(),
+    ...updateStoreOnlineFields,
   })
   .meta({ id: 'UpdateStore' })
 export type UpdateStore = z.infer<typeof UpdateStore>

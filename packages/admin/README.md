@@ -58,6 +58,29 @@ app.get('/pay/*', (c) => checkout(c.req.raw, c.env))   // before the admin, if i
 - The page sends `X-Robots-Tag: noindex`, `Referrer-Policy: no-referrer` (the token is in the path), `Cache-Control: no-store` and a strict Content Security Policy. An unknown or expired token shows a short message, never the admin.
 - Keep it outside Cloudflare Access: customers don't sign in.
 
+### The storefront widget (`<tala-shop>`)
+
+A shopping bag that floats over the business's website and takes online orders (see Online channels in the admin). Serve the script with `serveShop`:
+
+```ts
+import { serveShop } from '@talajs/admin'
+
+const shop = serveShop<Env>({ assets: (env) => env.ADMIN })
+app.on(['GET', 'HEAD', 'OPTIONS'], '/shop/*', (c) => shop(c.req.raw, c.env))
+```
+
+Then paste the snippet from the channel's **Embed** button into the website:
+
+```html
+<script type="module" src="https://cafe.example/shop/shop.js"></script>
+<tala-shop key="pk_…" store="main" api="https://cafe.example/tala"></tala-shop>
+```
+
+- The menu, cart, checkout (email first, then pickup time) and the order's status, in a shadow root, so the site's CSS doesn't reach it. The cart and the last order survive a reload.
+- Theme it with custom properties on the element: `--tala-accent`, `--tala-accent-text`, `--tala-surface`, `--tala-text`, `--tala-font`, `--tala-radius`.
+- The bag jiggles once after the page loads and every few seconds while the cart has something, except for people who ask for reduced motion.
+- Payment opens the checkout page in a new tab. The order's status page, linked from its emails, is part of the checkout page at `/pay/order/<token>`.
+
 ## Runtime config (`tala-admin.json`)
 
 ```json
@@ -74,7 +97,7 @@ app.get('/pay/*', (c) => checkout(c.req.raw, c.env))   // before the admin, if i
 
 ```sh
 pnpm dev     # Vite on 127.0.0.1:5173, proxying /tala to the example worker on :8787
-pnpm build   # dist/ (the app) and server/ (serveAdmin, serveCheckout)
+pnpm build   # dist/ (the app and dist/shop/shop.js) and server/ (serveAdmin, serveCheckout, serveShop)
 pnpm test
 ```
 

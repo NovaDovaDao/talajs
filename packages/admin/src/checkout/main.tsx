@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import '../index.css'
 import { Toaster } from '@talajs/ui/components/sonner'
 import { ThemeProvider } from '@talajs/ui/theme-provider'
+import { OrderStatus } from './order'
 import { checkoutApi } from './page'
 import { Pay } from './pay'
 
@@ -13,14 +14,21 @@ import { Pay } from './pay'
  */
 const apiBase =
   document.querySelector<HTMLMetaElement>('meta[name="tala-api-base"]')?.content || '/tala'
-// The token is the last part of the path: <checkout base>/<token>.
-const token = decodeURIComponent(location.pathname.split('/').filter(Boolean).pop() ?? '')
+// The token is the last part of the path: <checkout base>/<token>, or an online order's status
+// page at <checkout base>/order/<token>.
+const parts = location.pathname.split('/').filter(Boolean)
+const token = decodeURIComponent(parts.at(-1) ?? '')
+const isOrder = parts.at(-2) === 'order'
 
 createRoot(document.getElementById('root') as HTMLElement).render(
   <StrictMode>
     <ThemeProvider>
       <QueryClientProvider client={new QueryClient()}>
-        <Pay token={token} api={checkoutApi(apiBase)} />
+        {isOrder ? (
+          <OrderStatus token={token} api={checkoutApi(apiBase)} />
+        ) : (
+          <Pay token={token} api={checkoutApi(apiBase)} />
+        )}
         <Toaster />
       </QueryClientProvider>
     </ThemeProvider>

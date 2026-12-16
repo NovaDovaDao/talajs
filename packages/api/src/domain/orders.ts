@@ -37,6 +37,7 @@ import {
   settleOrder,
   takeBackForRefund,
 } from './loyalty.js'
+import { markPaidIfCovered, onlineSelect } from './online-fields.js'
 import { accountFor, moduleOf } from './payment-modules.js'
 import { paymentTypeFor } from './payment-types.js'
 import {
@@ -88,6 +89,7 @@ const headerSelect = {
   createdAt: true,
   updatedAt: true,
   receiptSentAt: true,
+  ...onlineSelect,
   payments: {
     select: {
       status: true,
@@ -700,7 +702,15 @@ export async function reprice(tx: TenantTx, order: LockedOrder) {
 // ── mutations ───────────────────────────────────────────────────────────────
 
 /** Returns `created: false` when an order with this id already exists (a retried create). */
-export async function createOrder(ctx: TenantContext, input: CreateOrder) {
+/** `online` sets an online order's fields (domain/online.ts); it's created in the same insert. */
+export async function createOrder(
+  ctx: TenantContext,
+  input: CreateOrder,
+  online?: Omit<
+    Prisma.OrderUncheckedCreateInput,
+    'id' | 'tenantId' | 'storeId' | 'number' | 'currency' | 'pricesIncludeTax' | 'openedBy'
+  >,
+) {
   assertStoreAccess(ctx, input.storeId)
   if (input.id) {
     const existing = await ctx.db.order.findUnique({
@@ -747,6 +757,7 @@ export async function createOrder(ctx: TenantContext, input: CreateOrder) {
         currency,
         pricesIncludeTax,
         openedBy: ctx.actor,
+        ...online,
       },
     })
     const locked = { id, storeId: input.storeId, status: 'OPEN', currency, pricesIncludeTax }
@@ -754,6 +765,10 @@ export async function createOrder(ctx: TenantContext, input: CreateOrder) {
       await insertLines(ctx, tx, locked, input.lines)
       await refreshPromotions(ctx, tx, locked)
       await reprice(tx, locked)
+    }
+    if (online) {
+      await emit(ctx, tx, 'order.placed', id)
+      await markPaidIfCovered(ctx, tx, id) // nothing to pay
     }
     return loadOrder(ctx, tx, id)
   })
@@ -848,7 +863,7 @@ export async function voidOrder(ctx: TenantContext, id: string, input: VoidReque
       lines.map((l) => l.id),
       'VOID',
     )
-    await tx.order.update({
+    const voided = await tx.order.update({
       where: { id },
       data: {
         status: 'VOIDED',
@@ -856,9 +871,18 @@ export async function voidOrder(ctx: TenantContext, id: string, input: VoidReque
         voidedBy: ctx.actor,
         voidReason: input.reason,
       },
+      select: { fulfillment: true, refundedMinor: true },
     })
     await returnAllRedemptions(ctx, tx, id)
     await emit(ctx, tx, 'order.voided', id)
+    // An online order is canceled with it, and its customer told.
+    if (voided.fulfillment) {
+      await tx.order.update({ where: { id }, data: { fulfillment: 'CANCELED' } })
+      await emit(ctx, tx, 'order.canceled', id, {
+        reason: input.reason,
+        refunded: voided.refundedMinor > 0,
+      })
+    }
     return loadOrder(ctx, tx, id)
   })
 }
@@ -882,7 +906,7 @@ export async function completeOrder(ctx: TenantContext, id: string, input: Compl
       })
       if (!profile || profile.archivedAt) throw notFound('Tax details')
     }
-    await tx.order.update({
+    const completed = await tx.order.update({
       where: { id },
       data: {
         status: 'COMPLETED',
@@ -890,7 +914,12 @@ export async function completeOrder(ctx: TenantContext, id: string, input: Compl
         completedBy: ctx.actor,
         ...(input.taxProfileId === undefined ? {} : { taxProfileId: input.taxProfileId }),
       },
+      select: { fulfillment: true },
     })
+    // Completing an online order is handing it over.
+    if (completed.fulfillment) {
+      await tx.order.update({ where: { id }, data: { fulfillment: 'PICKED_UP' } })
+    }
     // The sale's tax document, if the business issues them: built here, sent after.
     await issueForOrder(ctx, tx, id)
     await settleOrder(ctx, tx, id)
@@ -1180,13 +1209,14 @@ export async function settlePayment(
       await emit(ctx, tx, status === 'SUCCESS' ? 'payment.succeeded' : 'payment.failed', orderId, {
         paymentId,
       })
+      if (status === 'SUCCESS') await markPaidIfCovered(ctx, tx, orderId)
     }
     return loadOrder(ctx, tx, orderId)
   })
 }
 
 const CHECKOUT_TOKEN_BYTES = 24
-const newCheckoutToken = () => {
+export const newCheckoutToken = () => {
   const bytes = crypto.getRandomValues(new Uint8Array(CHECKOUT_TOKEN_BYTES))
   return btoa(String.fromCharCode(...bytes))
     .replace(/\+/g, '-')
@@ -1316,6 +1346,7 @@ export async function createPayment(
       await tx.order.update({ where: { id }, data: { tipMinor: { increment: input.tipMinor } } })
     }
     await emit(ctx, tx, 'payment.succeeded', id, { paymentId })
+    await markPaidIfCovered(ctx, tx, id)
     return null
   })
   if (!adapter || !pending || !account) {

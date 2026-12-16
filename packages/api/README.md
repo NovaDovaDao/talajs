@@ -85,7 +85,7 @@ createTalaApp<Env>({
 
 ## Events, receipts and the queue
 
-Changes write domain events (`order.completed`, `order.voided`, `payment.succeeded`, `payment.failed`, `refund.succeeded`, `loyalty.changed`) to an outbox table in the same transaction. Once the request succeeds, their ids are sent to a Cloudflare Queue:
+Changes write domain events (`order.completed`, `order.voided`, `payment.succeeded`, `payment.failed`, `refund.succeeded`, `loyalty.changed`, and for online orders `order.placed`, `order.paid`, `order.ready`, `order.canceled`) to an outbox table in the same transaction. Once the request succeeds, their ids are sent to a Cloudflare Queue:
 
 ```ts
 import { createTalaApp, createTalaConsumer, redeliverEvents } from '@talajs/api'
@@ -107,9 +107,25 @@ export default {
 
 - **Delivery:** the consumer processes each event until it succeeds once, retrying with backoff. `hooks.onEvent` is at least once, so key side effects on `event.id`.
 - **Receipts:** when an order with a customer email completes, a receipt is emailed once. `order.receiptSentAt` records the send, and the Resend `Idempotency-Key` covers a crash before it's recorded. Pass `receipts.render` to use your own layout. Set `mailer` to `null` to turn receipts off.
+- **Online order emails:** pass `orders: { mailer }` (the receipts mailer works) to email online orders' customers: pay to confirm, one reminder after a failed or expired checkout, paid, ready, and canceled. Each is sent once per order. Pass `orders.render` for your own layout.
 - **Without a queue:** events still land in the outbox and nothing is lost.
 
 See `examples/worker` for the full wiring (queue, dead-letter queue, cron).
+
+## Online ordering
+
+Sell some items online, paid before they're made and picked up at the counter (design: [`docs/design/online-ordering.md`](../../docs/design/online-ordering.md)).
+
+- **Channels** (`/channels`, managers): each has a `publishableKey` and sells every item (`allItems`) or an allow list (`itemIds`). `POST /channels/{id}/rotate-key` replaces the key.
+- **Stores** take online orders when `onlineOrders` is on, within `onlineHours` (in the store's time zone). `onlinePrepMinutes` is how long "as soon as possible" takes, and later pickup times are offered every `onlineSlotMinutes`.
+- **The shop API** is public, for websites calling from the browser, with the channel's key in `x-tala-key` and CORS open:
+  - `GET /v1/shop/stores/{store}/menu`: the items this channel sells there, whether it's taking orders, pickup times and ways to pay.
+  - `POST /v1/shop/orders`: priced by Tala. The order awaits payment until `paymentDueAt`: 15 minutes, or 30 minutes before a later pickup.
+  - `GET /v1/shop/orders/{token}` and `POST /v1/shop/orders/{token}/pay {provider}`, by the order's status token, with no key.
+- **Paid** means the order's successful payments cover the total, however they came. Then it shows on the register and the kitchen screen, and staff use `POST /orders/{id}/ready`, `/picked-up` (completes it) and `/cancel-online` (refunds through the payment module and emails the reason).
+- **Unpaid orders** are canceled by `sweepOnlineOrders(db, { payments, encryptionKey })` from a Cron Trigger, and when their status page is opened after the due time. Their stock goes back.
+
+The `<tala-shop>` widget in `@talajs/admin` is a ready-made storefront for this API.
 
 ## Item pictures
 
