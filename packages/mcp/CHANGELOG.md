@@ -1,5 +1,15 @@
 # @talajs/mcp
 
+## 0.17.0
+
+### Patch Changes
+
+- Updated dependencies [59fb712]
+  - @talajs/contracts@0.17.0
+  - @talajs/db@0.17.0
+  - @talajs/api@0.17.0
+  - @talajs/auth@0.17.0
+
 ## 0.16.0
 
 ### Patch Changes
