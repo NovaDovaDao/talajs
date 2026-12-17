@@ -56,15 +56,77 @@ export function choiceProblem(
   return null
 }
 
+/** Minor units per whole unit of a currency: 2 for USD, 0 for JPY. */
+export const currencyDigits = (currency: string) =>
+  new Intl.NumberFormat('en-US', { style: 'currency', currency }).resolvedOptions()
+    .maximumFractionDigits ?? 2
+
 /** Formats an amount as the checkout page does, without loading contracts (zod) into the widget. */
 export function money(amountMinor: number, currency: string) {
-  const digits =
-    new Intl.NumberFormat('en-US', { style: 'currency', currency }).resolvedOptions()
-      .maximumFractionDigits ?? 2
+  const digits = currencyDigits(currency)
   return new Intl.NumberFormat(undefined, {
     style: 'currency',
     currency,
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   }).format(amountMinor / 10 ** digits)
+}
+
+/** A tip of `percent` on `totalMinor`, rounded to the minor unit. */
+export const tipFor = (totalMinor: number, percent: number) =>
+  Math.round((totalMinor * percent) / 100)
+
+/** What a points balance is worth, in minor units, at `redemptionRate` points per whole unit. */
+export const pointsWorth = (points: number, redemptionRate: number, currency: string) =>
+  points <= 0 ? 0 : Math.floor((points * 10 ** currencyDigits(currency)) / redemptionRate)
+
+interface MenuForReorder {
+  items: {
+    id: string
+    name: string
+    modifierGroupIds: string[]
+    variants: { id: string; name: string; priceMinor: number }[]
+  }[]
+  modifierGroups: {
+    id: string
+    modifiers: { id: string; name: string; priceDeltaMinor: number }[]
+  }[]
+}
+
+/**
+ * A past order's lines, as cart lines at today's prices. Lines whose item or choices aren't on
+ * the menu any more are skipped, by name.
+ */
+export function reorderLines(
+  menu: MenuForReorder,
+  past: { name: string; variantId: string; quantity: number; modifierIds: string[] }[],
+): { lines: Omit<CartLine, 'key'>[]; skipped: string[] } {
+  const lines: Omit<CartLine, 'key'>[] = []
+  const skipped: string[] = []
+  for (const p of past) {
+    const item = menu.items.find((i) => i.variants.some((v) => v.id === p.variantId))
+    const variant = item?.variants.find((v) => v.id === p.variantId)
+    const offered = new Map(
+      (item?.modifierGroupIds ?? [])
+        .flatMap((id) => menu.modifierGroups.find((g) => g.id === id)?.modifiers ?? [])
+        .map((m) => [m.id, m]),
+    )
+    const modifiers = p.modifierIds.map((id) => offered.get(id))
+    if (!item || !variant || modifiers.some((m) => !m)) {
+      skipped.push(p.name)
+      continue
+    }
+    const chosen = modifiers.filter((m): m is NonNullable<typeof m> => !!m)
+    lines.push({
+      itemId: item.id,
+      variantId: variant.id,
+      name: item.name,
+      variantName: item.variants.length > 1 ? variant.name : null,
+      modifierIds: chosen.map((m) => m.id),
+      modifierNames: chosen.map((m) => m.name),
+      unitMinor: variant.priceMinor + chosen.reduce((s, m) => s + m.priceDeltaMinor, 0),
+      quantity: p.quantity,
+    })
+  }
+  return { lines, skipped }
 }

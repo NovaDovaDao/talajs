@@ -1,6 +1,6 @@
-import type { ShopMenu, ShopOrder } from '@talajs/contracts'
+import type { ShopCustomer, ShopMenu, ShopOrder, ShopPastOrder } from '@talajs/contracts'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { type ShopApi, ShopError } from './api'
+import { type ShopApi, ShopError, shopApi } from './api'
 import {
   addLine,
   type CartLine,
@@ -9,20 +9,64 @@ import {
   choiceProblem,
   MAX_QUANTITY,
   money,
+  pointsWorth,
+  reorderLines,
   setQuantity,
+  tipFor,
 } from './cart'
 
 type Item = ShopMenu['items'][number]
-type View = 'menu' | 'item' | 'cart' | 'details' | 'status'
+type View = 'menu' | 'item' | 'cart' | 'details' | 'status' | 'account'
+
+interface Session {
+  token: string
+  email: string
+}
 
 interface Saved {
   cart: CartLine[]
   /** The last order placed here, to follow it. */
   orderToken: string | null
   contact: { email: string; name: string; phone: string }
+  /** Signed in (docs/design/online-ordering-2.md §6). */
+  session: Session | null
 }
 
-const EMPTY: Saved = { cart: [], orderToken: null, contact: { email: '', name: '', phone: '' } }
+const EMPTY: Saved = {
+  cart: [],
+  orderToken: null,
+  contact: { email: '', name: '', phone: '' },
+  session: null,
+}
+
+/** `#tala-sign-in=123456&email=…`, from the link in a sign-in email. */
+function signInFromUrl(): { code: string; email: string } | null {
+  const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''))
+  const code = hash.get('tala-sign-in')
+  const email = hash.get('email')
+  if (!code || !email) return null
+  hash.delete('tala-sign-in')
+  hash.delete('email')
+  const rest = hash.toString()
+  history.replaceState(
+    history.state,
+    '',
+    `${window.location.pathname}${window.location.search}${rest ? `#${rest}` : ''}`,
+  )
+  return { code, email }
+}
+
+/** The channel's colors, as defaults the page's own `--tala-*` properties override. */
+function themeStyle(theme: ShopMenu['channel']['theme'] | undefined) {
+  if (!theme) return undefined
+  const vars: Record<string, string> = {}
+  if (theme.accent) vars['--tala-channel-accent'] = theme.accent
+  if (theme.accentText) vars['--tala-channel-accent-text'] = theme.accentText
+  if (theme.surface) vars['--tala-channel-surface'] = theme.surface
+  if (theme.text) vars['--tala-channel-text'] = theme.text
+  if (theme.radius !== undefined) vars['--tala-channel-radius'] = `${theme.radius}px`
+  return vars
+}
 
 function load(storageKey: string): Saved {
   try {
@@ -45,6 +89,50 @@ const uuidv7 = () => {
 
 const timeIn = (iso: string, timeZone: string) =>
   new Intl.DateTimeFormat(undefined, { timeStyle: 'short', timeZone }).format(new Date(iso))
+const dateIn = (iso: string, timeZone: string) =>
+  new Intl.DateTimeFormat('en-CA', { timeZone }).format(new Date(iso))
+/** "10:30 AM" today, "Friday, December 18 at 10:30 AM" on another day. */
+const whenIn = (iso: string, timeZone: string) => {
+  if (dateIn(iso, timeZone) === dateIn(new Date().toISOString(), timeZone)) {
+    return timeIn(iso, timeZone)
+  }
+  const day = new Intl.DateTimeFormat(undefined, {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    timeZone,
+  }).format(new Date(iso))
+  return `${day} at ${timeIn(iso, timeZone)}`
+}
+/** "Today", "Tomorrow", "Friday, Dec 18" for a YYYY-MM-DD in the store's zone. */
+function dayLabel(date: string, timeZone: string) {
+  const today = dateIn(new Date().toISOString(), timeZone)
+  if (date === today) return 'Today'
+  const tomorrow = dateIn(new Date(Date.now() + 86_400_000).toISOString(), timeZone)
+  if (date === tomorrow) return 'Tomorrow'
+  return new Intl.DateTimeFormat(undefined, {
+    weekday: 'long',
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  }).format(new Date(`${date}T12:00:00Z`))
+}
+
+const PersonIcon = () => (
+  <svg
+    viewBox="0 0 24 24"
+    width="20"
+    height="20"
+    aria-hidden="true"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.8"
+    stroke-linecap="round"
+  >
+    <circle cx="12" cy="8" r="4" />
+    <path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6" />
+  </svg>
+)
 
 const BagIcon = () => (
   <svg
@@ -64,21 +152,30 @@ const BagIcon = () => (
 )
 
 export function Shop({
-  api,
+  apiBase,
+  channelKey,
   store,
   storageKey,
 }: {
-  api: ShopApi
+  apiBase: string
+  channelKey: string
   store: string
   storageKey: string
 }) {
   const [open, setOpen] = useState(false)
   const [saved, setSaved] = useState<Saved>(() => load(storageKey))
+  const token = useRef(saved.session?.token ?? null)
+  token.current = saved.session?.token ?? null
+  const api = useMemo(
+    () => shopApi(apiBase, channelKey, () => token.current),
+    [apiBase, channelKey],
+  )
   const [menu, setMenu] = useState<ShopMenu | null>(null)
   const [menuError, setMenuError] = useState<string | null>(null)
   const [view, setView] = useState<View>(saved.orderToken ? 'status' : 'menu')
   const [picked, setPicked] = useState<Item | null>(null)
   const [jiggle, setJiggle] = useState(false)
+  const [reorderNote, setReorderNote] = useState<string | null>(null)
 
   const save = useCallback(
     (patch: Partial<Saved>) =>
@@ -93,6 +190,22 @@ export function Shop({
       }),
     [storageKey],
   )
+
+  // A sign-in link from the email: sign in, and open the account.
+  const [linkError, setLinkError] = useState<string | null>(null)
+  useEffect(() => {
+    const link = signInFromUrl()
+    if (!link) return
+    setOpen(true)
+    setView('account')
+    api.verify(link.email, link.code).then(
+      (s) => save({ session: { token: s.token, email: s.customer.email } }),
+      (e: Error) => setLinkError(e.message),
+    )
+  }, [api, save])
+
+  // A session that has ended (signed out elsewhere, expired) is forgotten.
+  const signedOut = useCallback(() => save({ session: null }), [save])
 
   const loadMenu = useCallback(() => {
     setMenuError(null)
@@ -149,7 +262,7 @@ export function Shop({
   }
 
   return (
-    <div class="tala-shop">
+    <div class="tala-shop" style={themeStyle(menu?.channel.theme)}>
       <button
         type="button"
         class={`bag${jiggle ? ' jiggle' : ''}`}
@@ -159,7 +272,11 @@ export function Shop({
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        <BagIcon />
+        {menu?.channel.logoUrl ? (
+          <img class="logo" src={menu.channel.logoUrl} alt="" />
+        ) : (
+          <BagIcon />
+        )}
         {count > 0 && <span class="badge">{count}</span>}
       </button>
       {open && (
@@ -170,21 +287,68 @@ export function Shop({
                 type="button"
                 class="icon"
                 aria-label="Back"
-                onClick={() => setView(view === 'details' ? 'cart' : 'menu')}
+                onClick={() =>
+                  setView(
+                    view === 'details'
+                      ? 'cart'
+                      : view === 'account' && saved.orderToken
+                        ? 'status'
+                        : 'menu',
+                  )
+                }
               >
                 ←
               </button>
             )}
-            <strong>{menu?.store.name ?? 'Order online'}</strong>
+            <strong>
+              {menu
+                ? `${menu.channel.name}${menu.channel.name === menu.store.name ? '' : ` · ${menu.store.name}`}`
+                : 'Order online'}
+            </strong>
+            {menu?.accounts && view !== 'account' && (
+              <button
+                type="button"
+                class="icon"
+                aria-label={saved.session ? 'Your account' : 'Sign in'}
+                onClick={() => setView('account')}
+              >
+                <PersonIcon />
+              </button>
+            )}
             <button type="button" class="icon" aria-label="Close" onClick={() => setOpen(false)}>
               ✕
             </button>
           </header>
           <div class="body">
-            {view === 'status' && saved.orderToken ? (
+            {view === 'account' ? (
+              <Account
+                api={api}
+                menu={menu}
+                session={saved.session}
+                linkError={linkError}
+                onSession={(session) => {
+                  setLinkError(null)
+                  save({ session })
+                }}
+                onSignedOut={signedOut}
+                onReorder={(lines, skipped) => {
+                  let cart = saved.cart
+                  for (const l of lines) cart = addLine(cart, l)
+                  save({ cart })
+                  setView('cart')
+                  setReorderNote(
+                    skipped.length > 0 ? `Not on the menu now: ${skipped.join(', ')}.` : null,
+                  )
+                }}
+              />
+            ) : view === 'status' && saved.orderToken ? (
               <Status
                 api={api}
+                menu={menu}
+                session={saved.session}
                 token={saved.orderToken}
+                onSignIn={() => setView('account')}
+                onSignedOut={signedOut}
                 onNew={() => {
                   save({ orderToken: null })
                   setMenu(null)
@@ -212,6 +376,7 @@ export function Shop({
             ) : view === 'cart' ? (
               <Cart
                 menu={menu}
+                note={reorderNote}
                 cart={saved.cart}
                 onChange={(cart) => save({ cart })}
                 onCheckout={() => setView('details')}
@@ -221,6 +386,7 @@ export function Shop({
                 api={api}
                 menu={menu}
                 saved={saved}
+                onSignedOut={signedOut}
                 onContact={(contact) => save({ contact })}
                 onCart={(cart) => save({ cart })}
                 onPlaced={(order) => {
@@ -444,11 +610,13 @@ function ItemOptions({
 
 function Cart({
   menu,
+  note,
   cart,
   onChange,
   onCheckout,
 }: {
   menu: ShopMenu
+  note: string | null
   cart: CartLine[]
   onChange: (cart: CartLine[]) => void
   onCheckout: () => void
@@ -458,6 +626,7 @@ function Cart({
     return <p class="empty">Your order is empty. Pick something from the menu.</p>
   return (
     <>
+      {note && <p class="notice">{note}</p>}
       <ul class="lines">
         {cart.map((l) => (
           <li key={l.key}>
@@ -510,6 +679,7 @@ function Details({
   api,
   menu,
   saved,
+  onSignedOut,
   onContact,
   onCart,
   onPlaced,
@@ -518,6 +688,7 @@ function Details({
   api: ShopApi
   menu: ShopMenu
   saved: Saved
+  onSignedOut: () => void
   onContact: (contact: Saved['contact']) => void
   onCart: (cart: CartLine[]) => void
   onPlaced: (order: ShopOrder) => void
@@ -525,7 +696,26 @@ function Details({
 }) {
   const [contact, setContact] = useState(saved.contact)
   const [optIn, setOptIn] = useState(false)
-  const [pickup, setPickup] = useState<string>(menu.asap ? 'asap' : (menu.slots[0] ?? ''))
+  const firstSlot = menu.days[0]?.slots[0] ?? ''
+  const [pickup, setPickup] = useState<string>(menu.asap ? 'asap' : firstSlot)
+  const [day, setDay] = useState(menu.days[0]?.date ?? '')
+  const daySlots = menu.days.find((d) => d.date === day)?.slots ?? []
+  const onlyToday =
+    menu.days.length === 1 &&
+    menu.days[0]?.date === dateIn(new Date().toISOString(), menu.store.timezone)
+  // Signed in: the saved details fill in what's empty.
+  useEffect(() => {
+    if (!saved.session) return
+    api.me().then(
+      (me) =>
+        setContact((c) => ({
+          email: c.email || me.email,
+          name: c.name || (me.name ?? ''),
+          phone: c.phone || (me.phone ?? ''),
+        })),
+      (e: ShopError) => e.status === 401 && onSignedOut(),
+    )
+  }, [api, saved.session, onSignedOut])
   const [error, setError] = useState<ShopError | null>(null)
   const [placing, setPlacing] = useState(false)
   // One id per attempt, so a retried request answers the same order.
@@ -608,28 +798,47 @@ function Details({
             <span>As soon as possible (about {menu.prepMinutes} min after you pay)</span>
           </label>
         )}
-        {menu.slots.length > 0 && (
-          <label class="choice">
-            <input
-              type="radio"
-              name="pickup"
-              checked={pickup !== 'asap'}
-              onChange={() => setPickup(menu.slots[0] ?? '')}
-            />
-            <span>Later today</span>
+        {menu.days.length > 0 && (
+          <div class="choice later">
+            <label>
+              <input
+                type="radio"
+                name="pickup"
+                checked={pickup !== 'asap'}
+                onChange={() => setPickup(daySlots[0] ?? firstSlot)}
+              />
+              <span>{onlyToday ? 'Later today' : 'Later'}</span>
+            </label>
+            {!onlyToday && (
+              <select
+                aria-label="Pickup day"
+                value={day}
+                onChange={(e) => {
+                  const next = (e.target as HTMLSelectElement).value
+                  setDay(next)
+                  setPickup(menu.days.find((d) => d.date === next)?.slots[0] ?? '')
+                }}
+              >
+                {menu.days.map((d) => (
+                  <option key={d.date} value={d.date}>
+                    {dayLabel(d.date, tz)}
+                  </option>
+                ))}
+              </select>
+            )}
             <select
               aria-label="Pickup time"
               value={pickup === 'asap' ? '' : pickup}
               onChange={(e) => setPickup((e.target as HTMLSelectElement).value)}
             >
               {pickup === 'asap' && <option value="">Choose a time</option>}
-              {menu.slots.map((s) => (
+              {daySlots.map((s) => (
                 <option key={s} value={s}>
                   {timeIn(s, tz)}
                 </option>
               ))}
             </select>
-          </label>
+          </div>
         )}
       </fieldset>
       <label class="choice">
@@ -664,11 +873,21 @@ function Details({
         class="primary"
         disabled={!emailOk || !pickup || placing || saved.cart.length === 0}
       >
-        {placing ? 'Placing your order…' : 'Place order and pay'}
+        {placing ? 'Placing your order…' : 'Continue to payment'}
       </button>
-      <p class="muted">Your order is confirmed once it's paid.</p>
+      <p class="muted">Next, you can add {extras(menu)}. Your order is confirmed once it's paid.</p>
     </form>
   )
+}
+
+/** "a promo code, points or a tip": what the payment step offers. */
+function extras(menu: ShopMenu) {
+  const list = [
+    'a promo code',
+    ...(menu.loyalty ? ['points'] : []),
+    ...(menu.tipPercents.length > 0 ? ['a tip'] : []),
+  ]
+  return list.length === 1 ? list[0] : `${list.slice(0, -1).join(', ')} or ${list.at(-1)}`
 }
 
 const POLL: Partial<Record<ShopOrder['fulfillment'], number>> = {
@@ -677,10 +896,28 @@ const POLL: Partial<Record<ShopOrder['fulfillment'], number>> = {
   READY: 30_000,
 }
 
-function Status({ api, token, onNew }: { api: ShopApi; token: string; onNew: () => void }) {
+function Status({
+  api,
+  menu,
+  session,
+  token,
+  onSignIn,
+  onSignedOut,
+  onNew,
+}: {
+  api: ShopApi
+  menu: ShopMenu | null
+  session: Session | null
+  token: string
+  onSignIn: () => void
+  onSignedOut: () => void
+  onNew: () => void
+}) {
   const [order, setOrder] = useState<ShopOrder | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [paying, setPaying] = useState<string | null>(null)
+  /** The tip chosen, as a percentage; 0 for none. */
+  const [tipPercent, setTipPercent] = useState(0)
 
   const refresh = useCallback(
     () =>
@@ -708,7 +945,7 @@ function Status({ api, token, onNew }: { api: ShopApi; token: string; onNew: () 
     const tab = window.open('', '_blank')
     setPaying(provider)
     try {
-      const r = await api.pay(token, provider)
+      const r = await api.pay(token, provider, tipMinor)
       setOrder(r.order)
       if (r.checkoutUrl) {
         const url = `${r.checkoutUrl}#order=${token}`
@@ -748,20 +985,23 @@ function Status({ api, token, onNew }: { api: ShopApi; token: string; onNew: () 
   const tz = order.store.timezone
   const cur = order.currency
   const done = order.fulfillment === 'PICKED_UP' || order.fulfillment === 'CANCELED'
+  const awaiting = order.fulfillment === 'AWAITING_PAYMENT'
+  const tipMinor =
+    awaiting && order.tipPercents.includes(tipPercent) ? tipFor(order.totalMinor, tipPercent) : 0
   return (
     <div class="status">
       <p class="muted">Order {order.number}</p>
       <h2>{headline}</h2>
       {order.fulfillment === 'AWAITING_PAYMENT' && (
         <p>
-          Pay by {timeIn(order.paymentDueAt, tz)}, or it will be canceled. We also emailed you the
+          Pay by {whenIn(order.paymentDueAt, tz)}, or it will be canceled. We also emailed you the
           link.
         </p>
       )}
       {(order.fulfillment === 'AWAITING_PAYMENT' || order.fulfillment === 'PAID') && (
         <p class="muted">
           {order.pickupAt
-            ? `Pickup at ${timeIn(order.pickupAt, tz)}`
+            ? `Pickup ${dateIn(order.pickupAt, tz) === dateIn(new Date().toISOString(), tz) ? 'at ' : ''}${whenIn(order.pickupAt, tz)}`
             : 'Pickup as soon as it’s ready'}
         </p>
       )}
@@ -772,7 +1012,35 @@ function Status({ api, token, onNew }: { api: ShopApi; token: string; onNew: () 
           {order.paidAt ? 'Your payment is being refunded.' : "You weren't charged."}
         </p>
       )}
-      {order.fulfillment === 'AWAITING_PAYMENT' && (
+      {awaiting && (
+        <Extras
+          api={api}
+          menu={menu}
+          session={session}
+          order={order}
+          onOrder={setOrder}
+          onSignIn={onSignIn}
+          onSignedOut={onSignedOut}
+        />
+      )}
+      {awaiting && order.tipPercents.length > 0 && order.balanceDueMinor > 0 && (
+        <fieldset class="tips">
+          <legend>Add a tip</legend>
+          <div class="chips">
+            {[0, ...order.tipPercents].map((p) => (
+              <button
+                key={p}
+                type="button"
+                aria-pressed={tipPercent === p}
+                onClick={() => setTipPercent(p)}
+              >
+                {p === 0 ? 'No tip' : `${p}% · ${money(tipFor(order.totalMinor, p), cur)}`}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+      )}
+      {awaiting && (
         <div class="pay">
           {order.checkoutUrl && (
             <a
@@ -796,7 +1064,7 @@ function Status({ api, token, onNew }: { api: ShopApi; token: string; onNew: () 
                 ? 'Opening…'
                 : order.checkoutUrl
                   ? `Start over with ${p.label}`
-                  : `Pay ${money(order.balanceDueMinor, cur)} with ${p.label}`}
+                  : `Pay ${money(order.balanceDueMinor + tipMinor, cur)} with ${p.label}`}
             </button>
           ))}
           {order.payments[0]?.hint && <p class="muted">{order.payments[0].hint}</p>}
@@ -817,15 +1085,337 @@ function Status({ api, token, onNew }: { api: ShopApi; token: string; onNew: () 
           </li>
         ))}
       </ul>
+      {order.discounts.map((d) => (
+        <p key={d.id} class="total discount">
+          <span>{d.kind === 'points' ? 'Points' : d.code ? `Code ${d.code}` : d.label}</span>
+          <span>−{money(d.amountMinor, cur)}</span>
+        </p>
+      ))}
       <p class="total">
         <span>Total</span>
         <span>{money(order.totalMinor, cur)}</span>
       </p>
+      {order.tipMinor > 0 && (
+        <p class="total discount">
+          <span>Tip</span>
+          <span>{money(order.tipMinor, cur)}</span>
+        </p>
+      )}
       {done && (
         <button type="button" class="primary" onClick={onNew}>
           Start a new order
         </button>
       )}
+    </div>
+  )
+}
+
+/** Codes and points on an order waiting for payment. */
+function Extras({
+  api,
+  menu,
+  session,
+  order,
+  onOrder,
+  onSignIn,
+  onSignedOut,
+}: {
+  api: ShopApi
+  menu: ShopMenu | null
+  session: Session | null
+  order: ShopOrder
+  onOrder: (order: ShopOrder) => void
+  onSignIn: () => void
+  onSignedOut: () => void
+}) {
+  const [code, setCode] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [me, setMe] = useState<ShopCustomer | null>(null)
+  const cur = order.currency
+  const removable = order.discounts.filter((d) => d.kind !== 'promotion')
+  const pointsOn = !!menu?.loyalty
+  const hasPoints = order.discounts.some((d) => d.kind === 'points')
+
+  // The balance again after points are spent or given back.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: discountMinor is the refetch trigger
+  useEffect(() => {
+    if (!session || !pointsOn) return
+    api.me().then(setMe, (e: ShopError) => e.status === 401 && onSignedOut())
+  }, [api, session, pointsOn, order.discountMinor, onSignedOut])
+
+  const run = async (action: () => Promise<ShopOrder>) => {
+    setBusy(true)
+    setError(null)
+    try {
+      onOrder(await action())
+      return true
+    } catch (e) {
+      setError((e as Error).message)
+      if ((e as ShopError).status === 401) onSignedOut()
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const worth =
+    me?.points && menu?.loyalty ? pointsWorth(me.points, menu.loyalty.redemptionRate, cur) : 0
+  const usable = Math.min(worth, order.balanceDueMinor)
+
+  return (
+    <div class="extras">
+      {removable.length > 0 && (
+        <ul class="applied">
+          {removable.map((d) => (
+            <li key={d.id}>
+              <span>
+                {d.kind === 'points' ? 'Points' : `Code ${d.code}`} · −{money(d.amountMinor, cur)}
+              </span>
+              <button
+                type="button"
+                class="link"
+                disabled={busy}
+                onClick={() => run(() => api.removeDiscount(order.statusToken, d.id))}
+              >
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form
+        class="code"
+        onSubmit={async (e) => {
+          e.preventDefault()
+          if (!code.trim()) return
+          if (await run(() => api.code(order.statusToken, code.trim()))) setCode('')
+        }}
+      >
+        <input
+          aria-label="Promo code"
+          placeholder="Promo code"
+          autoCapitalize="characters"
+          value={code}
+          onInput={(e) => setCode((e.target as HTMLInputElement).value)}
+        />
+        <button type="submit" class="secondary" disabled={busy || !code.trim()}>
+          Apply
+        </button>
+      </form>
+      {pointsOn &&
+        !hasPoints &&
+        (session ? (
+          me &&
+          (usable > 0 ? (
+            <button
+              type="button"
+              class="secondary"
+              disabled={busy}
+              onClick={() => run(() => api.points(order.statusToken, usable))}
+            >
+              Use {me.points} points · −{money(usable, cur)}
+            </button>
+          ) : (
+            <p class="muted">You have {me.points ?? 0} points. Not enough to use yet.</p>
+          ))
+        ) : (
+          <button type="button" class="link" onClick={onSignIn}>
+            Sign in to use your points
+          </button>
+        ))}
+      {error && <p class="error">{error}</p>}
+    </div>
+  )
+}
+
+const PAST_STATE: Record<ShopPastOrder['fulfillment'], string> = {
+  AWAITING_PAYMENT: 'Waiting for payment',
+  PAID: 'Paid',
+  READY: 'Ready for pickup',
+  PICKED_UP: 'Picked up',
+  CANCELED: 'Canceled',
+}
+
+/** Signing in with an emailed code; then their points, orders and "Order again". */
+function Account({
+  api,
+  menu,
+  session,
+  linkError,
+  onSession,
+  onSignedOut,
+  onReorder,
+}: {
+  api: ShopApi
+  menu: ShopMenu | null
+  session: Session | null
+  linkError: string | null
+  onSession: (session: Session) => void
+  onSignedOut: () => void
+  onReorder: (lines: Omit<CartLine, 'key'>[], skipped: string[]) => void
+}) {
+  const [email, setEmail] = useState('')
+  const [code, setCode] = useState('')
+  const [sentTo, setSentTo] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(linkError)
+  const [me, setMe] = useState<ShopCustomer | null>(null)
+  const [orders, setOrders] = useState<ShopPastOrder[] | null>(null)
+  useEffect(() => setError(linkError), [linkError])
+
+  useEffect(() => {
+    if (!session) return
+    Promise.all([api.me(), api.myOrders()]).then(
+      ([m, o]) => {
+        setMe(m)
+        setOrders(o.orders)
+      },
+      (e: ShopError) => (e.status === 401 ? onSignedOut() : setError(e.message)),
+    )
+  }, [api, session, onSignedOut])
+
+  const attempt = async (action: () => Promise<void>) => {
+    setBusy(true)
+    setError(null)
+    try {
+      await action()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!session) {
+    return sentTo ? (
+      <form
+        class="details"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void attempt(async () => {
+            const s = await api.verify(sentTo, code.trim())
+            onSession({ token: s.token, email: s.customer.email })
+          })
+        }}
+      >
+        <h2>Check your email</h2>
+        <p>We sent a 6-digit code to {sentTo}. It works for 10 minutes.</p>
+        <label class="field">
+          <span>Code</span>
+          <input
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            maxLength={6}
+            value={code}
+            onInput={(e) => setCode((e.target as HTMLInputElement).value.replace(/\D/g, ''))}
+          />
+        </label>
+        {error && <p class="error">{error}</p>}
+        <button type="submit" class="primary" disabled={busy || code.length !== 6}>
+          {busy ? 'Signing in…' : 'Sign in'}
+        </button>
+        <button type="button" class="link" onClick={() => setSentTo(null)}>
+          Use another email
+        </button>
+      </form>
+    ) : (
+      <form
+        class="details"
+        onSubmit={(e) => {
+          e.preventDefault()
+          const to = email.trim()
+          void attempt(async () => {
+            await api.signIn(to)
+            setSentTo(to)
+          })
+        }}
+      >
+        <h2>Sign in</h2>
+        <p class="muted">
+          See your orders, order again in a tap{menu?.loyalty ? ', and use your points' : ''}. We'll
+          email you a code; no password.
+        </p>
+        <label class="field">
+          <span>Email</span>
+          <input
+            type="email"
+            required
+            autoComplete="email"
+            value={email}
+            onInput={(e) => setEmail((e.target as HTMLInputElement).value)}
+          />
+        </label>
+        {error && <p class="error">{error}</p>}
+        <button type="submit" class="primary" disabled={busy || !email.includes('@')}>
+          {busy ? 'Sending…' : 'Email me a code'}
+        </button>
+      </form>
+    )
+  }
+
+  return (
+    <div class="account">
+      <p class="muted">Signed in as {session.email}</p>
+      {me && me.points !== null && (
+        <p>
+          <strong>{me.points} points</strong>
+          {menu?.loyalty && me.points > 0
+            ? ` · worth ${money(pointsWorth(me.points, menu.loyalty.redemptionRate, menu.store.currency), menu.store.currency)}`
+            : ''}
+        </p>
+      )}
+      <h2>Your orders</h2>
+      {error && <p class="error">{error}</p>}
+      {!orders ? (
+        <p class="empty">Loading…</p>
+      ) : orders.length === 0 ? (
+        <p class="muted">No orders yet.</p>
+      ) : (
+        <ul class="lines past">
+          {orders.map((o) => (
+            <li key={o.statusToken}>
+              <span class="text">
+                <span class="name">
+                  Order {o.number} · {money(o.totalMinor, o.currency)}
+                </span>
+                <span class="muted">{PAST_STATE[o.fulfillment]}</span>
+                <span class="muted">
+                  {new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(
+                    new Date(o.placedAt),
+                  )}{' '}
+                  · {o.lines.map((l) => `${l.quantity} × ${l.name}`).join(', ')}
+                </span>
+              </span>
+              {menu?.accepting && o.lines.length > 0 && (
+                <button
+                  type="button"
+                  class="secondary"
+                  onClick={() => {
+                    const { lines, skipped } = reorderLines(menu, o.lines)
+                    onReorder(lines, skipped)
+                  }}
+                >
+                  Order again
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <button
+        type="button"
+        class="link"
+        disabled={busy}
+        onClick={() =>
+          void attempt(async () => {
+            await api.signOut().catch(() => null)
+            onSignedOut()
+          })
+        }
+      >
+        Sign out
+      </button>
     </div>
   )
 }

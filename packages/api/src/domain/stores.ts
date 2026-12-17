@@ -29,6 +29,8 @@ const storeSelect = {
   onlineHours: true,
   onlinePrepMinutes: true,
   onlineSlotMinutes: true,
+  onlineDaysAhead: true,
+  onlineTipPercents: true,
   archivedAt: true,
   createdAt: true,
   updatedAt: true,

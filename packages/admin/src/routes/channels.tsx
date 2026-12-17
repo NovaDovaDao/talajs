@@ -1,4 +1,4 @@
-import type { Channel, Item, Store } from '@talajs/contracts'
+import type { Channel, Item, SalesReport, Store } from '@talajs/contracts'
 import { Button } from '@talajs/ui/components/button'
 import { Checkbox } from '@talajs/ui/components/checkbox'
 import { Field, FieldDescription, FieldLabel } from '@talajs/ui/components/field'
@@ -27,7 +27,8 @@ import { Confirm } from '@/components/confirm'
 import { FormDialog } from '@/components/form-dialog'
 import { PageBody, PageHeader } from '@/components/page'
 import { EmptyState, ErrorState, Loading } from '@/components/states'
-import { useAction, useAll } from '@/lib/queries'
+import { money } from '@/lib/format'
+import { useAction, useAll, useResource } from '@/lib/queries'
 import { useApp, useTenant } from '@/lib/session'
 
 const copy = (text: string, what: string) =>
@@ -46,9 +47,32 @@ function ChannelDialog({
   const [allItems, setAllItems] = useState(false)
   const [chosen, setChosen] = useState<Set<string>>(new Set())
   const [filter, setFilter] = useState('')
+  const [displayName, setDisplayName] = useState('')
+  const [siteUrl, setSiteUrl] = useState('')
+  const [logoUrl, setLogoUrl] = useState('')
+  const [accent, setAccent] = useState('')
+  const [accentText, setAccentText] = useState('')
+  const urlOk = (value: string, https: boolean) =>
+    value.trim() === '' || (https ? /^https:\/\/\S+$/ : /^https?:\/\/\S+$/).test(value.trim())
+  const colorOk = (value: string) => value === '' || /^#[0-9a-fA-F]{6}$/.test(value)
+  const brandingOk =
+    urlOk(siteUrl, false) && urlOk(logoUrl, true) && colorOk(accent) && colorOk(accentText)
   const save = useAction(
     (_: void, { api, tenant }) => {
-      const body = { name: name.trim(), allItems, itemIds: [...chosen] }
+      const theme = {
+        ...channel?.theme,
+        accent: accent || undefined,
+        accentText: accentText || undefined,
+      }
+      const body = {
+        name: name.trim(),
+        allItems,
+        itemIds: [...chosen],
+        displayName: displayName.trim() || null,
+        siteUrl: siteUrl.trim() || null,
+        logoUrl: logoUrl.trim() || null,
+        theme: Object.fromEntries(Object.entries(theme).filter(([, v]) => v !== undefined)),
+      }
       return channel
         ? api.patch(tenant.path(`/channels/${channel.id}`), body)
         : api.post(tenant.path('/channels'), body)
@@ -75,9 +99,14 @@ function ChannelDialog({
         setAllItems(channel?.allItems ?? false)
         setChosen(new Set(channel?.itemIds ?? []))
         setFilter('')
+        setDisplayName(channel?.displayName ?? '')
+        setSiteUrl(channel?.siteUrl ?? '')
+        setLogoUrl(channel?.logoUrl ?? '')
+        setAccent(channel?.theme.accent ?? '')
+        setAccentText(channel?.theme.accentText ?? '')
       }}
       pending={save.isPending}
-      disabled={name.trim() === '' || (!allItems && chosen.size === 0)}
+      disabled={name.trim() === '' || (!allItems && chosen.size === 0) || !brandingOk}
       onSubmit={async () =>
         await save
           .mutateAsync()
@@ -119,7 +148,104 @@ function ChannelDialog({
           <FieldDescription>Items off at a store aren't offered there either.</FieldDescription>
         </Field>
       )}
+      <fieldset className="flex flex-col gap-4 border-t pt-4">
+        <legend className="pr-2 text-sm font-medium">What customers see</legend>
+        <Field>
+          <FieldLabel htmlFor="channel-display">Shop name</FieldLabel>
+          <Input
+            id="channel-display"
+            value={displayName}
+            placeholder="Your business's name"
+            onChange={(e) => setDisplayName(e.target.value)}
+          />
+        </Field>
+        <Field data-invalid={!urlOk(siteUrl, false) || undefined}>
+          <FieldLabel htmlFor="channel-site">Website</FieldLabel>
+          <Input
+            id="channel-site"
+            value={siteUrl}
+            placeholder="https://partner.example/cafe"
+            onChange={(e) => setSiteUrl(e.target.value)}
+          />
+          <FieldDescription>
+            Where the shop is embedded. Sign-in emails link back to it.
+          </FieldDescription>
+        </Field>
+        <Field data-invalid={!urlOk(logoUrl, true) || undefined}>
+          <FieldLabel htmlFor="channel-logo">Logo address</FieldLabel>
+          <Input
+            id="channel-logo"
+            value={logoUrl}
+            placeholder="https://partner.example/logo.png"
+            onChange={(e) => setLogoUrl(e.target.value)}
+          />
+          <FieldDescription>A square picture, at an https:// address.</FieldDescription>
+        </Field>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <ColorField
+            id="channel-accent"
+            label="Button color"
+            value={accent}
+            onChange={setAccent}
+          />
+          <ColorField
+            id="channel-accent-text"
+            label="Text on buttons"
+            value={accentText}
+            onChange={setAccentText}
+          />
+        </div>
+        <div className="flex items-center gap-3 text-sm text-muted-foreground">
+          <span
+            aria-hidden="true"
+            className="flex size-12 items-center justify-center overflow-hidden rounded-full shadow"
+            style={{ background: accent || '#1f2937', color: accentText || '#ffffff' }}
+          >
+            {logoUrl && urlOk(logoUrl, true) ? (
+              <img src={logoUrl} alt="" className="size-full object-cover" />
+            ) : (
+              <ShoppingBag className="size-5" />
+            )}
+          </span>
+          The shopping bag on the website.
+        </div>
+      </fieldset>
     </FormDialog>
+  )
+}
+
+function ColorField({
+  id,
+  label,
+  value,
+  onChange,
+}: {
+  id: string
+  label: string
+  value: string
+  onChange: (value: string) => void
+}) {
+  const ok = value === '' || /^#[0-9a-fA-F]{6}$/.test(value)
+  return (
+    <Field data-invalid={!ok || undefined}>
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <div className="flex gap-2">
+        <input
+          type="color"
+          aria-label={`${label}, picker`}
+          className="h-9 w-10 shrink-0 cursor-pointer rounded-md border bg-transparent p-1"
+          value={ok && value ? value : '#1f2937'}
+          onChange={(e) => onChange(e.target.value)}
+        />
+        <Input
+          id={id}
+          value={value}
+          placeholder="Default"
+          aria-invalid={!ok || undefined}
+          onChange={(e) => onChange(e.target.value.trim())}
+        />
+      </div>
+    </Field>
   )
 }
 
@@ -292,7 +418,80 @@ export function Channels() {
             </TableBody>
           </Table>
         )}
+        {canEdit && channels.data && channels.data.length > 0 && stores.data && (
+          <ChannelSales stores={stores.data.filter((s) => !s.archivedAt)} />
+        )}
       </PageBody>
     </>
+  )
+}
+
+/** Sales by channel over the last 30 days, at one store. */
+function ChannelSales({ stores }: { stores: Store[] }) {
+  const [storeId, setStoreId] = useState(stores[0]?.id ?? '')
+  const store = stores.find((s) => s.id === storeId)
+  const day = (offset: number) =>
+    new Intl.DateTimeFormat('en-CA', { timeZone: store?.timezone ?? 'UTC' }).format(
+      new Date(Date.now() - offset * 86_400_000),
+    )
+  const report = useResource<SalesReport>(store ? '/reports/sales' : null, {
+    storeId,
+    from: day(29),
+    to: day(0),
+    groupBy: 'channel',
+  })
+  return (
+    <section className="mt-8 flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <h2 className="text-lg font-semibold">Sales by channel</h2>
+        <span className="text-sm text-muted-foreground">Last 30 days, completed orders</span>
+        {stores.length > 1 && (
+          <Select value={storeId} onValueChange={setStoreId}>
+            <SelectTrigger className="ml-auto w-48" aria-label="Store">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {stores.map((s) => (
+                <SelectItem key={s.id} value={s.id}>
+                  {s.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+      </div>
+      {report.isPending ? (
+        <Loading />
+      ) : report.error ? (
+        <ErrorState error={report.error} retry={() => report.refetch()} />
+      ) : report.data.rows.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No sales yet.</p>
+      ) : (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Sold on</TableHead>
+              <TableHead className="text-right">Orders</TableHead>
+              <TableHead className="text-right">Tips</TableHead>
+              <TableHead className="text-right">Sales</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {report.data.rows.map((r) => (
+              <TableRow key={r.key}>
+                <TableCell className="font-medium">{r.label}</TableCell>
+                <TableCell className="text-right tabular-nums">{r.orders ?? 0}</TableCell>
+                <TableCell className="text-right tabular-nums">
+                  {money(r.tipMinor ?? 0, report.data.currency)}
+                </TableCell>
+                <TableCell className="text-right tabular-nums">
+                  {money(r.amountMinor, report.data.currency)}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+    </section>
   )
 }

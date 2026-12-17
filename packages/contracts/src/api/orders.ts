@@ -478,6 +478,8 @@ export const OrderFilter = z.object({
     .transform((s) => s.split(',').filter(Boolean))
     .pipe(z.array(OrderFulfillment).min(1))
     .optional(),
+  /** Placed on this online channel, or `none` for sales in the store. */
+  channelId: z.union([Id, z.literal('none')]).optional(),
   customerId: Id.optional(),
   /** Who sold it. */
   staffProfileId: Id.optional(),
@@ -516,6 +518,8 @@ export const OrderListItem = z
     staffName: z.string().nullable(),
     customerName: z.string().nullable(),
     customerEmail: z.string().nullable(),
+    /** The online channel it was placed on. */
+    channelName: z.string().nullable(),
     /** How it was paid, e.g. ["Cash", "Card"]. */
     paymentLabels: z.array(z.string()),
     /** Its current tax document. */

@@ -127,6 +127,36 @@ export async function salesReport(ctx: TenantContext, q: SalesReportQuery): Prom
         amountMinor: r.amountMinor,
       }))
       .sort((a, b) => b.amountMinor - a.amountMinor || a.label.localeCompare(b.label))
+  } else if (q.groupBy === 'channel') {
+    const raw = await db.$queryRaw<
+      {
+        id: string | null
+        name: string | null
+        orders: number
+        amountMinor: number
+        tipMinor: number
+      }[]
+    >`
+      SELECT o.channel_id::text AS id, min(c.name) AS name,
+             count(*)::int AS orders,
+             sum(o.total_minor)::int AS "amountMinor",
+             sum(o.tip_minor)::int AS "tipMinor"
+      FROM tala."order" o
+      LEFT JOIN tala.channel c ON c.tenant_id = o.tenant_id AND c.id = o.channel_id
+      WHERE o.tenant_id = ${p.tenantId}::uuid AND o.store_id = ${p.storeId}::uuid
+        AND o.status = 'COMPLETED'
+        AND o.completed_at >= (${p.lo}::timestamp AT TIME ZONE ${p.tz})
+        AND o.completed_at < ((${p.hi}::date + 1)::timestamp AT TIME ZONE ${p.tz})
+      GROUP BY 1`
+    rows = raw
+      .map((r) => ({
+        key: r.id ? `channel:${r.id}` : 'store',
+        label: r.id ? (r.name ?? 'Online') : 'In store',
+        orders: r.orders,
+        amountMinor: r.amountMinor,
+        tipMinor: r.tipMinor,
+      }))
+      .sort((a, b) => b.amountMinor - a.amountMinor || a.label.localeCompare(b.label))
   } else {
     // One row per way of paying: cash, each payment type (the card terminal, a transfer), each
     // payment module (Wompi, USDC), and anything else taken outside Tala, by method.

@@ -1,4 +1,10 @@
-import type { KitchenQuery, KitchenTicket, KitchenTickets, MarkPrepared } from '@talajs/contracts'
+import {
+  type KitchenQuery,
+  type KitchenTicket,
+  type KitchenTickets,
+  localClock,
+  type MarkPrepared,
+} from '@talajs/contracts'
 import type { Prisma } from '@talajs/db'
 import { HttpError, notFound } from '../errors.js'
 import type { TenantContext } from '../types.js'
@@ -74,22 +80,43 @@ export async function kitchenTickets(ctx: TenantContext, q: KitchenQuery): Promi
   assertStoreAccess(ctx, q.storeId)
   const store = await ctx.db.store.findUnique({
     where: { id: q.storeId },
-    select: { kitchenSince: true },
+    select: { kitchenSince: true, timezone: true },
   })
   if (!store) throw notFound('Store')
   if (!store.kitchenSince) return { enabled: false, tickets: [], done: [] }
   const window = new Date(Date.now() - q.sinceHours * 3_600_000)
   const since = store.kitchenSince > window ? store.kitchenSince : window
+  // Online orders for a later day show from the start of that day (docs/design/online-ordering-2.md).
+  const { minutes } = localClock(new Date(), store.timezone)
+  const dayStart = new Date(Math.floor(Date.now() / 60_000) * 60_000 - minutes * 60_000)
+  const dayEnd = new Date(dayStart.getTime() + 24 * 3_600_000)
   const lines = await ctx.db.orderLine.findMany({
     where: {
-      addedAt: { gte: since },
       voidedAt: null,
-      order: {
-        storeId: q.storeId,
-        status: { in: ['OPEN', 'COMPLETED'] },
-        // Online orders go to the kitchen once paid.
-        OR: [{ fulfillment: null }, { fulfillment: { notIn: ['AWAITING_PAYMENT', 'CANCELED'] } }],
-      },
+      OR: [
+        {
+          addedAt: { gte: since },
+          order: {
+            // Online orders go to the kitchen once paid.
+            OR: [
+              { fulfillment: null },
+              {
+                fulfillment: { notIn: ['AWAITING_PAYMENT', 'CANCELED'] },
+                OR: [{ pickupAt: null }, { pickupAt: { lt: dayEnd } }],
+              },
+            ],
+          },
+        },
+        // Paid earlier for today: the lines were added before the window.
+        {
+          addedAt: { gte: store.kitchenSince },
+          order: {
+            fulfillment: { in: ['PAID', 'READY'] },
+            pickupAt: { gte: dayStart, lt: dayEnd },
+          },
+        },
+      ],
+      order: { storeId: q.storeId, status: { in: ['OPEN', 'COMPLETED'] } },
     },
     select: { ...lineSelect, order: { select: orderSelect } },
   })
@@ -106,7 +133,8 @@ export async function kitchenTickets(ctx: TenantContext, q: KitchenQuery): Promi
   for (const { order, lines } of byOrder.values()) {
     const open = lines.filter((l) => !l.preparedAt)
     if (open.length > 0) {
-      const at = Math.min(...open.map((l) => l.addedAt.getTime()))
+      // An order placed days ahead queues from the start of its day.
+      const at = Math.max(Math.min(...open.map((l) => l.addedAt.getTime())), dayStart.getTime())
       // Lines made in an earlier round aren't part of this one.
       const round = lines.filter((l) => !l.preparedAt || l.preparedAt.getTime() >= at)
       waiting.push({ at, ticket: toTicket(order, round) })

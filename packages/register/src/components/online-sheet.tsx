@@ -14,6 +14,22 @@ export const ONLINE_POLL_MS = 15_000
 
 const time = (iso: string) =>
   new Intl.DateTimeFormat(undefined, { timeStyle: 'short' }).format(new Date(iso))
+const dayAndTime = (iso: string) =>
+  new Intl.DateTimeFormat(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(new Date(iso))
+
+/** Picked up on a later day than today (docs/design/online-ordering-2.md §4). */
+export function isUpcoming(order: Order, now = new Date()) {
+  if (!order.pickupAt) return false
+  const end = new Date(now)
+  end.setHours(24, 0, 0, 0)
+  return Date.parse(order.pickupAt) >= end.getTime()
+}
 
 /** As soon as possible first (oldest payment first), then by pickup time. */
 function byPickup(a: Order, b: Order) {
@@ -62,7 +78,7 @@ export function OnlineButton({ data, online }: { data: RegisterData; online: Reg
     refetchInterval: ONLINE_POLL_MS,
     refetchIntervalInBackground: true,
   })
-  const waiting = (orders.data ?? []).filter((o) => o.fulfillment === 'PAID')
+  const waiting = (orders.data ?? []).filter((o) => o.fulfillment === 'PAID' && !isUpcoming(o))
   const seen = useRef<Set<string> | null>(null)
   useEffect(() => {
     if (!orders.data) return
@@ -143,6 +159,77 @@ function OnlineSheet({
     }
   }
 
+  const sorted = [...(orders ?? [])].sort(byPickup)
+  const today = sorted.filter((o) => !isUpcoming(o))
+  const upcoming = sorted.filter((o) => isUpcoming(o))
+  const row = (o: Order) => {
+    const later = isUpcoming(o)
+    return (
+      <li key={o.id} className="flex flex-col gap-2 py-3" data-testid="online-order">
+        <div className="flex items-baseline gap-2">
+          <span className="font-medium">
+            Order {o.number}
+            {o.contactName ? ` · ${o.contactName}` : ''}
+          </span>
+          <Badge variant={o.fulfillment === 'READY' ? 'secondary' : 'default'}>
+            {o.fulfillment === 'READY' ? 'Ready' : 'To make'}
+          </Badge>
+          <span className="ml-auto text-sm text-muted-foreground">
+            {o.pickupAt
+              ? `Pickup ${later ? dayAndTime(o.pickupAt) : time(o.pickupAt)}`
+              : 'As soon as possible'}
+          </span>
+        </div>
+        <ul className="text-sm">
+          {o.lines
+            .filter((l) => l.voidedAt === null)
+            .map((l) => (
+              <li key={l.id}>
+                {l.quantity} × {l.itemName}
+                {l.variantName && l.variantName !== l.itemName ? ` ${l.variantName}` : ''}
+                {l.modifiers.length > 0 && (
+                  <span className="text-muted-foreground">
+                    {' '}
+                    ({l.modifiers.map((m) => m.name).join(', ')})
+                  </span>
+                )}
+                {l.note && <span className="block text-muted-foreground">“{l.note}”</span>}
+              </li>
+            ))}
+        </ul>
+        <div className="flex flex-wrap gap-2">
+          {o.fulfillment === 'PAID' && !later && (
+            <Button
+              className="h-11"
+              disabled={busy === o.id}
+              onClick={() => run(o, () => online.ready(o), `Order ${o.number} is ready`)}
+            >
+              Ready
+            </Button>
+          )}
+          {!later && (
+            <Button
+              variant={o.fulfillment === 'READY' ? 'default' : 'outline'}
+              className="h-11"
+              disabled={busy === o.id}
+              onClick={() => run(o, () => online.pickedUp(o), `Order ${o.number} picked up`)}
+            >
+              Picked up
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            className="h-11 text-destructive"
+            disabled={busy === o.id}
+            onClick={() => setCanceling(o)}
+          >
+            Cancel and refund
+          </Button>
+        </div>
+      </li>
+    )
+  }
+
   return (
     <Panel onOpenChange={(open) => !open && onClose()} title="Online orders">
       {loading ? (
@@ -155,68 +242,22 @@ function OnlineSheet({
           <p>No online orders to make. Paid ones show up here.</p>
         </div>
       ) : (
-        <ul className="flex flex-col divide-y">
-          {[...orders].sort(byPickup).map((o) => (
-            <li key={o.id} className="flex flex-col gap-2 py-3" data-testid="online-order">
-              <div className="flex items-baseline gap-2">
-                <span className="font-medium">
-                  Order {o.number}
-                  {o.contactName ? ` · ${o.contactName}` : ''}
-                </span>
-                <Badge variant={o.fulfillment === 'READY' ? 'secondary' : 'default'}>
-                  {o.fulfillment === 'READY' ? 'Ready' : 'To make'}
-                </Badge>
-                <span className="ml-auto text-sm text-muted-foreground">
-                  {o.pickupAt ? `Pickup ${time(o.pickupAt)}` : 'As soon as possible'}
-                </span>
-              </div>
-              <ul className="text-sm">
-                {o.lines
-                  .filter((l) => l.voidedAt === null)
-                  .map((l) => (
-                    <li key={l.id}>
-                      {l.quantity} × {l.itemName}
-                      {l.variantName && l.variantName !== l.itemName ? ` ${l.variantName}` : ''}
-                      {l.modifiers.length > 0 && (
-                        <span className="text-muted-foreground">
-                          {' '}
-                          ({l.modifiers.map((m) => m.name).join(', ')})
-                        </span>
-                      )}
-                      {l.note && <span className="block text-muted-foreground">“{l.note}”</span>}
-                    </li>
-                  ))}
-              </ul>
-              <div className="flex flex-wrap gap-2">
-                {o.fulfillment === 'PAID' && (
-                  <Button
-                    className="h-11"
-                    disabled={busy === o.id}
-                    onClick={() => run(o, () => online.ready(o), `Order ${o.number} is ready`)}
-                  >
-                    Ready
-                  </Button>
-                )}
-                <Button
-                  variant={o.fulfillment === 'READY' ? 'default' : 'outline'}
-                  className="h-11"
-                  disabled={busy === o.id}
-                  onClick={() => run(o, () => online.pickedUp(o), `Order ${o.number} picked up`)}
-                >
-                  Picked up
-                </Button>
-                <Button
-                  variant="ghost"
-                  className="h-11 text-destructive"
-                  disabled={busy === o.id}
-                  onClick={() => setCanceling(o)}
-                >
-                  Cancel and refund
-                </Button>
-              </div>
-            </li>
-          ))}
-        </ul>
+        <>
+          {today.length > 0 ? (
+            <ul className="flex flex-col divide-y">{today.map(row)}</ul>
+          ) : (
+            <p className="py-4 text-center text-muted-foreground">Nothing to make today.</p>
+          )}
+          {upcoming.length > 0 && (
+            <section className="mt-4 flex flex-col gap-1">
+              <h3 className="font-medium">Upcoming</h3>
+              <p className="text-sm text-muted-foreground">
+                Paid for a later day. They show in the kitchen on their day.
+              </p>
+              <ul className="flex flex-col divide-y">{upcoming.map(row)}</ul>
+            </section>
+          )}
+        </>
       )}
       {canceling && (
         <CancelOnline

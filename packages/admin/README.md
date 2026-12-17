@@ -77,7 +77,10 @@ Then paste the snippet from the channel's **Embed** button into the website:
 ```
 
 - The menu, cart, checkout (email first, then pickup time) and the order's status, in a shadow root, so the site's CSS doesn't reach it. The cart and the last order survive a reload.
-- Theme it with custom properties on the element: `--tala-accent`, `--tala-accent-text`, `--tala-surface`, `--tala-text`, `--tala-font`, `--tala-radius`.
+- Theme it with custom properties on the element: `--tala-accent`, `--tala-accent-text`, `--tala-surface`, `--tala-text`, `--tala-font`, `--tala-radius`. Without them, the channel's own colors, logo and name (set in the admin) apply.
+- Pickup as soon as possible, later today, or on a later day when the store takes orders ahead.
+- After placing the order: a promo code, points (signed in) and a tip, then the ways to pay.
+- With `shopAccounts` on the API, a person icon signs customers in with a code by email. They see their points and past orders, with **Order again**. A sign-in link opens the website with `#tala-sign-in=…`, and the widget signs in from it.
 - The bag jiggles once after the page loads and every few seconds while the cart has something, except for people who ask for reduced motion.
 - Payment opens the checkout page in a new tab. The order's status page, linked from its emails, is part of the checkout page at `/pay/order/<token>`.
 

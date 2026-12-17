@@ -125,6 +125,13 @@ Sell some items online, paid before they're made and picked up at the counter (d
 - **Paid** means the order's successful payments cover the total, however they came. Then it shows on the register and the kitchen screen, and staff use `POST /orders/{id}/ready`, `/picked-up` (completes it) and `/cancel-online` (refunds through the payment module and emails the reason).
 - **Unpaid orders** are canceled by `sweepOnlineOrders(db, { payments, encryptionKey })` from a Cron Trigger, and when their status page is opened after the due time. Their stock goes back.
 
+Release 2 (design: [`docs/design/online-ordering-2.md`](../../docs/design/online-ordering-2.md)):
+
+- **Partner channels:** a channel has `displayName`, `theme` (`accent`, `accentText`, `surface`, `text`, `radius`), `logoUrl` (https) and `siteUrl`, served with the menu as `channel`. Partners get the shop API alone at `/v1/shop/openapi.json`; the guide is [`docs/shop-api.md`](../../docs/shop-api.md). Orders filter by `channelId` (or `none` for sales in the store), and `GET /reports/sales?groupBy=channel` reports sales per channel.
+- **Other days:** `onlineDaysAhead` (0 to 14) offers pickup on later days within the hours. The menu's `days` lists each day's times. An order for a later day is paid within 24 hours, and the kitchen screen shows it from the start of its day.
+- **Codes, points and tips** go on a placed order waiting for payment: `POST /v1/shop/orders/{token}/code`, `POST …/points` (signed in as the order's customer), `DELETE …/discounts/{id}`, and `tipMinor` on `…/pay` when the store sets `onlineTipPercents`.
+- **Customer accounts:** pass `shopAccounts: { mailer }` to `createTalaApp`. Customers sign in with a 6-digit code by email (`POST /v1/shop/sign-in`, then `/sign-in/verify`) and send the token as `x-tala-customer` to `GET`/`PATCH /v1/shop/me`, `GET /v1/shop/me/orders` and `POST /v1/shop/me/sign-out`. Codes and tokens are stored only as hashes. The code is emailed from the request, not the queue, so it never lands in the outbox or a webhook. `renderSignInEmail` is the default layout; pass `shopAccounts.render` for your own.
+
 The `<tala-shop>` widget in `@talajs/admin` is a ready-made storefront for this API.
 
 ## Item pictures

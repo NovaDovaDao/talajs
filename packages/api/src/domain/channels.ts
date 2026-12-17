@@ -1,4 +1,10 @@
-import { type CreateChannel, type ListQuery, type UpdateChannel, uuidv7 } from '@talajs/contracts'
+import {
+  ChannelTheme,
+  type CreateChannel,
+  type ListQuery,
+  type UpdateChannel,
+  uuidv7,
+} from '@talajs/contracts'
 import type { Prisma, TalaDb } from '@talajs/db'
 import { HttpError, notFound } from '../errors.js'
 import { toPage, withCursor } from '../lib/pagination.js'
@@ -16,6 +22,10 @@ const channelSelect = {
   name: true,
   publishableKey: true,
   allItems: true,
+  displayName: true,
+  theme: true,
+  logoUrl: true,
+  siteUrl: true,
   archivedAt: true,
   createdAt: true,
   updatedAt: true,
@@ -23,8 +33,15 @@ const channelSelect = {
 } satisfies Prisma.ChannelSelect
 type ChannelRow = Prisma.ChannelGetPayload<{ select: typeof channelSelect }>
 
-const toChannel = ({ items, ...row }: ChannelRow) => ({
+/** A stored theme, read leniently: anything that doesn't fit is dropped. */
+export const themeOf = (value: unknown): ChannelTheme => {
+  const parsed = ChannelTheme.safeParse(value)
+  return parsed.success ? parsed.data : {}
+}
+
+const toChannel = ({ items, theme, ...row }: ChannelRow) => ({
   ...row,
+  theme: themeOf(theme),
   itemIds: items.map((i) => i.itemId),
 })
 
@@ -81,6 +98,10 @@ export async function createChannel(ctx: TenantContext, input: CreateChannel) {
         tenantId: ctx.tenantId,
         name: input.name,
         allItems: input.allItems,
+        displayName: input.displayName,
+        theme: input.theme,
+        logoUrl: input.logoUrl,
+        siteUrl: input.siteUrl,
         publishableKey: newPublishableKey(),
       },
     })
@@ -138,7 +159,7 @@ export async function rotateChannelKey(ctx: TenantContext, id: string) {
 export async function channelByKey(db: TalaDb, key: string) {
   const channel = await db.client.channel.findUnique({
     where: { publishableKey: key },
-    select: { id: true, tenantId: true, allItems: true, archivedAt: true },
+    select: { id: true, tenantId: true, allItems: true, archivedAt: true, siteUrl: true },
   })
   if (!channel || channel.archivedAt) {
     throw new HttpError(

@@ -1,4 +1,5 @@
 import type {
+  Channel,
   FiscalAccount,
   OrderListItem,
   OrderTotals,
@@ -68,6 +69,7 @@ const PASSED = [
   'refund',
   'staffProfileId',
   'customerId',
+  'channelId',
   'fiscalStatus',
   'fiscalKind',
   'minTotal',
@@ -124,6 +126,7 @@ type Column =
   | 'staff'
   | 'customer'
   | 'payment'
+  | 'channel'
   | 'fiscal'
   | 'refunded'
   | 'total'
@@ -135,6 +138,7 @@ const COLUMNS: Record<Column, string> = {
   staff: 'Staff',
   customer: 'Customer',
   payment: 'Payment',
+  channel: 'Sold on',
   fiscal: 'Tax document',
   refunded: 'Refunded',
   total: 'Total',
@@ -202,6 +206,7 @@ function FiltersSheet({
   const types = useAll<PaymentType>('/payment-types', { includeArchived: true })
   const modules = usePaymentModules()
   const staff = useAll<StaffProfile>('/staff')
+  const channels = useAll<Channel>('/channels', { includeArchived: true })
   const v = (k: string) => params.get(k) ?? ''
   const payment = params.get('paymentTypeId')
     ? `type:${params.get('paymentTypeId')}`
@@ -250,6 +255,24 @@ function FiltersSheet({
               ))}
             </Select>
           </Field>
+          {(channels.data?.length ?? 0) > 0 && (
+            <Field>
+              <FieldLabel htmlFor="f-channel">Sold on</FieldLabel>
+              <Select
+                id="f-channel"
+                value={v('channelId')}
+                onChange={(c) => set({ channelId: c || null })}
+              >
+                <option value="">Anywhere</option>
+                <option value="none">In store</option>
+                {channels.data?.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          )}
           <Field>
             <FieldLabel htmlFor="f-refund">Refunds</FieldLabel>
             <Select id="f-refund" value={v('refund')} onChange={(r) => set({ refund: r || null })}>
@@ -646,6 +669,7 @@ export function Orders() {
                   {has('staff') && <TableHead>Staff</TableHead>}
                   {has('customer') && <TableHead>Customer</TableHead>}
                   {has('payment') && <TableHead>Payment</TableHead>}
+                  {has('channel') && <TableHead>Sold on</TableHead>}
                   {has('fiscal') && fiscal && <TableHead>Tax document</TableHead>}
                   {has('refunded') && <TableHead className="text-right">Refunded</TableHead>}
                   {has('total') && (
@@ -697,6 +721,7 @@ export function Orders() {
                         {o.paymentLabels.length ? o.paymentLabels.join(', ') : '—'}
                       </TableCell>
                     )}
+                    {has('channel') && <TableCell>{o.channelName ?? 'In store'}</TableCell>}
                     {has('fiscal') && fiscal && (
                       <TableCell>
                         {o.fiscal ? (
