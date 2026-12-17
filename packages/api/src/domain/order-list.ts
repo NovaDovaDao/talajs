@@ -49,6 +49,7 @@ const itemSelect = {
   ...onlineSelect,
   staffProfile: { select: { displayName: true } },
   customer: { select: { name: true, email: true } },
+  channel: { select: { name: true } },
   payments: {
     where: { status: { in: ['SUCCESS', 'PENDING'] } },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
@@ -71,7 +72,7 @@ const itemSelect = {
 type Row = Prisma.OrderGetPayload<{ select: typeof itemSelect }>
 
 function item(ctx: TenantContext, row: Row): OrderListItem {
-  const { staffProfile, customer, payments, fiscalDocuments, ...order } = row
+  const { staffProfile, customer, channel, payments, fiscalDocuments, ...order } = row
   const paid = payments.filter((p) => p.status === 'SUCCESS').reduce((s, p) => s + p.amountMinor, 0)
   // The current invoice (notes adjusting it don't stand for the order).
   const doc = fiscalDocuments.find((d) => !ctx.fiscal || d.kind in ctx.fiscal.kinds)
@@ -90,6 +91,7 @@ function item(ctx: TenantContext, row: Row): OrderListItem {
     staffName: staffProfile?.displayName ?? null,
     customerName: customer?.name ?? null,
     customerEmail: customer?.email ?? null,
+    channelName: channel?.name ?? null,
     paymentLabels: [
       ...new Set(payments.filter((p) => p.status === 'SUCCESS').map((p) => paymentLabel(ctx, p))),
     ],
@@ -135,6 +137,9 @@ export async function orderWhere(
   if (filter.status) and.push({ status: filter.status })
   if (filter.isTab !== undefined) and.push({ isTab: filter.isTab })
   if (filter.fulfillment) and.push({ fulfillment: { in: filter.fulfillment } })
+  if (filter.channelId) {
+    and.push({ channelId: filter.channelId === 'none' ? null : filter.channelId })
+  }
   if (filter.customerId) and.push({ customerId: filter.customerId })
   if (filter.staffProfileId) and.push({ staffProfileId: filter.staffProfileId })
   if (filter.minTotal !== undefined) and.push({ totalMinor: { gte: filter.minTotal } })
@@ -333,6 +338,7 @@ export async function exportOrders(ctx: TenantContext, query: OrderListQuery) {
     'staff',
     'customer',
     'customer_email',
+    'channel',
     'payments',
     'tax_document',
     'tax_document_status',
@@ -361,6 +367,7 @@ export async function exportOrders(ctx: TenantContext, query: OrderListQuery) {
           o.staffName,
           o.customerName,
           o.customerEmail,
+          o.channelName,
           o.paymentLabels.join(' + '),
           o.fiscal?.number ?? '',
           o.fiscal?.status ?? '',

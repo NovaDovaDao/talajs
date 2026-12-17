@@ -1,12 +1,12 @@
 import { render } from 'preact'
-import { shopApi } from './api'
 import { Shop } from './shop'
 import styles from './styles.css?inline'
 
 /**
  * `<tala-shop key="pk_…" store="main-street" api="https://cafe.example/tala">`: a floating bag
  * that opens the channel's menu, takes the order and its payment, and follows it to pickup
- * (docs/design/online-ordering.md §7). Everything lives in a shadow root.
+ * (docs/design/online-ordering.md §7), with the channel's branding, codes, points, tips and
+ * customer sign-in (online-ordering-2.md). Everything lives in a shadow root.
  */
 export class TalaShopElement extends HTMLElement {
   static observedAttributes = ['key', 'store', 'api']
@@ -51,7 +51,8 @@ export class TalaShopElement extends HTMLElement {
     render(
       <Shop
         key={`${key}:${store}`}
-        api={shopApi(api, key)}
+        apiBase={api}
+        channelKey={key}
         store={store}
         storageKey={`tala-shop:${key}:${store}`}
       />,

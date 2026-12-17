@@ -16,8 +16,9 @@ export type ReportQuery = z.infer<typeof ReportQuery>
 /**
  * `discount`: one row per promotion (`promotion:<id>`) and per manual discount reason
  * (`manual:<reason>`) and for points spent (`loyalty`), with the orders it was on and what it took off.
+ * `channel`: one row per online channel (`channel:<id>`) and one for sales in the store (`store`).
  */
-export const SalesGroupBy = z.enum(['day', 'item', 'payment_method', 'discount'])
+export const SalesGroupBy = z.enum(['day', 'item', 'payment_method', 'discount', 'channel'])
 
 export const SalesReportQuery = ReportQuery.extend({ groupBy: SalesGroupBy.default('day') })
 export type SalesReportQuery = z.infer<typeof SalesReportQuery>

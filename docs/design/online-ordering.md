@@ -168,6 +168,9 @@ The receipt still goes out at completion, as for any sale with a customer email.
 
 ## 9. Not in release 1
 
+Release 2 ([`online-ordering-2.md`](online-ordering-2.md)) adds partner branding and reports,
+later days, codes, points, tips and customer accounts.
+
 Delivery, tips online, customer accounts and saved details, promo codes and loyalty points spent
 online (earning works), days other than today, prices per channel, partner commissions, rate limits
 per IP for placing orders (the payment window bounds what an unpaid order can hold), and push

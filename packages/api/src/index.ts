@@ -14,7 +14,13 @@ export {
 export { sweepOnlineOrders } from './domain/online.js'
 export { sweepPriceChanges } from './domain/price-changes.js'
 export type { SelfServeTenants } from './domain/tenancy.js'
-export { type OnlineEmailData, type OnlineEmailKind, renderOnlineEmail } from './email/online.js'
+export {
+  type OnlineEmailData,
+  type OnlineEmailKind,
+  renderOnlineEmail,
+  renderSignInEmail,
+  type SignInEmailData,
+} from './email/online.js'
 export { type ReceiptData, type RenderedEmail, renderReceipt } from './email/receipt.js'
 export type { EmailAttachment, EmailMessage, Mailer } from './email/types.js'
 export { HttpError } from './errors.js'
@@ -73,6 +79,7 @@ export {
   type StartResult,
   type WebhookAdapter,
 } from './payments.js'
+export type { ShopAccountOptions } from './routes/shop.js'
 export type {
   AuthAdapter,
   Configurable,

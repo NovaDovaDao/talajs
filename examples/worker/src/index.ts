@@ -113,6 +113,8 @@ const tala = createTalaApp<AppEnv>({
   // Domain events go to a queue; the `queue` handler below processes them.
   events: { queue: (env) => env.TALA_EVENTS },
   images,
+  // Shop customers sign in with a code by email (logged to the console without Resend).
+  shopAccounts: { mailer: (env) => mailer(env, env.RECEIPTS_FROM) },
 })
 
 const app = new Hono<{ Bindings: AppEnv }>()

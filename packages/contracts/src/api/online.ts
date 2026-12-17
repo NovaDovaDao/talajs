@@ -2,7 +2,10 @@ import { z } from 'zod'
 import { ClientId, Id } from '../ids.js'
 import { Email, Name, Timestamp } from './common.js'
 
-/** Online ordering (docs/design/online-ordering.md): channels and the public shop API. */
+/**
+ * Online ordering (docs/design/online-ordering.md, online-ordering-2.md): channels and the public
+ * shop API.
+ */
 
 // ── store settings ──────────────────────────────────────────────────────────
 
@@ -26,8 +29,12 @@ export const storeOnlineFields = {
   onlineHours: OnlineHours,
   /** "As soon as possible" is ready this long after payment. */
   onlinePrepMinutes: z.number().int(),
-  /** Later-today pickup times are offered on this step. */
+  /** Later pickup times are offered on this step. */
   onlineSlotMinutes: z.number().int(),
+  /** Later days offered for pickup. 0: today only. */
+  onlineDaysAhead: z.number().int(),
+  /** Tips offered online, as percentages. Empty: no tip step. */
+  onlineTipPercents: z.array(z.number().int()),
 }
 
 /** On `UpdateStore`. */
@@ -36,9 +43,48 @@ export const updateStoreOnlineFields = {
   onlineHours: OnlineHours.optional(),
   onlinePrepMinutes: z.number().int().min(0).max(240).optional(),
   onlineSlotMinutes: z.number().int().min(5).max(120).optional(),
+  onlineDaysAhead: z.number().int().min(0).max(14).optional(),
+  onlineTipPercents: z
+    .array(z.number().int().min(1).max(100))
+    .max(3)
+    .refine((p) => new Set(p).size === p.length, 'Each tip needs a different percentage')
+    .optional(),
 }
 
 // ── channels ────────────────────────────────────────────────────────────────
+
+const Color = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Use a color like #1f6f4a')
+
+/** How `<tala-shop>` looks on a channel. Missing values keep the widget's defaults. */
+export const ChannelTheme = z
+  .strictObject({
+    /** Buttons and the bag. */
+    accent: Color.optional(),
+    /** Text on the accent color. */
+    accentText: Color.optional(),
+    /** The panel's background. */
+    surface: Color.optional(),
+    text: Color.optional(),
+    /** Corner radius in pixels. */
+    radius: z.number().int().min(0).max(32).optional(),
+  })
+  .meta({ id: 'ChannelTheme' })
+export type ChannelTheme = z.infer<typeof ChannelTheme>
+
+const HttpsUrl = z.url({ protocol: /^https$/, error: 'Use an https:// address' }).max(2000)
+const SiteUrl = z
+  .url({ protocol: /^https?$/, error: 'Use the address of the website, starting with https://' })
+  .max(2000)
+
+const brandingFields = {
+  /** What customers see. Null: the business's name. */
+  displayName: z.string().trim().min(1).max(100).nullable(),
+  theme: ChannelTheme,
+  /** A square-ish picture, hosted anywhere over https. */
+  logoUrl: HttpsUrl.nullable(),
+  /** The website the channel lives on. Sign-in emails link back to it. */
+  siteUrl: SiteUrl.nullable(),
+}
 
 export const Channel = z
   .object({
@@ -50,6 +96,10 @@ export const Channel = z
     allItems: z.boolean(),
     /** The allow list, when not `allItems`. */
     itemIds: z.array(Id),
+    displayName: z.string().nullable(),
+    theme: ChannelTheme,
+    logoUrl: z.string().nullable(),
+    siteUrl: z.string().nullable(),
     archivedAt: Timestamp.nullable(),
     createdAt: Timestamp,
     updatedAt: Timestamp,
@@ -63,6 +113,10 @@ export const CreateChannel = z
     name: Name.max(100),
     allItems: z.boolean().default(false),
     itemIds: z.array(Id).max(5000).default([]),
+    displayName: brandingFields.displayName.default(null),
+    theme: ChannelTheme.default({}),
+    logoUrl: brandingFields.logoUrl.default(null),
+    siteUrl: brandingFields.siteUrl.default(null),
   })
   .meta({ id: 'CreateChannel' })
 export type CreateChannel = z.infer<typeof CreateChannel>
@@ -73,6 +127,10 @@ export const UpdateChannel = z
     name: Name.max(100).optional(),
     allItems: z.boolean().optional(),
     itemIds: z.array(Id).max(5000).optional(),
+    displayName: brandingFields.displayName.optional(),
+    theme: ChannelTheme.optional(),
+    logoUrl: brandingFields.logoUrl.optional(),
+    siteUrl: brandingFields.siteUrl.optional(),
   })
   .meta({ id: 'UpdateChannel' })
 export type UpdateChannel = z.infer<typeof UpdateChannel>
@@ -112,7 +170,14 @@ export const ShopMenu = z
       pricesIncludeTax: z.boolean(),
     }),
     business: z.object({ name: z.string() }),
-    /** Something can be ordered now (as soon as possible or for later today). */
+    /** The channel's branding, for the storefront. */
+    channel: z.object({
+      /** The display name, or the business's name. */
+      name: z.string(),
+      theme: ChannelTheme,
+      logoUrl: z.string().nullable(),
+    }),
+    /** Something can be ordered now (as soon as possible or for a later time). */
     accepting: z.boolean(),
     /** Why not, when not accepting: "We're not taking online orders right now." */
     message: z.string().nullable(),
@@ -122,7 +187,15 @@ export const ShopMenu = z
     prepMinutes: z.number().int(),
     /** Pickup times left today. */
     slots: z.array(Timestamp),
+    /** Today and each later day with pickup times (today first, when it has any). */
+    days: z.array(z.object({ date: z.iso.date(), slots: z.array(Timestamp) })),
     payments: z.array(ShopPaymentOption),
+    /** Tips offered at checkout, as percentages. Empty: don't ask. */
+    tipPercents: z.array(z.number().int()),
+    /** Points can be spent online (signed in): how many make 1 whole unit of discount. */
+    loyalty: z.object({ redemptionRate: z.number().int() }).nullable(),
+    /** Customers can sign in (the server sends sign-in codes). */
+    accounts: z.boolean(),
     categories: z.array(z.object({ id: Id, name: z.string() })),
     modifierGroups: z.array(
       z.object({
@@ -167,7 +240,7 @@ export const PlaceOnlineOrder = z
       name: z.string().trim().min(1).max(200).optional(),
       phone: z.string().trim().min(3).max(32).optional(),
     }),
-    /** Null: as soon as possible. Otherwise one of the menu's `slots`. */
+    /** Null: as soon as possible. Otherwise one of the menu's pickup times, on any of its `days`. */
     pickupAt: Timestamp.nullable().default(null),
     marketingOptIn: z.boolean().default(false),
   })
@@ -193,10 +266,23 @@ export const ShopOrder = z
         totalMinor: z.number().int(),
       }),
     ),
+    /** Codes, points and promotions on the order. Codes and points can be removed. */
+    discounts: z.array(
+      z.object({
+        id: Id,
+        label: z.string(),
+        /** The promo code, for a code's discount. */
+        code: z.string().nullable(),
+        kind: z.enum(['code', 'points', 'promotion']),
+        amountMinor: z.number().int(),
+      }),
+    ),
     discountMinor: z.number().int(),
     taxMinor: z.number().int(),
     totalMinor: z.number().int(),
     pricesIncludeTax: z.boolean(),
+    /** Tips on successful payments. */
+    tipMinor: z.number().int(),
     paidMinor: z.number().int(),
     balanceDueMinor: z.number().int(),
     /** Null: as soon as possible. */
@@ -210,6 +296,8 @@ export const ShopOrder = z
     checkoutUrl: z.string().nullable(),
     /** Ways to pay, while it's awaiting payment. */
     payments: z.array(ShopPaymentOption),
+    /** Tips offered, as percentages, while it's awaiting payment. */
+    tipPercents: z.array(z.number().int()),
     /** Why it was canceled. */
     canceledReason: z.string().nullable(),
     placedAt: Timestamp,
@@ -218,7 +306,11 @@ export const ShopOrder = z
 export type ShopOrder = z.infer<typeof ShopOrder>
 
 export const PayOnlineOrder = z
-  .object({ provider: z.string().min(1).max(64) })
+  .object({
+    provider: z.string().min(1).max(64),
+    /** Charged on top of what's left to pay. Only when the store asks for tips online. */
+    tipMinor: z.number().int().min(0).max(100_000_000).default(0),
+  })
   .meta({ id: 'PayOnlineOrder' })
 export type PayOnlineOrder = z.infer<typeof PayOnlineOrder>
 
@@ -230,6 +322,98 @@ export const ShopCheckout = z
   })
   .meta({ id: 'ShopCheckout' })
 export type ShopCheckout = z.infer<typeof ShopCheckout>
+
+export const ShopApplyCode = z
+  .object({ code: z.string().trim().min(1).max(32) })
+  .meta({ id: 'ShopApplyCode' })
+export type ShopApplyCode = z.infer<typeof ShopApplyCode>
+
+/** Signed in as the order's customer. */
+export const ShopRedeemPoints = z
+  .object({
+    /** The discount wanted: points are taken at the business's redemption rate. */
+    amountMinor: z.number().int().min(1).max(100_000_000),
+  })
+  .meta({ id: 'ShopRedeemPoints' })
+export type ShopRedeemPoints = z.infer<typeof ShopRedeemPoints>
+
+// ── shop customers ──────────────────────────────────────────────────────────
+
+export const ShopSignIn = z.object({ email: Email }).meta({ id: 'ShopSignIn' })
+export type ShopSignIn = z.infer<typeof ShopSignIn>
+
+export const ShopVerifySignIn = z
+  .object({
+    email: Email,
+    code: z
+      .string()
+      .trim()
+      .regex(/^\d{6}$/, 'Enter the 6-digit code'),
+  })
+  .meta({ id: 'ShopVerifySignIn' })
+export type ShopVerifySignIn = z.infer<typeof ShopVerifySignIn>
+
+export const ShopCustomer = z
+  .object({
+    email: z.string(),
+    name: z.string().nullable(),
+    phone: z.string().nullable(),
+    marketingOptIn: z.boolean(),
+    /** The points balance, when the business has loyalty points on. */
+    points: z.number().int().nullable(),
+  })
+  .meta({ id: 'ShopCustomer' })
+export type ShopCustomer = z.infer<typeof ShopCustomer>
+
+export const ShopSession = z
+  .object({
+    /** Send it as `x-tala-customer`. Keep it like a password. */
+    token: z.string(),
+    expiresAt: Timestamp,
+    customer: ShopCustomer,
+  })
+  .meta({ id: 'ShopSession' })
+export type ShopSession = z.infer<typeof ShopSession>
+
+export const UpdateShopCustomer = z
+  .object({
+    name: z.string().trim().min(1).max(200).nullable().optional(),
+    phone: z.string().trim().min(3).max(32).nullable().optional(),
+    marketingOptIn: z.boolean().optional(),
+  })
+  .meta({ id: 'UpdateShopCustomer' })
+export type UpdateShopCustomer = z.infer<typeof UpdateShopCustomer>
+
+/** A past online order, with what's needed to order it again. */
+export const ShopPastOrder = z
+  .object({
+    number: z.string(),
+    statusToken: z.string(),
+    statusUrl: z.string(),
+    fulfillment: OrderFulfillment,
+    store: z.object({ id: Id, name: z.string() }),
+    currency: z.string(),
+    totalMinor: z.number().int(),
+    placedAt: Timestamp,
+    pickupAt: Timestamp.nullable(),
+    lines: z.array(
+      z.object({
+        name: z.string(),
+        variantId: Id,
+        quantity: z.number().int(),
+        modifierIds: z.array(Id),
+        modifiers: z.array(z.string()),
+        note: z.string().nullable(),
+      }),
+    ),
+  })
+  .meta({ id: 'ShopPastOrder' })
+export type ShopPastOrder = z.infer<typeof ShopPastOrder>
+
+export const ShopPastOrders = z
+  .object({ orders: z.array(ShopPastOrder), nextCursor: z.string().nullable() })
+  .meta({ id: 'ShopPastOrders' })
+export type ShopPastOrders = z.infer<typeof ShopPastOrders>
 
 // ── staff actions ───────────────────────────────────────────────────────────
 

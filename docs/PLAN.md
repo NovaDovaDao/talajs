@@ -358,6 +358,11 @@ Verified, in `examples/worker/test/spike-db.test.ts` (inside workerd, through a 
     - **Paid first:** an online order is `AWAITING_PAYMENT` until its payments cover the total, through any payment module with a hosted checkout. Paid orders go to the register and the kitchen at once; each store has a pause switch.
     - **Pickup** as soon as possible or a time later today, within the store's online hours. Payment is due in 15 minutes, or 30 minutes before a later pickup; the sweep cancels unpaid orders and puts their stock back.
     - **The email comes first,** so the customer gets the link to pay, a reminder after a failed or expired checkout, and paid, ready and canceled emails.
+22. **Online ordering, release 2 (2026-12-16).** Design: [`docs/design/online-ordering-2.md`](design/online-ordering-2.md).
+    - **Partner channels:** each channel has its own display name, colors and logo, served with the menu. The shop API is documented for partners with its own OpenAPI document. Sales are reported by channel. No prices per channel or commissions yet.
+    - **Other days:** each store takes orders up to 14 days ahead. Payment is due within 24 hours at most; the kitchen sees the order on its day.
+    - **The order is the quote:** codes, points and the tip are added to a placed order waiting for payment, so the register's rules apply unchanged.
+    - **Customer accounts** per business, signed in with a code by email (and a link when the channel has a website). Spending points needs a signed-in customer.
 11. **MCP server for merchants (2026-11-29).** A new, optional `@talajs/mcp` lets people manage their business from Claude (custom connectors) and other MCP clients, as themselves. Design: [`docs/design/mcp.md`](design/mcp.md).
     - **Sign-in:** OAuth 2.1 through `@talajs/auth`, on `@better-auth/oauth-provider`. No API keys.
     - **Scope of a connection:** each one is bound to one business and to the person's current role. Tools call the REST API in-process as the person, so there's no second permission system.
@@ -648,6 +653,13 @@ Things only the maintainer can do. Updated at each milestone; tick them off here
 - [ ] Hacienda asks for infrastructure in jurisdictions with extradition and legal-assistance treaties with El Salvador: check the database's region.
 - [ ] `@talajs/dte-sv` is a new package: first publish by hand, then its trusted publisher (RELEASING.md, "Adding a package").
 - [ ] Rotate the npm token in `~/.npmrc`: it was printed into a Claude session on 2026-12-03.
+
+**Online ordering, release 2 (§7.22)**
+- [ ] After deploying: `tala-db migrate` (migration `0024`).
+- [ ] Pass `shopAccounts: { mailer }` to `createTalaApp` (the example worker does) so customers can sign in. Check the sign-in email arrives and isn't marked as spam.
+- [ ] Each store's page: choose how many days ahead it takes orders, and the tips to offer (for example 10, 15, 20), or leave tips empty.
+- [ ] For a partner: Online channels → New channel, with its name, colors, logo and website. Send them the snippet, their key and `docs/shop-api.md`.
+- [ ] Ask the accountant how a tip paid online should appear on the tax document (today it's on the payment, as at the register).
 
 **Online ordering (§7.21)**
 - [ ] After deploying: `tala-db migrate` (migration `0023`).

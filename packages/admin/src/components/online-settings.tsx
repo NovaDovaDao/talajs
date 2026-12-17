@@ -23,19 +23,27 @@ import { Link } from 'react-router'
 import { useAction } from '@/lib/queries'
 import { useTenant } from '@/lib/session'
 
+const AHEAD = [0, 1, 2, 3, 5, 7, 14]
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
-/** A store's online orders: on or off (the pause switch), pickup hours, preparation and slots. */
+/**
+ * A store's online orders: on or off (the pause switch), pickup hours, preparation and slots, how
+ * many days ahead, and tips.
+ */
 export function OnlineSettings({ store }: { store: Store }) {
   const tenant = useTenant()
   const canEdit = tenant.can('MANAGER')
   const [hours, setHours] = useState<OnlineHours>(store.onlineHours)
   const [prep, setPrep] = useState(String(store.onlinePrepMinutes))
   const [slot, setSlot] = useState(String(store.onlineSlotMinutes))
+  const [ahead, setAhead] = useState(String(store.onlineDaysAhead))
+  const [tips, setTips] = useState(store.onlineTipPercents.join(', '))
   useEffect(() => {
     setHours(store.onlineHours)
     setPrep(String(store.onlinePrepMinutes))
     setSlot(String(store.onlineSlotMinutes))
+    setAhead(String(store.onlineDaysAhead))
+    setTips(store.onlineTipPercents.join(', '))
   }, [store])
   const save = useAction(
     (body: Record<string, unknown>, { api, tenant }) =>
@@ -44,7 +52,16 @@ export function OnlineSettings({ store }: { store: Store }) {
   )
   const prepN = Number(prep)
   const slotN = Number(slot)
+  const tipList = tips
+    .split(/[,\s%]+/)
+    .filter(Boolean)
+    .map((t) => Number(t))
+  const tipsValid =
+    tipList.length <= 3 &&
+    tipList.every((t) => Number.isInteger(t) && t >= 1 && t <= 100) &&
+    new Set(tipList).size === tipList.length
   const valid =
+    tipsValid &&
     Number.isInteger(prepN) &&
     prepN >= 0 &&
     prepN <= 240 &&
@@ -193,7 +210,45 @@ export function OnlineSettings({ store }: { store: Store }) {
               onChange={(e) => setSlot(e.target.value)}
             />
             <FieldDescription>
-              Later-today pickup times are offered on this step (5–120).
+              Later pickup times are offered on this step (5–120).
+            </FieldDescription>
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="online-ahead">Orders for</FieldLabel>
+            <Select value={ahead} onValueChange={setAhead} disabled={!canEdit}>
+              <SelectTrigger id="online-ahead" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {AHEAD.map((n) => (
+                  <SelectItem key={n} value={String(n)}>
+                    {n === 0
+                      ? 'Today only'
+                      : n === 1
+                        ? 'Today and tomorrow'
+                        : `Up to ${n} days ahead`}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <FieldDescription>
+              Orders for a later day are paid within a day and show in the kitchen on their day.
+            </FieldDescription>
+          </Field>
+          <Field data-invalid={!tipsValid || undefined}>
+            <FieldLabel htmlFor="online-tips">Tips (%)</FieldLabel>
+            <Input
+              id="online-tips"
+              value={tips}
+              placeholder="10, 15, 20"
+              disabled={!canEdit}
+              aria-invalid={!tipsValid || undefined}
+              onChange={(e) => setTips(e.target.value)}
+            />
+            <FieldDescription>
+              {tipsValid
+                ? 'Up to three percentages to offer at checkout. Leave it empty to not ask.'
+                : 'Use up to three different whole numbers from 1 to 100, like 10, 15, 20.'}
             </FieldDescription>
           </Field>
         </div>
@@ -206,6 +261,8 @@ export function OnlineSettings({ store }: { store: Store }) {
                   onlineHours: hours,
                   onlinePrepMinutes: prepN,
                   onlineSlotMinutes: slotN,
+                  onlineDaysAhead: Number(ahead),
+                  onlineTipPercents: tipList,
                 })
               }
             >

@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { addLine, cartCount, cartTotal, choiceProblem, MAX_QUANTITY, setQuantity } from './cart'
+import {
+  addLine,
+  cartCount,
+  cartTotal,
+  choiceProblem,
+  MAX_QUANTITY,
+  pointsWorth,
+  reorderLines,
+  setQuantity,
+  tipFor,
+} from './cart'
 
 const latte = {
   itemId: 'i1',
@@ -40,5 +50,56 @@ describe('the cart', () => {
       'Choose up to 2 from Extras',
     )
     expect(choiceProblem(groups, { milk: ['oat'] })).toBeNull()
+  })
+})
+
+describe('ordering again', () => {
+  const menu = {
+    items: [
+      {
+        id: 'i1',
+        name: 'Latte',
+        modifierGroupIds: ['milk'],
+        variants: [
+          { id: 'v1', name: '12oz', priceMinor: 450 },
+          { id: 'v2', name: '16oz', priceMinor: 525 },
+        ],
+      },
+    ],
+    modifierGroups: [{ id: 'milk', modifiers: [{ id: 'oat', name: 'Oat', priceDeltaMinor: 75 }] }],
+  }
+
+  it("takes today's prices, and skips what isn't offered any more", () => {
+    const { lines, skipped } = reorderLines(menu, [
+      { name: 'Latte (16oz)', variantId: 'v2', quantity: 2, modifierIds: ['oat'] },
+      { name: 'Croissant', variantId: 'gone', quantity: 1, modifierIds: [] },
+      { name: 'Latte (12oz)', variantId: 'v1', quantity: 1, modifierIds: ['soy'] },
+    ])
+    expect(lines).toEqual([
+      {
+        itemId: 'i1',
+        variantId: 'v2',
+        name: 'Latte',
+        variantName: '16oz',
+        modifierIds: ['oat'],
+        modifierNames: ['Oat'],
+        unitMinor: 600,
+        quantity: 2,
+      },
+    ])
+    expect(skipped).toEqual(['Croissant', 'Latte (12oz)'])
+  })
+})
+
+describe('tips and points', () => {
+  it('round tips to the minor unit', () => {
+    expect(tipFor(758, 15)).toBe(114)
+    expect(tipFor(0, 20)).toBe(0)
+  })
+
+  it('value points at the redemption rate', () => {
+    expect(pointsWorth(640, 200, 'USD')).toBe(320)
+    expect(pointsWorth(640, 200, 'JPY')).toBe(3)
+    expect(pointsWorth(-5, 200, 'USD')).toBe(0)
   })
 })

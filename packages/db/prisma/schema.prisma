@@ -61,41 +61,43 @@ model Tenant {
   createdAt             DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt             DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  stores          Store[]
-  memberships     Membership[]
-  terminals       Terminal[]
-  taxRates        TaxRate[]
-  categories      Category[]
-  items           Item[]
-  modifierGroups  ModifierGroup[]
-  stockLevels     StockLevel[]
-  customers       Customer[]
-  tags            Tag[]
-  orders          Order[]
-  paymentAccounts PaymentAccount[]
-  paymentTypes    PaymentType[]
-  syncMutations   SyncMutation[]
-  reviewItems     ReviewItem[]
-  domainEvents    DomainEvent[]
-  invitations     Invitation[]
-  auditLogs       AuditLog[]
-  proposals       Proposal[]
-  staffProfiles   StaffProfile[]
-  staffPayRates   StaffPayRate[]
-  clockEvents     ClockEvent[]
-  shifts          Shift[]
-  timecards       Timecard[]
-  fiscalAccounts  FiscalAccount[]
-  fiscalDocuments FiscalDocument[]
-  fiscalSequences FiscalSequence[]
-  taxProfiles     CustomerTaxProfile[]
-  promotions      Promotion[]
-  priceChanges    PriceChange[]
-  orderDiscounts  OrderDiscount[]
-  loyaltyProgram  LoyaltyProgram?
-  loyaltyEntries  LoyaltyEntry[]
-  channels        Channel[]
-  channelItems    ChannelItem[]
+  stores           Store[]
+  memberships      Membership[]
+  terminals        Terminal[]
+  taxRates         TaxRate[]
+  categories       Category[]
+  items            Item[]
+  modifierGroups   ModifierGroup[]
+  stockLevels      StockLevel[]
+  customers        Customer[]
+  tags             Tag[]
+  orders           Order[]
+  paymentAccounts  PaymentAccount[]
+  paymentTypes     PaymentType[]
+  syncMutations    SyncMutation[]
+  reviewItems      ReviewItem[]
+  domainEvents     DomainEvent[]
+  invitations      Invitation[]
+  auditLogs        AuditLog[]
+  proposals        Proposal[]
+  staffProfiles    StaffProfile[]
+  staffPayRates    StaffPayRate[]
+  clockEvents      ClockEvent[]
+  shifts           Shift[]
+  timecards        Timecard[]
+  fiscalAccounts   FiscalAccount[]
+  fiscalDocuments  FiscalDocument[]
+  fiscalSequences  FiscalSequence[]
+  taxProfiles      CustomerTaxProfile[]
+  promotions       Promotion[]
+  priceChanges     PriceChange[]
+  orderDiscounts   OrderDiscount[]
+  loyaltyProgram   LoyaltyProgram?
+  loyaltyEntries   LoyaltyEntry[]
+  channels         Channel[]
+  channelItems     ChannelItem[]
+  customerSignIns  CustomerSignIn[]
+  customerSessions CustomerSession[]
 
   @@map("tenant")
   @@schema("tala")
@@ -126,6 +128,10 @@ model Store {
   onlinePrepMinutes Int       @default(15) @map("online_prep_minutes") @db.SmallInt
   /// Later-today pickup times are offered on this step.
   onlineSlotMinutes Int       @default(15) @map("online_slot_minutes") @db.SmallInt
+  /// Later days offered for pickup (docs/design/online-ordering-2.md). 0 is today only.
+  onlineDaysAhead   Int       @default(0) @map("online_days_ahead") @db.SmallInt
+  /// Tips offered online, as percentages. Empty: no tip step.
+  onlineTipPercents Int[]     @default([]) @map("online_tip_percents") @db.SmallInt
   archivedAt        DateTime? @map("archived_at") @db.Timestamptz(3)
   createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -505,6 +511,7 @@ model Customer {
   referredBy  Customer?            @relation("CustomerReferral", fields: [tenantId, referredById], references: [tenantId, id], onDelete: Restrict, map: "customer_referred_by_fkey")
   referrals   Customer[]           @relation("CustomerReferral")
   loyalty     LoyaltyEntry[]
+  sessions    CustomerSession[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, email])
@@ -1955,13 +1962,22 @@ model Channel {
   /// Public by design: it reads the channel's menu and places orders on it.
   publishableKey String    @unique @map("publishable_key")
   allItems       Boolean   @default(false) @map("all_items")
+  /// What customers see (docs/design/online-ordering-2.md). Null: the business's name.
+  displayName    String?   @map("display_name")
+  /// `{ accent?, accentText?, surface?, text?, radius? }` for `<tala-shop>`.
+  theme          Json      @default("{}")
+  logoUrl        String?   @map("logo_url")
+  /// The website the channel lives on: sign-in links go there.
+  siteUrl        String?   @map("site_url")
   archivedAt     DateTime? @map("archived_at") @db.Timestamptz(3)
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  items  ChannelItem[]
-  orders Order[]
+  tenant   Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  items    ChannelItem[]
+  orders   Order[]
+  signIns  CustomerSignIn[]
+  sessions CustomerSession[]
 
   @@unique([tenantId, id])
   @@map("channel")
@@ -1980,5 +1996,51 @@ model ChannelItem {
   @@id([tenantId, channelId, itemId])
   @@index([tenantId, itemId])
   @@map("channel_item")
+  @@schema("tala")
+}
+
+/// A code emailed to sign a shop customer in (docs/design/online-ordering-2.md).
+model CustomerSignIn {
+  id        String    @id @db.Uuid
+  tenantId  String    @map("tenant_id") @db.Uuid
+  channelId String    @map("channel_id") @db.Uuid
+  /// Stored lower-cased.
+  email     String
+  /// SHA-256 of the code, hex.
+  codeHash  String    @map("code_hash")
+  attempts  Int       @default(0) @db.SmallInt
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  channel Channel @relation(fields: [tenantId, channelId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, email, createdAt])
+  @@map("customer_sign_in")
+  @@schema("tala")
+}
+
+/// A signed-in shop customer. The token is a bearer secret; only its hash is kept.
+model CustomerSession {
+  id         String    @id @db.Uuid
+  tenantId   String    @map("tenant_id") @db.Uuid
+  customerId String    @map("customer_id") @db.Uuid
+  channelId  String    @map("channel_id") @db.Uuid
+  /// SHA-256 of the token, hex.
+  tokenHash  String    @unique @map("token_hash")
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(3)
+  lastUsedAt DateTime  @default(now()) @map("last_used_at") @db.Timestamptz(3)
+  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  customer Customer @relation(fields: [tenantId, customerId], references: [tenantId, id], onDelete: Cascade)
+  channel  Channel  @relation(fields: [tenantId, channelId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, customerId])
+  @@map("customer_session")
   @@schema("tala")
 }

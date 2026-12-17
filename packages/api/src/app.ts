@@ -32,7 +32,7 @@ import { registerPriceChangeRoutes } from './routes/price-changes.js'
 import { registerPromotionRoutes } from './routes/promotions.js'
 import { registerProposalRoutes } from './routes/proposals.js'
 import { registerReportRoutes } from './routes/reports.js'
-import { registerShopRoutes } from './routes/shop.js'
+import { registerShopRoutes, type ShopAccountOptions } from './routes/shop.js'
 import { registerStaffRoutes } from './routes/staff.js'
 import { registerPairingRoute, registerSyncRoutes } from './routes/sync.js'
 import {
@@ -100,7 +100,15 @@ export interface TalaAppOptions<E> {
    * this plus the token.
    */
   checkout?: CheckoutOptions<E>
-  /** Serve the OpenAPI document at `/openapi.json` (default true). */
+  /**
+   * Let shop customers sign in with a code sent by email, to see their orders and spend their
+   * points online (docs/design/online-ordering-2.md). The receipts mailer can be reused.
+   */
+  shopAccounts?: ShopAccountOptions<E>
+  /**
+   * Serve the OpenAPI documents at `/openapi.json` and, for partners, the shop API's alone at
+   * `/v1/shop/openapi.json` (default true).
+   */
   openapi?: boolean
 }
 
@@ -151,6 +159,8 @@ export function createTalaApp<E = unknown>(options: TalaAppOptions<E>) {
     services: paymentOptions,
     images: options.images,
     checkout: options.checkout,
+    accounts: options.shopAccounts,
+    openapi: (options.openapi ?? true) && { version: API_VERSION },
   })
   // Pictures are public: storefronts and chat clients have no sign-in.
   app.use('/v1/public/images/*', dbMiddleware(options.db))
@@ -222,6 +232,12 @@ export function createTalaApp<E = unknown>(options: TalaAppOptions<E>) {
       in: 'header',
       name: 'x-tala-key',
       description: "A channel's publishable key, for the shop API",
+    })
+    app.openAPIRegistry.registerComponent('securitySchemes', 'shopCustomer', {
+      type: 'apiKey',
+      in: 'header',
+      name: 'x-tala-customer',
+      description: "A shop customer's session token, from signing in",
     })
     app.doc31('/openapi.json', {
       openapi: '3.1.0',

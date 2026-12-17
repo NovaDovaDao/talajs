@@ -48,6 +48,32 @@ describe('pickup options', () => {
     expect(pickupOptions(store, new Date('2026-12-13T10:00:00-06:00')).accepting).toBe(false)
     expect(pickupOptions(store, local('18:00')).accepting).toBe(false)
   })
+
+  it('offers the next days within their hours, when the store takes orders ahead', () => {
+    const o = pickupOptions({ ...store, onlineDaysAhead: 6 }, local('18:00'))
+    expect(o.asap).toBe(false)
+    expect(o.slots).toEqual([])
+    // Tuesday has hours; Wednesday to Sunday don't; next Monday is 7 days away.
+    expect(o.days.map((d) => d.date)).toEqual(['2026-12-15'])
+    expect(times(o.days[0]?.slots ?? []).slice(0, 2)).toEqual(['07:30', '08:00'])
+    expect(o.accepting).toBe(true)
+    const week = pickupOptions({ ...store, onlineDaysAhead: 7 }, local('10:07'))
+    expect(week.days.map((d) => d.date)).toEqual(['2026-12-14', '2026-12-15', '2026-12-21'])
+    expect(week.days[0]?.slots).toEqual(week.slots)
+  })
+
+  it('keeps local times across a change to daylight saving time', () => {
+    const ny = {
+      ...store,
+      timezone: 'America/New_York',
+      onlineHours: [{ day: 0, from: '09:00', until: '10:00' }],
+      onlineDaysAhead: 1,
+    }
+    // Saturday 2026-03-07 noon EST; clocks go forward early on Sunday.
+    const o = pickupOptions(ny, new Date('2026-03-07T12:00:00-05:00'))
+    expect(o.days[0]?.date).toBe('2026-03-08')
+    expect(o.days[0]?.slots[0]).toEqual(new Date('2026-03-08T09:30:00-04:00'))
+  })
 })
 
 describe('payment due', () => {
@@ -56,5 +82,15 @@ describe('payment due', () => {
     expect(paymentDueAt(placed, null)).toEqual(local('10:15'))
     expect(paymentDueAt(placed, local('15:00'))).toEqual(local('14:30'))
     expect(paymentDueAt(placed, local('10:30'))).toEqual(local('10:15'))
+  })
+
+  it('is within 24 hours for a pickup on a later day', () => {
+    const placed = local('10:00')
+    expect(paymentDueAt(placed, new Date('2026-12-15T09:00:00-06:00'))).toEqual(
+      new Date('2026-12-15T08:30:00-06:00'),
+    )
+    expect(paymentDueAt(placed, new Date('2026-12-18T09:00:00-06:00'))).toEqual(
+      new Date('2026-12-15T10:00:00-06:00'),
+    )
   })
 })

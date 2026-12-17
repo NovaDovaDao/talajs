@@ -15,8 +15,11 @@ import { HttpError, notFound } from '../errors.js'
 import { emit } from '../events/publish.js'
 import type { PaymentAdapter } from '../payments.js'
 import type { TenantContext } from '../types.js'
+import { themeOf } from './channels.js'
 import { checkoutContext } from './checkout.js'
+import { removeDiscount } from './discounts.js'
 import { imageUrl } from './items.js'
+import { loadProgram, redeemPoints } from './loyalty.js'
 import { markPaidIfCovered } from './online-fields.js'
 import {
   cancelPayment,
@@ -32,10 +35,12 @@ import {
   voidOrder,
 } from './orders.js'
 import { moduleOf } from './payment-modules.js'
+import { applyCode } from './promotions.js'
 
 /**
- * Online ordering (docs/design/online-ordering.md): the public shop API's menu and orders, the
- * staff's Ready / Picked up / Cancel, and the sweep that cancels orders nobody paid for.
+ * Online ordering (docs/design/online-ordering.md, online-ordering-2.md): the public shop API's
+ * menu and orders, codes, points and tips before paying, the staff's Ready / Picked up / Cancel,
+ * and the sweep that cancels orders nobody paid for.
  */
 
 export interface ShopChannel {
@@ -62,6 +67,8 @@ const storeFields = {
   onlineHours: true,
   onlinePrepMinutes: true,
   onlineSlotMinutes: true,
+  onlineDaysAhead: true,
+  onlineTipPercents: true,
 } satisfies Prisma.StoreSelect
 type StoreRow = Prisma.StoreGetPayload<{ select: typeof storeFields }>
 
@@ -81,6 +88,7 @@ const pickupFor = (store: StoreRow, now = new Date()) =>
       onlineHours: OnlineHours.catch([]).parse(store.onlineHours),
       onlinePrepMinutes: store.onlinePrepMinutes,
       onlineSlotMinutes: store.onlineSlotMinutes,
+      onlineDaysAhead: store.onlineDaysAhead,
       timezone: store.timezone,
     },
     now,
@@ -106,7 +114,11 @@ async function onlinePayments(ctx: TenantContext) {
 function closedMessage(store: StoreRow, accepting: boolean, payments: number) {
   if (!store.onlineOrders) return "We're not taking online orders right now."
   if (payments === 0) return "Online payment isn't set up yet, so we can't take orders here."
-  if (!accepting) return "We've stopped taking online orders for today. Try again tomorrow."
+  if (!accepting) {
+    return store.onlineDaysAhead > 0
+      ? "We're not taking online orders right now. Try again later."
+      : "We've stopped taking online orders for today. Try again tomorrow."
+  }
   return null
 }
 
@@ -123,10 +135,16 @@ export async function shopMenu(
   ctx: TenantContext,
   channel: ShopChannel,
   storeRef: string,
+  options: { accounts: boolean } = { accounts: false },
 ): Promise<ShopMenu> {
   const store = await shopStore(ctx, storeRef)
-  const [tenant, payments, rows] = await Promise.all([
+  const [tenant, branding, program, payments, rows] = await Promise.all([
     ctx.db.tenant.findFirst({ select: { name: true } }),
+    ctx.db.channel.findUniqueOrThrow({
+      where: { id: channel.id },
+      select: { displayName: true, theme: true, logoUrl: true },
+    }),
+    loadProgram(ctx.db),
     onlinePayments(ctx),
     ctx.db.item.findMany({
       where: offered(channel, store.id),
@@ -185,12 +203,24 @@ export async function shopMenu(
       pricesIncludeTax: store.pricesIncludeTax,
     },
     business: { name: tenant?.name ?? '' },
+    channel: {
+      name: branding.displayName ?? tenant?.name ?? '',
+      theme: themeOf(branding.theme),
+      logoUrl: branding.logoUrl,
+    },
     accepting: message === null,
     message,
     asap: message === null && pickup.asap,
     prepMinutes: store.onlinePrepMinutes,
     slots: message === null ? pickup.slots.map((s) => s.toISOString()) : [],
+    days:
+      message === null
+        ? pickup.days.map((d) => ({ date: d.date, slots: d.slots.map((s) => s.toISOString()) }))
+        : [],
     payments: payments.map((p) => p.option),
+    tipPercents: store.onlineTipPercents,
+    loyalty: program.active && options.accounts ? { redemptionRate: program.redemptionRate } : null,
+    accounts: options.accounts,
     categories,
     modifierGroups: groups,
     items: items.map((i) => {
@@ -288,7 +318,7 @@ export async function placeOnlineOrder(
     }
   } else {
     const wanted = new Date(input.pickupAt).getTime()
-    const slot = pickup.slots.find((s) => s.getTime() === wanted)
+    const slot = pickup.days.flatMap((d) => d.slots).find((s) => s.getTime() === wanted)
     if (!slot) {
       throw invalid('That pickup time is no longer available. Choose another one.', {
         path: ['pickupAt'],
@@ -394,10 +424,11 @@ export async function shopOrder(ctx: TenantContext, id: string): Promise<ShopOrd
     select: {
       statusToken: true,
       paymentDueAt: true,
-      store: { select: { name: true, timezone: true } },
+      store: { select: { name: true, timezone: true, onlineTipPercents: true } },
     },
   })
   if (!order.fulfillment || !extra.statusToken || !extra.paymentDueAt) throw notFound('Order')
+  const { onlineTipPercents, ...store } = extra.store
   const tenant = await ctx.db.tenant.findFirst({ select: { name: true } })
   const awaiting = order.fulfillment === 'AWAITING_PAYMENT'
   const pending = order.payments.filter((p) => p.status === 'PENDING' && p.checkoutUrl).at(-1)
@@ -407,7 +438,7 @@ export async function shopOrder(ctx: TenantContext, id: string): Promise<ShopOrd
     statusToken: extra.statusToken,
     statusUrl: order.statusUrl ?? '',
     fulfillment: order.fulfillment,
-    store: extra.store,
+    store,
     business: { name: tenant?.name ?? '' },
     currency: order.currency,
     lines: order.lines
@@ -421,10 +452,18 @@ export async function shopOrder(ctx: TenantContext, id: string): Promise<ShopOrd
         modifiers: l.modifiers.map((m) => m.name),
         totalMinor: l.lineTotalMinor,
       })),
+    discounts: order.discounts.map((d) => ({
+      id: d.id,
+      label: d.label,
+      code: d.code,
+      kind: d.source === 'LOYALTY' ? 'points' : d.code ? 'code' : 'promotion',
+      amountMinor: d.amountMinor,
+    })),
     discountMinor: order.discountMinor,
     taxMinor: order.taxMinor,
     totalMinor: order.totalMinor,
     pricesIncludeTax: order.pricesIncludeTax,
+    tipMinor: order.tipMinor,
     paidMinor: order.paidMinor,
     balanceDueMinor: order.balanceDueMinor,
     pickupAt: order.pickupAt?.toISOString() ?? null,
@@ -434,6 +473,7 @@ export async function shopOrder(ctx: TenantContext, id: string): Promise<ShopOrd
     contactName: order.contactName,
     checkoutUrl: awaiting ? (pending?.checkoutUrl ?? null) : null,
     payments: awaiting ? (await onlinePayments(ctx)).map((p) => p.option) : [],
+    tipPercents: awaiting ? onlineTipPercents : [],
     canceledReason: order.fulfillment === 'CANCELED' ? order.voidReason : null,
     placedAt: order.openedAt.toISOString(),
   }
@@ -444,14 +484,18 @@ export async function viewOnlineOrder(ctx: TenantContext, id: string) {
   return shopOrder(ctx, id)
 }
 
-/** Start a checkout for what's left to pay, canceling the one under way. */
-export async function payOnlineOrder(ctx: TenantContext, id: string, provider: string) {
+/**
+ * An order still waiting for payment, with the checkout under way closed: the customer is
+ * changing it (a code, points), or starting a new checkout.
+ */
+async function awaitingPayment(ctx: TenantContext, id: string) {
   await refresh(ctx, id)
   const order = await ctx.db.order.findUniqueOrThrow({
     where: { id },
     select: {
       fulfillment: true,
-      paymentDueAt: true,
+      customerId: true,
+      store: { select: { onlineTipPercents: true } },
       payments: { where: { status: 'PENDING' }, select: { id: true, checkoutToken: true } },
     },
   })
@@ -461,12 +505,26 @@ export async function payOnlineOrder(ctx: TenantContext, id: string, provider: s
   if (order.fulfillment !== 'AWAITING_PAYMENT') {
     throw conflict('invalid_state', 'This order is already paid.')
   }
-  const option = (await onlinePayments(ctx)).find((p) => p.adapter.id === provider)
-  if (!option) throw invalid("That way to pay isn't available. Choose another one.")
-
   // Two tabs, or "try again": only the newest checkout stays open.
   for (const p of order.payments) {
     if (p.checkoutToken) await cancelPayment(ctx, id, p.id)
+  }
+  return order
+}
+
+/** Start a checkout for what's left to pay (plus a tip), canceling the one under way. */
+export async function payOnlineOrder(
+  ctx: TenantContext,
+  id: string,
+  input: { provider: string; tipMinor?: number },
+) {
+  const { provider } = input
+  const tipMinor = input.tipMinor ?? 0
+  const option = (await onlinePayments(ctx)).find((p) => p.adapter.id === provider)
+  const order = await awaitingPayment(ctx, id)
+  if (!option) throw invalid("That way to pay isn't available. Choose another one.")
+  if (tipMinor > 0 && order.store.onlineTipPercents.length === 0) {
+    throw invalid("This store doesn't take tips online.", { path: ['tipMinor'] })
   }
   const current = await loadOrder(ctx, ctx.db, id)
   if (current.fulfillment !== 'AWAITING_PAYMENT' || current.balanceDueMinor === 0) {
@@ -478,7 +536,7 @@ export async function payOnlineOrder(ctx: TenantContext, id: string, provider: s
     method: option.adapter.methods[0] ?? 'CRYPTO',
     provider,
     amountMinor: current.balanceDueMinor,
-    tipMinor: 0,
+    tipMinor,
     external: false,
   })
   const payment = await ctx.db.payment.findUniqueOrThrow({
@@ -494,6 +552,45 @@ export async function payOnlineOrder(ctx: TenantContext, id: string, provider: s
     )
   }
   return { checkoutUrl: shop.checkoutUrl, order: shop }
+}
+
+// ── codes and points ────────────────────────────────────────────────────────
+
+/** A promo code on an order waiting for payment. Its limits and rules are the register's. */
+export async function shopApplyCode(ctx: TenantContext, id: string, code: string) {
+  await awaitingPayment(ctx, id)
+  await applyCode(ctx, id, { code })
+  return shopOrder(ctx, id)
+}
+
+/** Spend points on an order waiting for payment. Only its customer, signed in, can. */
+export async function shopRedeemPoints(
+  ctx: TenantContext,
+  id: string,
+  customerId: string,
+  amountMinor: number,
+) {
+  const order = await awaitingPayment(ctx, id)
+  if (order.customerId !== customerId) {
+    throw new HttpError(403, 'forbidden', 'Sign in with the email on this order to use its points.')
+  }
+  await redeemPoints(ctx, id, { amountMinor })
+  return shopOrder(ctx, id)
+}
+
+/** Take a code or points off an order waiting for payment. Points go back to the customer. */
+export async function shopRemoveDiscount(ctx: TenantContext, id: string, discountId: string) {
+  await awaitingPayment(ctx, id)
+  const discount = await ctx.db.orderDiscount.findUnique({
+    where: { id: discountId },
+    select: { orderId: true, source: true, code: true, removedAt: true },
+  })
+  if (!discount || discount.orderId !== id || discount.removedAt) throw notFound('Discount')
+  if (discount.source !== 'LOYALTY' && !discount.code) {
+    throw conflict('invalid_state', 'This discount comes with the order and stays on it.')
+  }
+  await removeDiscount(ctx, id, discountId, {})
+  return shopOrder(ctx, id)
 }
 
 // ── the staff's actions ─────────────────────────────────────────────────────

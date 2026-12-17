@@ -1,15 +1,18 @@
 /* <tala-shop>'s own styles, inside its shadow root: the site's CSS doesn't reach in, and these
    don't leak out. Theme with custom properties on the element, e.g.
-   tala-shop { --tala-accent: #6b3e26; } */
+   tala-shop { --tala-accent: #6b3e26; }
+   The channel's colors (set in the admin) come next, then these defaults. */
 :host {
-  --accent: var(--tala-accent, #1f1f1f);
-  --accent-text: var(--tala-accent-text, #fff);
-  --surface: var(--tala-surface, #fff);
-  --text: var(--tala-text, #1f1f1f);
+  all: initial;
+}
+.tala-shop {
+  --accent: var(--tala-accent, var(--tala-channel-accent, #1f1f1f));
+  --accent-text: var(--tala-accent-text, var(--tala-channel-accent-text, #fff));
+  --surface: var(--tala-surface, var(--tala-channel-surface, #fff));
+  --text: var(--tala-text, var(--tala-channel-text, #1f1f1f));
   --muted: var(--tala-muted, #6b6b6b);
   --line: var(--tala-line, #e6e6e6);
-  --radius: var(--tala-radius, 14px);
-  all: initial;
+  --radius: var(--tala-radius, var(--tala-channel-radius, 14px));
   font-family: var(--tala-font, system-ui, -apple-system, 'Segoe UI', sans-serif);
   color: var(--text);
 }
@@ -381,4 +384,93 @@ legend {
 }
 .status h2 {
   margin-top: 0;
+}
+
+/* Release 2 (docs/design/online-ordering-2.md): logo, later days, codes, points, tips, account. */
+.bag .logo {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}
+.choice.later {
+  flex-wrap: wrap;
+}
+.choice.later label {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+}
+.link {
+  border: 0;
+  background: none;
+  padding: 6px 0;
+  color: var(--text);
+  text-decoration: underline;
+}
+.extras {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 14px 0 4px;
+}
+.applied {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.applied li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 14px;
+}
+.code {
+  display: flex;
+  gap: 8px;
+}
+.code input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  text-transform: uppercase;
+}
+.code .secondary {
+  width: auto;
+  min-height: 44px;
+}
+.tips {
+  margin: 10px 0 0;
+}
+.tips .chips {
+  flex-wrap: wrap;
+  padding-bottom: 0;
+}
+.chips button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.total.discount {
+  border-top: 0;
+  margin: 4px 0;
+  padding-top: 0;
+  font-weight: 400;
+}
+.account h2 {
+  margin-top: 18px;
+}
+.lines.past li {
+  align-items: center;
+  gap: 10px;
+}
+.lines.past .secondary {
+  width: auto;
+  flex: none;
+  min-height: 40px;
 }

@@ -1,4 +1,13 @@
-import type { PlaceOnlineOrder, ShopCheckout, ShopMenu, ShopOrder } from '@talajs/contracts'
+import type {
+  PlaceOnlineOrder,
+  ShopCheckout,
+  ShopCustomer,
+  ShopMenu,
+  ShopOrder,
+  ShopPastOrders,
+  ShopSession,
+  UpdateShopCustomer,
+} from '@talajs/contracts'
 
 export class ShopError extends Error {
   constructor(
@@ -11,8 +20,11 @@ export class ShopError extends Error {
   }
 }
 
-/** The public shop API (`/v1/shop`), with the channel's key. No cookies. */
-export function shopApi(apiBase: string, key: string) {
+/**
+ * The public shop API (`/v1/shop`), with the channel's key and, when signed in, the customer's
+ * token. No cookies.
+ */
+export function shopApi(apiBase: string, key: string, customerToken: () => string | null) {
   const base = apiBase.replace(/\/+$/, '')
   async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
     let res: Response
@@ -22,6 +34,7 @@ export function shopApi(apiBase: string, key: string) {
         credentials: 'omit',
         headers: {
           'x-tala-key': key,
+          ...(customerToken() ? { 'x-tala-customer': customerToken() ?? '' } : {}),
           ...(body === undefined ? {} : { 'content-type': 'application/json' }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -57,8 +70,27 @@ export function shopApi(apiBase: string, key: string) {
       },
     ) => request<ShopOrder>('POST', '/orders', input),
     order: (token: string) => request<ShopOrder>('GET', `/orders/${encodeURIComponent(token)}`),
-    pay: (token: string, provider: string) =>
-      request<ShopCheckout>('POST', `/orders/${encodeURIComponent(token)}/pay`, { provider }),
+    pay: (token: string, provider: string, tipMinor: number) =>
+      request<ShopCheckout>('POST', `/orders/${encodeURIComponent(token)}/pay`, {
+        provider,
+        tipMinor,
+      }),
+    code: (token: string, code: string) =>
+      request<ShopOrder>('POST', `/orders/${encodeURIComponent(token)}/code`, { code }),
+    points: (token: string, amountMinor: number) =>
+      request<ShopOrder>('POST', `/orders/${encodeURIComponent(token)}/points`, { amountMinor }),
+    removeDiscount: (token: string, discountId: string) =>
+      request<ShopOrder>(
+        'DELETE',
+        `/orders/${encodeURIComponent(token)}/discounts/${encodeURIComponent(discountId)}`,
+      ),
+    signIn: (email: string) => request<null>('POST', '/sign-in', { email }),
+    verify: (email: string, code: string) =>
+      request<ShopSession>('POST', '/sign-in/verify', { email, code }),
+    me: () => request<ShopCustomer>('GET', '/me'),
+    updateMe: (input: UpdateShopCustomer) => request<ShopCustomer>('PATCH', '/me', input),
+    myOrders: () => request<ShopPastOrders>('GET', '/me/orders?limit=20'),
+    signOut: () => request<null>('POST', '/me/sign-out'),
   }
 }
 export type ShopApi = ReturnType<typeof shopApi>
