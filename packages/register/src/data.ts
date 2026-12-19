@@ -2,6 +2,7 @@ import type {
   Category,
   Customer,
   FiscalField,
+  FloorView,
   Item,
   LoyaltyProgram,
   ModifierGroup,
@@ -68,8 +69,13 @@ export interface RegisterData {
   /** Open tabs in this store, newest first. */
   loadOpenTabs(): Promise<OrderHeader[]>
   loadOrder(id: string): Promise<Order>
-  /** Open an order (a sale, or a tab with `tabName`) with its first lines. */
-  openOrder(input: { id: string; lines: LineInput[]; tabName?: string }): Promise<Order>
+  /** Open an order (a sale, or a tab with `tabName`, at `tableId`) with its first lines. */
+  openOrder(input: {
+    id: string
+    lines: LineInput[]
+    tabName?: string
+    tableId?: string
+  }): Promise<Order>
   addLines(order: Order, lines: LineInput[]): Promise<Order>
   pay(order: Order, tender: Tender): Promise<Order>
   /** Close a fully paid order; `taxProfileId` makes it a business invoice. */
@@ -87,6 +93,27 @@ export interface RegisterData {
   availability?: { set(itemId: string, available: boolean): Promise<void> }
   /** Present when the store takes online orders (online): the Online button and its list. */
   online?: RegisterOnline
+  /**
+   * Present when the register works with tables (online; docs/design/tables.md): Tabs opens the
+   * floor, and a tab can be moved, split onto another check, merged or handed off.
+   */
+  floor?: RegisterFloor
+}
+
+/** Where moved lines go: another open tab, or a new one. */
+export type MoveTo = { orderId: string } | { newTab: { tabName: string; tableId: string | null } }
+
+export interface RegisterFloor {
+  /** Sections, tables and open tabs in this store. The register polls it while it's open. */
+  load(): Promise<FloorView>
+  /** Who is on the register now, for "Mine" and handing off; null when no one is. */
+  staffProfileId: string | null
+  /** Move the tab to another table, or to none (the bar). */
+  moveTab(order: Order, tableId: string | null): Promise<Order>
+  moveLines(order: Order, lineIds: string[], to: MoveTo): Promise<{ from: Order; to: Order }>
+  /** Put every line on `intoOrderId` and close this tab; returns that tab. */
+  merge(order: Order, intoOrderId: string): Promise<Order>
+  handOff(orderIds: string[], staffProfileId: string | null): Promise<void>
 }
 
 /**

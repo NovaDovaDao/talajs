@@ -54,6 +54,8 @@ const byText = (selector: string, text: string | RegExp) =>
     typeof text === 'string' ? e.textContent?.trim() === text : text.test(e.textContent ?? ''),
   )
 const button = (text: string | RegExp) => byText('button', text) as HTMLButtonElement
+const labelled = (label: string) =>
+  document.querySelector<HTMLElement>(`[aria-label="${label}"]`) as HTMLElement
 /** The total shown in the bar (phones) or the cart column (tablets). */
 const total = () => document.querySelector<HTMLElement>('[data-total]') as HTMLElement
 const onScreen = (el: HTMLElement) => {
@@ -208,7 +210,7 @@ describe('customer display', () => {
     await userEvent.click(button(/^Charge$/))
     await vi.waitFor(() => expect(last()).toMatchObject({ kind: 'pay', dueMinor: 660, qr: null }))
     await userEvent.click(button('Cash'))
-    await userEvent.click(button(/^Half/))
+    await userEvent.click(labelled('Split between more'))
     await userEvent.click(button(/^Take \$3\.30 cash/))
     await vi.waitFor(() =>
       expect(last()).toMatchObject({ kind: 'pay', paidMinor: 330, dueMinor: 330 }),
@@ -237,7 +239,7 @@ describe('payment', () => {
 
     await vi.waitFor(() => expect(button('Cash')).toBeTruthy())
     await userEvent.click(button('Cash'))
-    await userEvent.click(button(/^Half/))
+    await userEvent.click(labelled('Split between more'))
     await userEvent.click(button('$5.00'))
     await vi.waitFor(() => expect(byText('[role=status]', 'Change $1.70')).toBeTruthy())
     await userEvent.click(button(/^Take \$3\.30 cash/))
@@ -546,5 +548,101 @@ describe('online orders', () => {
     await vi.waitFor(() =>
       expect(document.querySelectorAll('[data-testid=online-order]')).toHaveLength(1),
     )
+  })
+})
+
+describe('tables', () => {
+  const table = (name: string) =>
+    document.querySelector<HTMLButtonElement>(`[data-table="${name}"]`) as HTMLButtonElement
+  const dialog = (text: string | RegExp) => byText('[role=dialog] button', text) as HTMLElement
+
+  it('opens a tab at a table, repeats a round, splits a guest off, merges and hands off', async () => {
+    const fake = await mount(TABLET, { floor: true })
+    await userEvent.click(tile('Croissant'))
+    await userEvent.click(button(/Tabs/))
+    await vi.waitFor(() => expect(table('T1')).toBeTruthy())
+    expect(document.querySelector('[data-floor-grid]')).toBeTruthy()
+    expect(table('T1').getAttribute('aria-label')).toBe('T1: free table for 4')
+    await userEvent.click(table('T1'))
+    await vi.waitFor(() => expect(byText('aside div', 'New tab at T1')).toBeTruthy())
+    await userEvent.click(button('Open at T1'))
+    await vi.waitFor(() => expect(count()).toBe(0))
+    expect(fake.calls).toEqual(['open:T1'])
+
+    // The tile shows the tab; tapping it picks the tab.
+    await userEvent.click(button(/Tabs/))
+    await vi.waitFor(() => expect(table('T1').getAttribute('aria-label')).toBe('T1: T1, $3.30 due'))
+    await userEvent.click(table('T1'))
+    await vi.waitFor(() => expect(labelled('More for this tab')).toBeTruthy())
+
+    // Another round: the last round goes in the cart, then on the tab.
+    await userEvent.click(labelled('More for this tab'))
+    await userEvent.click(dialog(/^Another round/))
+    await vi.waitFor(() => expect(count()).toBe(1))
+    await userEvent.click(button('Add to tab'))
+    await vi.waitFor(() => expect(fake.calls).toContainEqual(expect.stringMatching(/^add:.+:1$/)))
+
+    // Move one croissant to a new check for Ben, at the same table.
+    await userEvent.click(button(/Tabs/))
+    await vi.waitFor(() => expect(table('T1').getAttribute('aria-label')).toContain('$6.60'))
+    await userEvent.click(table('T1'))
+    await vi.waitFor(() => expect(labelled('More for this tab')).toBeTruthy())
+    await userEvent.click(labelled('More for this tab'))
+    await userEvent.click(dialog(/^Move items/))
+    await vi.waitFor(() =>
+      expect(document.querySelector('[role=dialog] [role=checkbox]')).toBeTruthy(),
+    )
+    await userEvent.click(document.querySelector('[role=dialog] [role=checkbox]') as HTMLElement)
+    await userEvent.fill(page.getByLabelText('Name of the new check'), 'Ben')
+    await userEvent.click(dialog('Move 1 item'))
+    await vi.waitFor(() => expect(fake.calls).toContain('move-lines:1:1'))
+    await vi.waitFor(() =>
+      expect(byText('[data-sonner-toast]', /Moved 1 item to Ben/)).toBeTruthy(),
+    )
+
+    // Two checks at T1: a chooser. Merge Ben's back into T1.
+    await userEvent.click(labelled('Stop adding to this tab'))
+    await userEvent.click(button(/Tabs/))
+    await vi.waitFor(() => expect(table('T1').getAttribute('aria-label')).toContain('2 checks'))
+    await userEvent.click(table('T1'))
+    await vi.waitFor(() => expect(dialog(/New check at T1/)).toBeTruthy())
+    await userEvent.click(dialog(/^Ben/))
+    await vi.waitFor(() => expect(labelled('More for this tab')).toBeTruthy())
+    await userEvent.click(labelled('More for this tab'))
+    await userEvent.click(dialog(/^Merge into another tab/))
+    await vi.waitFor(() => expect(dialog(/^T1/)).toBeTruthy())
+    await userEvent.click(dialog(/^T1/))
+    await vi.waitFor(() => expect(fake.calls).toContain('merge:2'))
+
+    // End of the shift: give my tabs to Rosa.
+    await userEvent.click(labelled('Stop adding to this tab'))
+    await userEvent.click(button(/Tabs/))
+    await vi.waitFor(() => expect(dialog(/Hand off my tabs \(1\)/)).toBeTruthy())
+    await userEvent.click(dialog(/Hand off my tabs/))
+    await vi.waitFor(() => expect(dialog(/^Rosa/)).toBeTruthy())
+    expect(dialog(/^Ana/)).toBeUndefined()
+    await userEvent.click(dialog(/^Rosa/))
+    await vi.waitFor(() => expect(fake.calls).toContain('hand-off:1:Rosa'))
+  })
+
+  it('splits the bill evenly, counting down as each guest pays', async () => {
+    const fake = await mount(TABLET)
+    for (let i = 0; i < 3; i++) await userEvent.click(tile('Croissant'))
+    await vi.waitFor(() => expect(total().textContent).toBe('$9.90'))
+    await userEvent.click(button(/^Charge$/))
+    await vi.waitFor(() => expect(button('Cash')).toBeTruthy())
+    await userEvent.click(button('Cash'))
+    for (let i = 0; i < 2; i++) await userEvent.click(labelled('Split between more'))
+    await vi.waitFor(() => expect(byText('p', 'Guest 1 of 3 · $3.30 each')).toBeTruthy())
+    await userEvent.click(button(/^Take \$3\.30 cash/))
+    await vi.waitFor(() => expect(byText('[role=status]', /\$6\.60 left to pay/)).toBeTruthy())
+    await userEvent.click(button('Cash'))
+    expect(byText('p', 'Guest 2 of 3 · $3.30 each')).toBeTruthy()
+    await userEvent.click(button(/^Take \$3\.30 cash/))
+    await vi.waitFor(() => expect(byText('[role=status]', /\$3\.30 left to pay/)).toBeTruthy())
+    expect(fake.calls.filter((c) => c.startsWith('pay:'))).toEqual([
+      'pay:CASH:330:0',
+      'pay:CASH:330:0',
+    ])
   })
 })

@@ -338,6 +338,9 @@ export function OrderDetail() {
             </Button>
             Order {order.number}
             {order.tabName && <span className="text-muted-foreground">· {order.tabName}</span>}
+            {order.tableName && order.tableName !== order.tabName && (
+              <span className="text-muted-foreground">· {order.tableName}</span>
+            )}
             <OrderStatusBadge status={order.status} isTab={order.isTab} />
             <FulfillmentBadge fulfillment={order.fulfillment} />
           </span>
@@ -604,11 +607,19 @@ export function OrderDetail() {
                     Completed {when(order.completedAt)} by {order.completedBy}
                   </p>
                 )}
-                {order.voidedAt && (
-                  <p>
-                    Voided {when(order.voidedAt)} by {order.voidedBy}: {order.voidReason}
-                  </p>
-                )}
+                {order.voidedAt &&
+                  (order.mergedIntoId ? (
+                    <p>
+                      {order.voidReason} {when(order.voidedAt)} by {order.voidedBy}.{' '}
+                      <Link to={`../${order.mergedIntoId}`} relative="path" className="underline">
+                        See that tab
+                      </Link>
+                    </p>
+                  ) : (
+                    <p>
+                      Voided {when(order.voidedAt)} by {order.voidedBy}: {order.voidReason}
+                    </p>
+                  ))}
                 {order.receiptSentAt && <p>Receipt emailed {when(order.receiptSentAt)}</p>}
               </CardContent>
             </Card>

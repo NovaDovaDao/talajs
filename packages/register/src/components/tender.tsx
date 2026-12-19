@@ -9,7 +9,9 @@ import {
   Building2,
   CreditCard,
   HandCoins,
+  Minus,
   Percent,
+  Plus,
   Sparkles,
   Ticket,
   UserRound,
@@ -88,7 +90,12 @@ export function TenderSheet({
   const [reference, setReference] = useState('')
   const [busy, setBusy] = useState(false)
   const [lastPaid, setLastPaid] = useState<string | null>(null)
+  /** Splitting evenly: into how many, and how many have paid their share here. */
+  const [split, setSplit] = useState<{ ways: number; paid: number } | null>(null)
   const refId = useId()
+  /** One guest's share of what's left: the rest split between those still to pay. */
+  const share = (balance: number, s: { ways: number; paid: number }) =>
+    Math.ceil(balance / Math.max(s.ways - s.paid, 1))
 
   const towards = amount ?? 0
   const owed = towards + (tip ?? 0)
@@ -100,7 +107,9 @@ export function TenderSheet({
     onOrder?.(next)
     if (next.balanceDueMinor <= 0) return onPaid({ order: next, changeMinor })
     setLastPaid(`${label}. ${money(next.balanceDueMinor, currency)} left to pay.`)
-    setAmount(next.balanceDueMinor)
+    const nextSplit = split && { ways: split.ways, paid: Math.min(split.paid + 1, split.ways - 1) }
+    setSplit(nextSplit)
+    setAmount(nextSplit ? share(next.balanceDueMinor, nextSplit) : next.balanceDueMinor)
     setTip(null)
     setTendered(null)
     setReference('')
@@ -111,8 +120,13 @@ export function TenderSheet({
   const changed = (next: Order) => {
     setOrder(next)
     onOrder?.(next)
-    setAmount(next.balanceDueMinor)
+    setAmount(split ? share(next.balanceDueMinor, split) : next.balanceDueMinor)
     setTendered(null)
+  }
+  const splitInto = (ways: number) => {
+    const next = ways < 2 ? null : { ways, paid: Math.min(split?.paid ?? 0, ways - 1) }
+    setSplit(next)
+    setAmount(next ? share(due, next) : due)
   }
   const removeDiscount = async (discountId: string) => {
     if (!data.discounts) return
@@ -293,22 +307,39 @@ export function TenderSheet({
         onChange={setAmount}
         currency={currency}
       />
-      <div className="flex flex-wrap gap-2">
-        {[
-          ['All', due],
-          ['Half', Math.ceil(due / 2)],
-          ['A third', Math.ceil(due / 3)],
-        ].map(([label, n]) => (
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="outline" className="h-11" onClick={() => splitInto(1)}>
+          All · {money(due, currency)}
+        </Button>
+        <div className="flex items-center gap-1 rounded-lg border p-0.5">
           <Button
-            key={label as string}
-            variant="outline"
-            className="h-11"
-            onClick={() => setAmount(n as number)}
+            size="icon-touch"
+            variant="ghost"
+            aria-label="Split between fewer"
+            disabled={!split}
+            onClick={() => splitInto((split?.ways ?? 1) - 1)}
           >
-            {label} · {money(n as number, currency)}
+            <Minus />
           </Button>
-        ))}
+          <span className="min-w-24 text-center text-sm tabular-nums" data-split>
+            {split ? `Split ${split.ways} ways` : 'Split evenly'}
+          </span>
+          <Button
+            size="icon-touch"
+            variant="ghost"
+            aria-label="Split between more"
+            disabled={(split?.ways ?? 1) >= 20}
+            onClick={() => splitInto((split?.ways ?? 1) + 1)}
+          >
+            <Plus />
+          </Button>
+        </div>
       </div>
+      {split && (
+        <p className="text-sm text-muted-foreground tabular-nums">
+          Guest {split.paid + 1} of {split.ways} · {money(share(due, split), currency)} each
+        </p>
+      )}
       {amount !== null && amount > due && (
         <p className="text-sm text-destructive">More than what's left to pay.</p>
       )}

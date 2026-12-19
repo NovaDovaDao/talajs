@@ -1,3 +1,4 @@
+import type { FloorTab, FloorTable } from '@talajs/contracts'
 import {
   allocateDiscounts,
   type Customer,
@@ -134,6 +135,8 @@ export function fakeData(
       people: { name: string; phone?: string; points: number }[]
       redemptionRate: number
     }
+    /** Tables: a Patio with T1 and T2 on a grid, a Bar with seat B1; Ana is on the register. */
+    floor?: boolean
   } = {},
 ) {
   if (opts.pricesIncludeTax) catalog.store.pricesIncludeTax = true
@@ -162,6 +165,37 @@ export function fakeData(
   }))
   const orders = new Map<string, Order>()
   const calls: string[] = []
+  const patio = id()
+  const barSection = id()
+  const ana = id()
+  const rosa = id()
+  const table = (
+    name: string,
+    sectionId: string,
+    kind: FloorTable['kind'],
+    grid: FloorTable['grid'],
+  ): FloorTable => ({
+    id: id(),
+    storeId: catalog.store.id,
+    sectionId,
+    name,
+    kind,
+    seats: kind === 'SEAT' ? 1 : 4,
+    position: 0,
+    grid,
+    archivedAt: null,
+    createdAt: now(),
+    updatedAt: now(),
+  })
+  const tables = opts.floor
+    ? [
+        table('T1', patio, 'TABLE', { row: 1, col: 1, w: 1, h: 1 }),
+        table('T2', patio, 'BOOTH', { row: 1, col: 2, w: 2, h: 1 }),
+        table('B1', barSection, 'SEAT', null),
+      ]
+    : []
+  const tableName = (tableId: string | null | undefined) =>
+    tables.find((t) => t.id === tableId)?.name ?? null
   let number = 0
   const variants = new Map(
     catalog.items.flatMap((i) => i.variants.map((v) => [v.id, { item: i, variant: v }] as const)),
@@ -300,12 +334,15 @@ export function fakeData(
         storeId: catalog.store.id,
         terminalId: null,
         customerId: null,
-        staffProfileId: null,
+        staffProfileId: opts.floor ? ana : null,
         number: String(++number),
         status: 'OPEN',
         source: 'POS',
         isTab: !!input.tabName,
         tabName: input.tabName ?? null,
+        tableId: input.tableId ?? null,
+        tableName: tableName(input.tableId),
+        mergedIntoId: null,
         note: null,
         currency: catalog.store.currency,
         pricesIncludeTax: catalog.store.pricesIncludeTax,
@@ -682,6 +719,89 @@ export function fakeData(
       async cancel(order, reason) {
         calls.push(`online-cancel:${order.number}:${reason}`)
         return update(order, { fulfillment: 'CANCELED', status: 'VOIDED', voidReason: reason })
+      },
+    }
+  }
+  if (opts.floor) {
+    const update = (orderId: string, patch: Partial<Order>) =>
+      save(reprice({ ...get(orderId), ...patch } as Order))
+    data.floor = {
+      staffProfileId: ana,
+      async load() {
+        const staffName = (sid: string | null) =>
+          sid === ana ? 'Ana' : sid === rosa ? 'Rosa' : null
+        const tabs: FloorTab[] = [...orders.values()]
+          .filter((o) => o.status === 'OPEN' && (o.isTab || o.tableId))
+          .map((o) => ({
+            id: o.id,
+            number: o.number,
+            tabName: o.tabName,
+            tableId: o.tableId,
+            staffProfileId: o.staffProfileId,
+            staffName: staffName(o.staffProfileId),
+            openedAt: o.openedAt,
+            lastLineAt: o.lines.at(-1)?.addedAt ?? null,
+            totalMinor: o.totalMinor,
+            balanceDueMinor: o.balanceDueMinor,
+            currency: o.currency,
+            version: o.version,
+          }))
+        const section = (sid: string, name: string, position: number) => ({
+          id: sid,
+          storeId: catalog.store.id,
+          name,
+          position,
+          archivedAt: null,
+          createdAt: now(),
+          updatedAt: now(),
+        })
+        return {
+          sections: [section(patio, 'Patio', 0), section(barSection, 'Bar', 1)],
+          tables,
+          tabs,
+          staff: [
+            { id: ana, name: 'Ana', working: true },
+            { id: rosa, name: 'Rosa', working: true },
+          ],
+        }
+      },
+      async moveTab(order, tableId) {
+        calls.push(`move-tab:${order.number}:${tableName(tableId) ?? ''}`)
+        return update(order.id, { tableId, tableName: tableName(tableId) })
+      },
+      async moveLines(order, lineIds, to) {
+        const from = get(order.id)
+        const moving = from.lines.filter((l) => lineIds.includes(l.id))
+        let toId: string
+        if ('orderId' in to) {
+          toId = to.orderId
+        } else {
+          toId = (
+            await data.openOrder({
+              id: uuidv7(),
+              lines: [],
+              tabName: to.newTab.tabName,
+              ...(to.newTab.tableId ? { tableId: to.newTab.tableId } : {}),
+            })
+          ).id
+        }
+        calls.push(`move-lines:${order.number}:${lineIds.length}`)
+        const target = get(toId)
+        return {
+          from: update(order.id, { lines: from.lines.filter((l) => !lineIds.includes(l.id)) }),
+          to: update(toId, { lines: [...target.lines, ...moving] }),
+        }
+      },
+      async merge(order, intoOrderId) {
+        calls.push(`merge:${order.number}`)
+        const from = get(order.id)
+        const into = get(intoOrderId)
+        update(order.id, { lines: [], status: 'VOIDED', mergedIntoId: intoOrderId })
+        return update(intoOrderId, { lines: [...into.lines, ...from.lines] })
+      },
+      async handOff(orderIds, staffProfileId) {
+        calls.push(`hand-off:${orderIds.length}:${staffProfileId === rosa ? 'Rosa' : ''}`)
+        for (const oid of orderIds) update(oid, { staffProfileId })
       },
     }
   }

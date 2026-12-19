@@ -69,6 +69,9 @@ const headerSelect = {
   source: true,
   isTab: true,
   tabName: true,
+  tableId: true,
+  mergedIntoId: true,
+  table: { select: { name: true } },
   note: true,
   currency: true,
   pricesIncludeTax: true,
@@ -246,12 +249,13 @@ export async function loadOrder(
   const row = await tx.order.findUnique({ where: { id }, select: orderSelect })
   if (!row) throw notFound('Order')
   assertStoreAccess(ctx, row.storeId)
-  const order = withBalance(row)
+  const { table, ...order } = withBalance(row)
   const allocated = allocate(row.lines, row.discounts)
   return {
     fiscal: row.status === 'COMPLETED' ? await orderDocument(ctx, tx, id) : null,
     ...(await orderLoyalty(tx, id, row.customerId)),
     ...order,
+    tableName: table?.name ?? null,
     lines: order.lines.map((l) => ({ ...l, discountMinor: allocated.byLine.get(l.id) ?? 0 })),
     discounts: order.discounts.map((d) => ({
       ...d,
@@ -701,6 +705,24 @@ export async function reprice(tx: TenantTx, order: LockedOrder) {
 
 // ── mutations ───────────────────────────────────────────────────────────────
 
+/** A table in the order's store that isn't archived (docs/design/tables.md). */
+export async function assertTable(tx: TenantTx, storeId: string, tableId: string) {
+  const table = await tx.floorTable.findUnique({
+    where: { id: tableId },
+    select: { storeId: true, archivedAt: true },
+  })
+  if (!table || table.storeId !== storeId) throw notFound('Table')
+  if (table.archivedAt) throw new HttpError(409, 'invalid_state', 'The table is archived')
+}
+
+export async function assertStaff(tx: TenantTx, staffProfileId: string) {
+  const staff = await tx.staffProfile.findUnique({
+    where: { id: staffProfileId },
+    select: { id: true },
+  })
+  if (!staff) throw notFound('Staff profile')
+}
+
 /** Returns `created: false` when an order with this id already exists (a retried create). */
 /** `online` sets an online order's fields (domain/online.ts); it's created in the same insert. */
 export async function createOrder(
@@ -728,13 +750,8 @@ export async function createOrder(
     })
     if (!store) throw notFound('Store')
     if (store.archivedAt) throw new HttpError(409, 'invalid_state', 'The store is archived')
-    if (input.staffProfileId) {
-      const staff = await tx.staffProfile.findUnique({
-        where: { id: input.staffProfileId },
-        select: { id: true },
-      })
-      if (!staff) throw notFound('Staff profile')
-    }
+    if (input.staffProfileId) await assertStaff(tx, input.staffProfileId)
+    if (input.tableId) await assertTable(tx, input.storeId, input.tableId)
     // Row-locks the store, so numbers are handed out one at a time.
     const { nextOrderNumber, currency, pricesIncludeTax } = await tx.store.update({
       where: { id: input.storeId },
@@ -753,6 +770,7 @@ export async function createOrder(
         terminalId: ctx.terminal?.id ?? null,
         isTab: input.isTab,
         tabName: input.tabName,
+        tableId: input.tableId,
         note: input.note,
         currency,
         pricesIncludeTax,
@@ -778,11 +796,13 @@ export async function createOrder(
 export async function updateOrder(ctx: TenantContext, id: string, input: UpdateOrder) {
   const { expectedVersion, ...fields } = input
   return ctx.db.$transaction(async (tx) => {
-    await lockOrder(ctx, tx, id, expectedVersion)
+    const order = await lockOrder(ctx, tx, id, expectedVersion)
     const current = await tx.order.findUnique({
       where: { id },
       select: { isTab: true, tabName: true, customerId: true },
     })
+    if (fields.tableId) await assertTable(tx, order.storeId, fields.tableId)
+    if (fields.staffProfileId) await assertStaff(tx, fields.staffProfileId)
     const isTab = fields.isTab ?? current?.isTab
     const tabName = fields.tabName === undefined ? current?.tabName : fields.tabName
     if (isTab && !tabName) throw invalid('A tab needs a name', { path: ['tabName'] })

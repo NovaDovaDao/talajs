@@ -1,6 +1,6 @@
 import type { Order } from '@talajs/contracts'
 import { Button } from '@talajs/ui/components/button'
-import { Minus, Plus, ShoppingBag, Trash2, X } from 'lucide-react'
+import { Ellipsis, MapPin, Minus, Plus, ShoppingBag, Trash2, X } from 'lucide-react'
 import type { Cart, CatalogIndex } from '../cart'
 import { money } from '../money'
 
@@ -12,6 +12,11 @@ export interface CartActions {
   onOpenTab: () => void
   onAddToTab: () => void
   busy: boolean
+  /** A table picked on the floor: Open tab opens it there, named after the table. */
+  seat?: string | null
+  onClearSeat?: () => void
+  /** More for the chosen tab: another round, move, merge, hand off. */
+  onTabActions?: () => void
 }
 
 function Lines({ cart, index }: { cart: Cart; index: CatalogIndex }) {
@@ -75,15 +80,46 @@ function Lines({ cart, index }: { cart: Cart; index: CatalogIndex }) {
 
 function Target({ actions, currency }: { actions: CartActions; currency: string }) {
   const t = actions.target
-  if (!t) return null
+  if (!t) {
+    if (!actions.seat) return null
+    return (
+      <div className="flex items-center gap-2 rounded-lg border border-primary/40 bg-primary/10 p-2 pl-3 text-sm">
+        <MapPin className="size-4 shrink-0" />
+        <div className="min-w-0 flex-1 truncate font-medium">New tab at {actions.seat}</div>
+        <Button
+          size="icon-touch"
+          variant="ghost"
+          aria-label="Don't open a tab at this table"
+          onClick={actions.onClearSeat}
+        >
+          <X />
+        </Button>
+      </div>
+    )
+  }
   return (
     <div className="flex items-center gap-2 rounded-lg border border-primary/40 bg-primary/10 p-2 pl-3 text-sm">
       <div className="min-w-0 flex-1">
-        <div className="truncate font-medium">{t.tabName ?? `Order ${t.number}`}</div>
+        <div className="truncate font-medium">
+          {t.tabName ?? `Order ${t.number}`}
+          {t.tableName && t.tableName !== t.tabName && (
+            <span className="font-normal text-muted-foreground"> · {t.tableName}</span>
+          )}
+        </div>
         <div className="text-muted-foreground tabular-nums">
           {money(t.totalMinor, currency)} so far · {money(t.balanceDueMinor, currency)} due
         </div>
       </div>
+      {actions.onTabActions && (
+        <Button
+          size="icon-touch"
+          variant="ghost"
+          aria-label="More for this tab"
+          onClick={actions.onTabActions}
+        >
+          <Ellipsis />
+        </Button>
+      )}
       <Button
         size="icon-touch"
         variant="ghost"
@@ -150,7 +186,7 @@ function Buttons({ cart, actions }: { cart: Cart; actions: CartActions }) {
         disabled={empty || actions.busy}
         onClick={actions.onOpenTab}
       >
-        Open tab
+        {actions.seat ? `Open at ${actions.seat}` : 'Open tab'}
       </Button>
       <Button size="touch" disabled={empty || actions.busy} onClick={actions.onCharge}>
         Charge
@@ -207,7 +243,8 @@ export function CartBar({
   onOpen: () => void
 }) {
   const label =
-    actions.target?.tabName ?? (actions.target ? `Order ${actions.target.number}` : null)
+    actions.target?.tabName ??
+    (actions.target ? `Order ${actions.target.number}` : actions.seat ? `At ${actions.seat}` : null)
   return (
     <div className="flex items-center gap-2 border-t bg-card p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
       <button

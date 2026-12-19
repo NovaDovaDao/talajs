@@ -363,6 +363,12 @@ Verified, in `examples/worker/test/spike-db.test.ts` (inside workerd, through a 
     - **Other days:** each store takes orders up to 14 days ahead. Payment is due within 24 hours at most; the kitchen sees the order on its day.
     - **The order is the quote:** codes, points and the tip are added to a placed order waiting for payment, so the register's rules apply unchanged.
     - **Customer accounts** per business, signed in with a code by email (and a link when the channel has a website). Spending points needs a signed-in customer.
+23. **Tables, checks and hand-offs (2026-12-19).** Design: [`docs/design/tables.md`](design/tables.md).
+    - **Floor as configuration:** sections and tables (table, booth, seat) per store, with an optional spot on a small grid drawn with CSS grid. No canvas editor.
+    - **Several checks per table.** Split by item into a new check, or evenly at payment.
+    - **Move, merge, hand off:** lines move with their own discounts; nothing that would overpay the tab left behind or break a payment under way. A merged tab is voided with `merged_into_id` and isn't counted as a void at close-out.
+    - **Who to hand off to** comes with the floor (the store's staff, names only), since listing staff profiles is for managers.
+    - **Online** (`RegisterData.floor`), like discounts; selling and paying don't depend on it.
 11. **MCP server for merchants (2026-11-29).** A new, optional `@talajs/mcp` lets people manage their business from Claude (custom connectors) and other MCP clients, as themselves. Design: [`docs/design/mcp.md`](design/mcp.md).
     - **Sign-in:** OAuth 2.1 through `@talajs/auth`, on `@better-auth/oauth-provider`. No API keys.
     - **Scope of a connection:** each one is bound to one business and to the person's current role. Tools call the REST API in-process as the person, so there's no second permission system.
@@ -729,3 +735,6 @@ Things only the maintainer can do. Updated at each milestone; tick them off here
 
 **Payments (when ready)**
 - [ ] Ask the bank for the full ePay integration guide: auth scheme, base URLs, sandbox credentials, response codes, refund/void/status endpoints, and whether there's a hosted page or tokenization (see §7.7).
+
+**Tables (§7.23)**
+- [ ] After deploying 0.19: `tala-db migrate` (migration `0025`), then add the café's sections and tables on the store page.

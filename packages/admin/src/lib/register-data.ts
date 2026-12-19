@@ -2,6 +2,8 @@ import type {
   Category,
   Customer,
   FiscalAccount,
+  FloorTable,
+  FloorView,
   Item,
   LoyaltyProgram,
   ModifierGroup,
@@ -15,7 +17,7 @@ import type {
   TaxRate,
   Tenant,
 } from '@talajs/contracts'
-import type { RegisterData } from '@talajs/register'
+import type { MoveTo, RegisterData } from '@talajs/register'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import type { Api, Query } from './api'
@@ -52,6 +54,15 @@ export function useOnlineRegisterData(
   const client = useQueryClient()
   const fiscal = useFiscalAccount()
   const reasons = useResource<Tenant>('').data?.discountReasons
+  // The floor is offered once the store has a table.
+  const hasFloor =
+    (useQuery({
+      queryKey: ['t', tenant.tenantId, 'floor-tables', 'any', store?.id],
+      queryFn: () =>
+        api.get<Page<FloorTable>>(tenant.path('/floor-tables'), { storeId: store?.id, limit: 1 }),
+      enabled: !!store,
+      staleTime: 60_000,
+    }).data?.data.length ?? 0) > 0
   return useMemo(() => {
     if (!store) return null
     const path = tenant.path
@@ -106,7 +117,7 @@ export function useOnlineRegisterData(
         return page.data
       },
       loadOrder: (id) => api.get<Order>(path(`/orders/${id}`)),
-      openOrder: ({ id, lines, tabName }) =>
+      openOrder: ({ id, lines, tabName, tableId }) =>
         changed(
           api.post<Order>(path('/orders'), {
             id,
@@ -114,6 +125,7 @@ export function useOnlineRegisterData(
             source: 'ADMIN',
             isTab: !!tabName,
             tabName: tabName ?? null,
+            tableId: tableId ?? null,
             lines,
             ...(staffProfileId ? { staffProfileId } : {}),
           }),
@@ -195,6 +207,40 @@ export function useOnlineRegisterData(
             ),
         },
       },
+      // Tables, once the store has one (docs/design/tables.md).
+      ...(hasFloor
+        ? {
+            floor: {
+              staffProfileId,
+              load: () => api.get<FloorView>(path(`/stores/${store.id}/floor`)),
+              moveTab: (order: Order, tableId: string | null) =>
+                changed(
+                  api.patch<Order>(path(`/orders/${order.id}`), {
+                    tableId,
+                    expectedVersion: order.version,
+                  }),
+                ),
+              moveLines: (order: Order, lineIds: string[], to: MoveTo) =>
+                changed(
+                  api.post<{ from: Order; to: Order }>(path(`/orders/${order.id}/move-lines`), {
+                    lineIds,
+                    to,
+                    expectedVersion: order.version,
+                  }),
+                ),
+              merge: (order: Order, intoOrderId: string) =>
+                changed(
+                  api.post<Order>(path(`/orders/${order.id}/merge`), {
+                    intoOrderId,
+                    expectedVersion: order.version,
+                  }),
+                ),
+              handOff: async (orderIds: string[], to: string | null) => {
+                await changed(api.post(path('/orders/hand-off'), { orderIds, staffProfileId: to }))
+              },
+            },
+          }
+        : {}),
       // Online orders, once the store has been set up for them (paused stores still finish theirs).
       ...(store.onlineOrders || store.onlineHours.length > 0
         ? {
@@ -242,7 +288,7 @@ export function useOnlineRegisterData(
           }
         : {}),
     } satisfies RegisterData
-  }, [api, tenant, client, store, staffProfileId, fiscal, reasons])
+  }, [api, tenant, client, store, staffProfileId, fiscal, reasons, hasFloor])
 }
 
 /**

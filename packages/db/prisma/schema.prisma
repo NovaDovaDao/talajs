@@ -98,6 +98,8 @@ model Tenant {
   channelItems     ChannelItem[]
   customerSignIns  CustomerSignIn[]
   customerSessions CustomerSession[]
+  floorSections    FloorSection[]
+  floorTables      FloorTable[]
 
   @@map("tenant")
   @@schema("tala")
@@ -141,6 +143,8 @@ model Store {
   storeItems      StoreItem[]
   stockLevels     StockLevel[]
   orders          Order[]
+  floorSections   FloorSection[]
+  floorTables     FloorTable[]
   fiscalDocuments FiscalDocument[]
   clockEvents     ClockEvent[]
   shifts          Shift[]
@@ -655,6 +659,10 @@ model Order {
   statusUrl        String?           @map("status_url")
   /// When the "your payment didn't go through" email went out.
   remindedAt       DateTime?         @map("reminded_at") @db.Timestamptz(3)
+  /// Where the tab is (docs/design/tables.md). A table can have several.
+  tableId          String?           @map("table_id") @db.Uuid
+  /// A tab merged into another: voided, but not counted as a void.
+  mergedIntoId     String?           @map("merged_into_id") @db.Uuid
   createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -670,6 +678,9 @@ model Order {
   discounts       OrderDiscount[]
   loyaltyEntries  LoyaltyEntry[]
   channel         Channel?            @relation(fields: [tenantId, channelId], references: [tenantId, id], onDelete: Restrict)
+  table           FloorTable?         @relation(fields: [tenantId, storeId, tableId], references: [tenantId, storeId, id], onDelete: Restrict, map: "order_table_fkey")
+  mergedInto      Order?              @relation("OrderMerge", fields: [tenantId, mergedIntoId], references: [tenantId, id], onDelete: Restrict, map: "order_merged_into_fkey")
+  mergedFrom      Order[]             @relation("OrderMerge")
 
   @@unique([tenantId, id])
   @@unique([tenantId, storeId, number])
@@ -2042,5 +2053,67 @@ model CustomerSession {
   @@unique([tenantId, id])
   @@index([tenantId, customerId])
   @@map("customer_session")
+  @@schema("tala")
+}
+
+enum FloorTableKind {
+  TABLE
+  BOOTH
+  SEAT
+
+  @@map("floor_table_kind")
+  @@schema("tala")
+}
+
+/// A part of a store's floor: Bar, Patio, Booths (docs/design/tables.md).
+model FloorSection {
+  id         String    @id @db.Uuid
+  tenantId   String    @map("tenant_id") @db.Uuid
+  storeId    String    @map("store_id") @db.Uuid
+  name       String
+  position   Int       @default(0)
+  archivedAt DateTime? @map("archived_at") @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  store  Store        @relation(fields: [tenantId, storeId], references: [tenantId, id], onDelete: Restrict)
+  tables FloorTable[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, storeId, id])
+  @@unique([tenantId, storeId, name])
+  @@map("floor_section")
+  @@schema("tala")
+}
+
+/// A table, booth or seat. Optionally placed on its section's grid.
+model FloorTable {
+  id         String         @id @db.Uuid
+  tenantId   String         @map("tenant_id") @db.Uuid
+  storeId    String         @map("store_id") @db.Uuid
+  sectionId  String         @map("section_id") @db.Uuid
+  name       String
+  kind       FloorTableKind @default(TABLE)
+  seats      Int            @default(2) @db.SmallInt
+  position   Int            @default(0)
+  gridRow    Int?           @map("grid_row") @db.SmallInt
+  gridCol    Int?           @map("grid_col") @db.SmallInt
+  gridW      Int            @default(1) @map("grid_w") @db.SmallInt
+  gridH      Int            @default(1) @map("grid_h") @db.SmallInt
+  archivedAt DateTime?      @map("archived_at") @db.Timestamptz(3)
+  createdAt  DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant  Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  store   Store        @relation(fields: [tenantId, storeId], references: [tenantId, id], onDelete: Restrict)
+  section FloorSection @relation(fields: [tenantId, storeId, sectionId], references: [tenantId, storeId, id], onDelete: Restrict)
+  orders  Order[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, storeId, id])
+  @@unique([tenantId, storeId, name])
+  @@index([tenantId, sectionId])
+  @@map("floor_table")
   @@schema("tala")
 }

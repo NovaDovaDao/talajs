@@ -358,6 +358,7 @@ export async function placeOnlineOrder(
       staffProfileId: null,
       isTab: false,
       tabName: null,
+      tableId: null,
       note: null,
       lines: input.lines.map((l) => ({
         variantId: l.variantId,

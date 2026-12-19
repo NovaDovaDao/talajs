@@ -1,4 +1,4 @@
-import type { Item, Order, OrderHeader, TaxProfile } from '@talajs/contracts'
+import type { FloorTable, Item, Order, OrderHeader, TaxProfile } from '@talajs/contracts'
 import { uuidv7 } from '@talajs/contracts'
 import { Button } from '@talajs/ui/components/button'
 import { Input } from '@talajs/ui/components/input'
@@ -14,11 +14,13 @@ import {
   CartSheetBody,
   CartSheetFooter,
 } from './components/cart'
+import { FloorSheet, floorKey } from './components/floor-sheet'
 import { ALL, Favourites, ItemFilters, ItemGrid } from './components/item-grid'
 import { ItemSheet } from './components/item-sheet'
 import { OnlineButton } from './components/online-sheet'
 import { Panel } from './components/panel'
 import { ReceiptSheet } from './components/receipt'
+import { TabActions } from './components/tab-actions'
 import { TabsSheet } from './components/tabs-sheet'
 import { type Paid, TenderSheet } from './components/tender'
 import type { ExtraTender, RegisterData } from './data'
@@ -114,6 +116,9 @@ export function Register({
   const [naming, setNaming] = useState(false)
   const [tabName, setTabName] = useState('')
   const [target, setTarget] = useState<Order | null>(null)
+  /** A free table picked on the floor: the next tab opens there. */
+  const [seat, setSeat] = useState<FloorTable | null>(null)
+  const [tabActions, setTabActions] = useState(false)
   const [charging, setCharging] = useState<Order | null>(null)
   const [buyer, setBuyer] = useState<TaxProfile | null>(null)
   const [receipt, setReceipt] = useState<Paid | null>(null)
@@ -125,7 +130,11 @@ export function Register({
   const tabNameId = useId()
 
   const fail = (error: unknown) => toast.error(errorMessage(error), NOTICE)
-  const refreshTabs = () => client.invalidateQueries({ queryKey: ['register', data.key, 'tabs'] })
+  const refreshTabs = () =>
+    Promise.all([
+      client.invalidateQueries({ queryKey: ['register', data.key, 'tabs'] }),
+      client.invalidateQueries({ queryKey: floorKey(data) }),
+    ])
 
   const failRef = useRef(fail)
   failRef.current = fail
@@ -235,7 +244,12 @@ export function Register({
             : await data.loadOrder(target.id)
         setTarget(null)
       } else {
-        order = await data.openOrder({ id: uuidv7(), lines: cart.toInput() })
+        order = await data.openOrder({
+          id: uuidv7(),
+          lines: cart.toInput(),
+          ...(seat ? { tableId: seat.id } : {}),
+        })
+        setSeat(null)
       }
       cart.clear()
       setCartOpen(false)
@@ -257,13 +271,15 @@ export function Register({
     void refreshTabs()
   }
 
-  const openTab = () =>
+  const openTab = (at: FloorTable | null = null) =>
     run(async () => {
       const order = await data.openOrder({
         id: uuidv7(),
         lines: cart.toInput(),
-        tabName: tabName.trim(),
+        tabName: at ? at.name : tabName.trim(),
+        ...(at ? { tableId: at.id } : {}),
       })
+      setSeat(null)
       cart.clear()
       setNaming(false)
       setCartOpen(false)
@@ -283,9 +299,10 @@ export function Register({
       onLinesAdded?.(order)
     })
 
-  const pickTab = (tab: OrderHeader) =>
+  const pickTab = (tab: Pick<OrderHeader, 'id'>) =>
     run(async () => {
       setTarget(await data.loadOrder(tab.id))
+      setSeat(null)
       setTabsOpen(false)
     })
 
@@ -294,11 +311,15 @@ export function Register({
     onClearTarget: () => setTarget(null),
     onCharge: charge,
     onOpenTab: () => {
+      if (seat) return void openTab(seat)
       setTabName('')
       setNaming(true)
     },
     onAddToTab: addToTab,
     busy,
+    seat: seat?.name ?? null,
+    onClearSeat: () => setSeat(null),
+    ...(data.floor ? { onTabActions: () => setTabActions(true) } : {}),
   }
 
   const total = money(cart.totals.totalMinor, index.currency)
@@ -475,7 +496,46 @@ export function Register({
         </Panel>
       )}
 
-      {tabsOpen && <TabsSheet data={data} onPick={pickTab} onClose={() => setTabsOpen(false)} />}
+      {tabsOpen &&
+        (data.floor ? (
+          <FloorSheet
+            data={data}
+            floor={data.floor}
+            onPickTab={(id) => pickTab({ id })}
+            onNewTabAt={(table) => {
+              setTarget(null)
+              setSeat(table)
+              setTabsOpen(false)
+            }}
+            onError={fail}
+            onClose={() => setTabsOpen(false)}
+          />
+        ) : (
+          <TabsSheet data={data} onPick={pickTab} onClose={() => setTabsOpen(false)} />
+        ))}
+
+      {tabActions && target && data.floor && (
+        <TabActions
+          data={data}
+          floor={data.floor}
+          order={target}
+          index={index}
+          onOrder={(order) => setTarget(order)}
+          onAgain={(lines) => {
+            for (const line of lines) cart.add(line)
+            setTabActions(false)
+            setBump((n) => n + 1)
+            toast.success('The last round is in the cart. Check it, then Add to tab.', NOTICE)
+          }}
+          onDone={(message) => {
+            setTabActions(false)
+            void refreshTabs()
+            toast.success(message, NOTICE)
+          }}
+          onError={fail}
+          onClose={() => setTabActions(false)}
+        />
+      )}
 
       {naming && (
         <Panel
@@ -487,7 +547,7 @@ export function Register({
               size="touch"
               className="w-full"
               disabled={!tabName.trim() || busy}
-              onClick={openTab}
+              onClick={() => openTab()}
             >
               Open tab
             </Button>

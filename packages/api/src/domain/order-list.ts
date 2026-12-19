@@ -25,6 +25,9 @@ const itemSelect = {
   source: true,
   isTab: true,
   tabName: true,
+  tableId: true,
+  mergedIntoId: true,
+  table: { select: { name: true } },
   note: true,
   currency: true,
   pricesIncludeTax: true,
@@ -72,7 +75,7 @@ const itemSelect = {
 type Row = Prisma.OrderGetPayload<{ select: typeof itemSelect }>
 
 function item(ctx: TenantContext, row: Row): OrderListItem {
-  const { staffProfile, customer, channel, payments, fiscalDocuments, ...order } = row
+  const { staffProfile, customer, channel, table, payments, fiscalDocuments, ...order } = row
   const paid = payments.filter((p) => p.status === 'SUCCESS').reduce((s, p) => s + p.amountMinor, 0)
   // The current invoice (notes adjusting it don't stand for the order).
   const doc = fiscalDocuments.find((d) => !ctx.fiscal || d.kind in ctx.fiscal.kinds)
@@ -88,6 +91,7 @@ function item(ctx: TenantContext, row: Row): OrderListItem {
     paidMinor: paid - order.refundedMinor,
     balanceDueMinor:
       order.status === 'OPEN' ? Math.max(order.totalMinor - (paid - order.refundedMinor), 0) : 0,
+    tableName: table?.name ?? null,
     staffName: staffProfile?.displayName ?? null,
     customerName: customer?.name ?? null,
     customerEmail: customer?.email ?? null,
