@@ -111,7 +111,12 @@ function TicketCard({
           <h2 className="truncate text-lg font-semibold">
             {ticket.tabName ?? `#${ticket.number}`}
           </h2>
-          {ticket.tabName && <p className="text-xs text-muted-foreground">#{ticket.number}</p>}
+          {(ticket.tabName || ticket.tableName) && (
+            <p className="text-xs text-muted-foreground">
+              #{ticket.number}
+              {ticket.tableName && ticket.tableName !== ticket.tabName && ` · ${ticket.tableName}`}
+            </p>
+          )}
           {ticket.pickupAt !== undefined && (
             <p className="text-xs font-medium text-primary">
               Online ·{' '}

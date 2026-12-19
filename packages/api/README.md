@@ -82,6 +82,10 @@ createTalaApp<Env>({
   - It then calls `adapter.charge` outside any transaction and stores the outcome.
   - Adapters must be idempotent on `paymentId` and `refundId`.
 - **Refunds** (managers only) cover part or all of a successful payment. Named lines can have their stock put back, and a line is never restocked twice.
+- **Tables** (design: [`docs/design/tables.md`](../../docs/design/tables.md)): managers set up `/floor-sections` and `/floor-tables` (`TABLE`, `BOOTH` or `SEAT`, seats, an optional `grid` spot). `GET /stores/{id}/floor` returns sections, tables, every open tab with its server and balance, and the store's staff to hand tabs to. Orders take `tableId`; `PATCH /orders/{id}` also changes `tableId` and `staffProfileId`.
+  - `POST /orders/{id}/move-lines` moves lines to another open tab or a new one (`to: { orderId }` or `{ newTab: { tabName, tableId } }`). Stock stays taken, manual line discounts go with the lines, and automatic promotions are worked out again on both. It's refused while a payment is in progress, for a promotion's free items or lines with points or a code, and if the tab would be left overpaid.
+  - `POST /orders/{id}/merge` puts every line on `intoOrderId` and voids this tab with `mergedIntoId` ("Merged into …"). It's refused if the tab has payments or a manual discount on the whole tab. Merged tabs don't count as voids at close-out. The `order.voided` event carries `mergedIntoId`.
+  - `POST /orders/hand-off` gives tabs to another server (`staffProfileId`, or null).
 
 ## Events, receipts and the queue
 

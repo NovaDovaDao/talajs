@@ -21,6 +21,7 @@ import type { PaymentAdapter } from './payments.js'
 import { registerCatalogRoutes } from './routes/catalog.js'
 import { registerCustomerRoutes } from './routes/customers.js'
 import { registerFiscalRoutes } from './routes/fiscal.js'
+import { registerFloorRoutes } from './routes/floor.js'
 import { registerItemImageRoutes, registerPublicImageRoute } from './routes/images.js'
 import { registerInventoryRoutes } from './routes/inventory.js'
 import { registerKitchenRoutes } from './routes/kitchen.js'
@@ -203,6 +204,7 @@ export function createTalaApp<E = unknown>(options: TalaAppOptions<E>) {
   registerItemImageRoutes(app)
   registerInventoryRoutes(app)
   registerCustomerRoutes(app)
+  registerFloorRoutes(app)
   registerOrderRoutes(app)
   registerSyncRoutes(app)
   registerReportRoutes(app)

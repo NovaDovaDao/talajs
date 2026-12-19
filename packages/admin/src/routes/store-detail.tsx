@@ -12,6 +12,7 @@ import {
 import { ArrowLeft } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router'
+import { FloorEditor } from '@/components/floor-editor'
 import { MoneyInput } from '@/components/money-input'
 import { OnlineSettings } from '@/components/online-settings'
 import { PageBody, PageHeader } from '@/components/page'
@@ -82,7 +83,7 @@ export function StoreDetail() {
             {store.data?.name ?? 'Store'}
           </span>
         }
-        description="What this store sells, and at what price. A price override applies to every variant of the item."
+        description="Online orders, tables, and what this store sells at what price. A price override applies to every variant of the item."
       />
       <PageBody>
         {store.error || items.error || settings.error ? (
@@ -92,6 +93,7 @@ export function StoreDetail() {
         ) : (
           <div className="flex flex-col gap-6">
             <OnlineSettings store={store.data} />
+            <FloorEditor store={store.data} />
             <Table>
               <TableHeader>
                 <TableRow>

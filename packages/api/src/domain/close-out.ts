@@ -89,7 +89,7 @@ export async function closeOut(ctx: TenantContext, q: CloseOutQuery): Promise<Cl
         select: { source: true, label: true, amountMinor: true, appliedBy: true },
       }),
       db.order.findMany({
-        where: { storeId: store.id, status: 'VOIDED', voidedAt: during },
+        where: { storeId: store.id, status: 'VOIDED', voidedAt: during, mergedIntoId: null },
         select: { totalMinor: true, voidedBy: true },
       }),
       // Lines voided on orders that went on to be completed (lines on voided orders count with

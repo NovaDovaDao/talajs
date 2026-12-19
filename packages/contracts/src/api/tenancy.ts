@@ -316,6 +316,9 @@ export const AuditAction = z.enum([
   'day.closed',
   'channel.created',
   'channel.key_rotated',
+  'order.lines_moved',
+  'order.merged',
+  'order.handed_off',
 ])
 export type AuditAction = z.infer<typeof AuditAction>
 

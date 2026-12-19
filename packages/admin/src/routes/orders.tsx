@@ -699,6 +699,9 @@ export function Orders() {
                     {has('tab') && (
                       <TableCell>
                         {o.tabName ?? '—'}
+                        {o.tableName && o.tableName !== o.tabName && (
+                          <span className="text-muted-foreground"> · {o.tableName}</span>
+                        )}
                         {o.isTab && o.status === 'OPEN' && (
                           <span
                             className={`ml-2 text-xs ${tabAgeClass[tabAge(o.openedAt, now).level]}`}

@@ -1,5 +1,6 @@
 export { type Cart, type CartLine, useCart, useCatalogIndex } from './cart'
 export { CustomerDisplay } from './components/customer-display'
+export { FLOOR_POLL_MS } from './components/floor-sheet'
 export { selectionRule } from './components/item-sheet'
 export { ONLINE_POLL_MS } from './components/online-sheet'
 export { Panel } from './components/panel'
@@ -10,8 +11,10 @@ export type {
   DiscountInput,
   ExtraTender,
   LineInput,
+  MoveTo,
   RegisterData,
   RegisterDiscounts,
+  RegisterFloor,
   RegisterOnline,
   Tender,
 } from './data'

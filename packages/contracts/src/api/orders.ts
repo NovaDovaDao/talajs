@@ -185,6 +185,11 @@ const orderFields = {
   source: OrderSource,
   isTab: z.boolean(),
   tabName: z.string().nullable(),
+  /** The table it's at (docs/design/tables.md); null for bar tabs and counter sales. */
+  tableId: Id.nullable(),
+  tableName: z.string().nullable(),
+  /** A tab merged into another: voided, its lines now on that tab. */
+  mergedIntoId: Id.nullable(),
   note: z.string().nullable(),
   currency: z.string(),
   /** Prices are gross, with tax inside (VAT-style), as the store was set when the order opened. */
@@ -317,6 +322,8 @@ export const CreateOrder = z
     staffProfileId: Id.nullable().default(null),
     isTab: z.boolean().default(false),
     tabName: TabName.nullable().default(null),
+    /** The table it's at, in the same store. */
+    tableId: Id.nullable().default(null),
     note: LineNote.nullable().default(null),
     lines: Lines.default([]),
   })
@@ -333,6 +340,10 @@ export const UpdateOrder = z
     customerId: Id.nullable().optional(),
     isTab: z.boolean().optional(),
     tabName: TabName.nullable().optional(),
+    /** Move the order to another table (or none). */
+    tableId: Id.nullable().optional(),
+    /** Who is serving it. */
+    staffProfileId: Id.nullable().optional(),
     note: LineNote.nullable().optional(),
   })
   .meta({ id: 'UpdateOrder' })

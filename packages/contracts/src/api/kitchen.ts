@@ -36,6 +36,8 @@ export const KitchenTicket = z
     number: z.string(),
     source: OrderSource,
     tabName: z.string().nullable(),
+    /** The table it's at, if any. */
+    tableName: z.string().nullable().optional(),
     /** OPEN (a tab or a cart still being paid) or COMPLETED. */
     status: z.enum(['OPEN', 'COMPLETED']),
     openedAt: z.iso.datetime(),
