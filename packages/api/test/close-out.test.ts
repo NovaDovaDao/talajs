@@ -1,11 +1,11 @@
 import { uuidv7 } from '@talajs/contracts'
 import { describe, expect, it } from 'vitest'
 import { today } from '../src/lib/business-day.js'
-import { cafe } from './fixtures.js'
+import { cafe, farCutoff } from './fixtures.js'
 
 describe('close-out', () => {
   it("adds up the day's sales, cash, discounts and voids, and records the count", async () => {
-    const { t, api, store, ids } = await cafe()
+    const { t, api, store, ids } = await cafe({ dayCutoffMinutes: farCutoff() })
     const day = today(store.timezone, store.dayCutoffMinutes)
     const barista = await t.member('STAFF')
     const staff = t.as(barista.caller)
