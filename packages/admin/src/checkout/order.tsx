@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { CheckCircle2, Clock, Loader2, ShoppingBag, XCircle } from 'lucide-react'
 import { useState } from 'react'
 import { errorText, usePageTranslator } from './i18n'
-import { type CheckoutApi, CheckoutPage } from './page'
+import { type CheckoutApi, CheckoutPage, useChannelTheme } from './page'
 
 /** How often the page checks on the order, by state. */
 const POLL: Partial<Record<ShopOrder['fulfillment'], number>> = {
@@ -28,6 +28,7 @@ export function OrderStatus({ token, api }: { token: string; api: CheckoutApi })
     refetchInterval: (q) => (q.state.data ? (POLL[q.state.data.fulfillment] ?? false) : false),
   })
   const tr = usePageTranslator(view.data?.locale)
+  useChannelTheme(view.data?.theme)
 
   if (view.isPending) {
     return (
@@ -65,9 +66,9 @@ export function OrderStatus({ token, api }: { token: string; api: CheckoutApi })
   }
 
   const icons: Record<ShopOrder['fulfillment'], React.ReactNode> = {
-    AWAITING_PAYMENT: <Clock className="size-10 text-amber-600" />,
-    PAID: <CheckCircle2 className="size-10 text-green-600" />,
-    READY: <ShoppingBag className="size-10 text-green-600" />,
+    AWAITING_PAYMENT: <Clock className="size-10 text-(--waiting)" />,
+    PAID: <CheckCircle2 className="size-10 text-(--success)" />,
+    READY: <ShoppingBag className="size-10 text-(--success)" />,
     PICKED_UP: <CheckCircle2 className="size-10 text-muted-foreground" />,
     CANCELED: <XCircle className="size-10 text-destructive" />,
   }
@@ -146,13 +147,13 @@ export function OrderStatus({ token, api }: { token: string; api: CheckoutApi })
                     </span>
                   )}
                 </span>
-                <span className="tabular-nums">{tr.money(l.totalMinor, o.currency)}</span>
+                <span className="tala-amount">{tr.money(l.totalMinor, o.currency)}</span>
               </li>
             ))}
           </ul>
           <div className="mt-2 flex border-t pt-2 font-medium">
             <span className="flex-1">{tr.t('common.total')}</span>
-            <span className="tabular-nums">{tr.money(o.totalMinor, o.currency)}</span>
+            <span className="tala-amount">{tr.money(o.totalMinor, o.currency)}</span>
           </div>
           {!o.pricesIncludeTax && o.taxMinor > 0 && (
             <p className="text-xs text-muted-foreground">

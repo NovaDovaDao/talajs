@@ -2,7 +2,12 @@ import type { PaymentModule } from '@talajs/contracts'
 import { uuidv7 } from '@talajs/contracts'
 import { forbidden, HttpError, notFound } from '../errors.js'
 import { decryptSecret, encryptSecret } from '../lib/crypto.js'
-import type { PaymentAccountContext, PaymentAdapter, SetupResult } from '../payments.js'
+import type {
+  ModuleState,
+  PaymentAccountContext,
+  PaymentAdapter,
+  SetupResult,
+} from '../payments.js'
 import type { TenantContext } from '../types.js'
 import { audit } from './audit.js'
 
@@ -40,10 +45,71 @@ export async function accountFor(ctx: TenantContext, adapter: PaymentAdapter) {
   return contextFor(ctx, await rowFor(ctx, adapter.id))
 }
 
+/** How long a module's own status check is trusted before it's asked again. */
+export const STATUS_TTL_MS = 60_000
+/** A status check slower than this counts as failed (the last known state is used instead). */
+const STATUS_TIMEOUT_MS = 3_000
+
+/**
+ * The last answer each module's `status` check gave, per tenant, in this isolate. A check that
+ * throws or times out keeps the last answer, so one slow call to a provider (a public RPC, say)
+ * doesn't close the shop. Only the module saying so ("not set up", "needs funds") does.
+ */
+const lastStatus = new Map<string, { at: number; state: ModuleState }>()
+
+type StatusCheck = { state: ModuleState; stale: boolean } | { state: null; reason: string }
+
+async function checkStatus(
+  ctx: TenantContext,
+  adapter: PaymentAdapter & { status: NonNullable<PaymentAdapter['status']> },
+  row: Row | null,
+  fresh: boolean,
+): Promise<StatusCheck> {
+  const key = `${ctx.tenantId}:${adapter.id}`
+  const known = lastStatus.get(key)
+  if (!fresh && known && Date.now() - known.at < STATUS_TTL_MS) {
+    return { state: known.state, stale: false }
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const state = await Promise.race([
+      adapter.status(contextFor(ctx, row)),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`no answer in ${STATUS_TIMEOUT_MS / 1000}s`)),
+          STATUS_TIMEOUT_MS,
+        )
+      }),
+    ])
+    lastStatus.set(key, { at: Date.now(), state })
+    return { state, stale: false }
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    console.error(
+      `tala: payment module "${adapter.id}" status check failed for tenant ${ctx.tenantId}` +
+        `${known ? ', using its last known state' : ''}: ${reason}`,
+    )
+    return known ? { state: known.state, stale: true } : { state: null, reason }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export interface ModuleCheck {
+  /** Ask the module now rather than trust an answer from the last minute (paying does). */
+  fresh?: boolean
+  /**
+   * When the check fails and there's no earlier answer: `false` (default) reports the module
+   * unavailable; `true` assumes it's fine, so only a definite answer closes the shop's menu.
+   */
+  assumeReady?: boolean
+}
+
 /** Whether a module can take payments now, and what to tell the owner. */
 export async function moduleOf(
   ctx: TenantContext,
   adapter: PaymentAdapter,
+  check: ModuleCheck = {},
 ): Promise<PaymentModule> {
   const base = {
     provider: adapter.id,
@@ -71,32 +137,32 @@ export async function moduleOf(
       details: (row.config ?? {}) as Record<string, unknown>,
     }
   }
-  if (!adapter.status) {
+  const { status } = adapter
+  if (!status) {
     return { ...base, status: 'READY', message: null, available: true, details: {} }
   }
-  try {
-    const state = await adapter.status(contextFor(ctx, row))
+  const result = await checkStatus(ctx, { ...adapter, status }, row, check.fresh ?? false)
+  if (!result.state) {
     return {
       ...base,
-      status: state.status,
-      message: state.message ?? null,
-      available: state.status === 'READY',
-      details: state.details ?? {},
-    }
-  } catch (error) {
-    console.error(`tala: payment module "${adapter.id}" status failed`, error)
-    return {
-      ...base,
-      status: 'NOT_SET_UP',
+      status: check.assumeReady ? 'READY' : 'NOT_SET_UP',
       message: 'Could not check the module right now. Try again shortly.',
-      available: false,
+      available: check.assumeReady ?? false,
       details: {},
     }
+  }
+  const { state } = result
+  return {
+    ...base,
+    status: state.status,
+    message: state.message ?? null,
+    available: state.status === 'READY',
+    details: state.details ?? {},
   }
 }
 
 export async function listModules(ctx: TenantContext) {
-  return Promise.all(ctx.payments.map((a) => moduleOf(ctx, a)))
+  return Promise.all(ctx.payments.map((a) => moduleOf(ctx, a, { fresh: true })))
 }
 
 /** Connect or update a module: the adapter validates the settings; its secret is encrypted. */
@@ -137,7 +203,7 @@ export async function setupModule(
       details: { provider, config: result.config, newSecret: Boolean(result.secret) },
     })
   })
-  return moduleOf(ctx, adapter)
+  return moduleOf(ctx, adapter, { fresh: true })
 }
 
 /** Turn a module off: no new payments. Its settings and secret stay, for refunds and withdrawals. */
@@ -184,5 +250,5 @@ export async function runModuleAction(
       details: { provider, action, result: result as object },
     })
   })
-  return { result, module: await moduleOf(ctx, adapter) }
+  return { result, module: await moduleOf(ctx, adapter, { fresh: true }) }
 }

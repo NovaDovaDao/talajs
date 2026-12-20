@@ -375,6 +375,11 @@ Verified, in `examples/worker/test/spike-db.test.ts` (inside workerd, through a 
     - **Which language:** the widget uses its `lang` attribute or `<html lang>`; the pages use the order's language, then `?lang=`, then the browser's. The order and the sign-in request store the locale, and their emails follow it.
     - **API errors** keep their English `message` and add `messageCode` and `messageValues`; the clients translate.
     - **Not yet:** menu translations, and the admin and register screens.
+25. **Theming the shop, and payment checks that don't close it (2026-12-20).** Design: [`docs/design/shop-theming.md`](design/shop-theming.md).
+    - **Tokens:** every color, radius, border, shadow and font in `<tala-shop>` is a `--tala-*` custom property, defaulting to the old look; a test fails on hard-coded ones. `::part()` names cover the rest. Both are a stable API.
+    - **Logo, prices, layout, title:** the logo shows whole unless the channel's `logoShape` is `circle`; `prices="plain"` drops the currency from menu prices only; the panel sizes to its content; no picture box without pictures; the title is the display name, else the business (plus the store when there are several).
+    - **Checkout pages** map the same tokens onto shadcn's variables, wear the order's channel colors, and take a site's stylesheet through `serveCheckout({ styles })`.
+    - **Payment checks:** a module's status is cached 60 s per tenant, and a check that fails or takes over 3 s keeps the last answer (logged). Only a definite "not set up" closes the shop; paying checks again and fails with `error.payOptionGone`.
 11. **MCP server for merchants (2026-11-29).** A new, optional `@talajs/mcp` lets people manage their business from Claude (custom connectors) and other MCP clients, as themselves. Design: [`docs/design/mcp.md`](design/mcp.md).
     - **Sign-in:** OAuth 2.1 through `@talajs/auth`, on `@better-auth/oauth-provider`. No API keys.
     - **Scope of a connection:** each one is bound to one business and to the person's current role. Tools call the REST API in-process as the person, so there's no second permission system.
@@ -669,6 +674,11 @@ Things only the maintainer can do. Updated at each milestone; tick them off here
 **Online ordering, release 2 (§7.22)**
 - [ ] After deploying: `tala-db migrate` (migration `0024`).
 - [ ] Pass `shopAccounts: { mailer }` to `createTalaApp` (the example worker does) so customers can sign in. Check the sign-in email arrives and isn't marked as spam.
+
+**Theming the shop (§7.25)**
+- [ ] With Docker running: `pnpm --filter @talajs/admin test:visual --update`, look at the Linux screenshots it writes under `packages/admin/src/{shop,checkout}/__screenshots__/`, and commit them. Until then CI skips the visual snapshots. (Docker Desktop quit on its own when the agent tried, so they aren't made yet.)
+- [ ] For the café's site: set its tokens on `tala-shop` (see "Theming" in the admin README), `prices="plain"` if its menu prints prices that way, and its display name in the channel. For the checkout pages, serve the same tokens on `:root` in a stylesheet and pass it to `serveCheckout({ styles })`.
+- [ ] If its logo is made to be cropped round, turn on "The logo fills the circle" in the channel.
 
 **Languages for online ordering (§7.24)**
 - [ ] After deploying: `tala-db migrate` (migration `0026`).

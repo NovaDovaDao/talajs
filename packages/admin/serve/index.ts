@@ -106,6 +106,24 @@ export interface ServeCheckoutOptions<E> {
    * browser's, then English.
    */
   locales?: readonly string[] | ((env: E) => readonly string[])
+  /**
+   * Stylesheets for the page: URLs, a path on this host or a full https URL. Set the same
+   * `--tala-*` custom properties as on `<tala-shop>` (admin README, "Theming") on `:root`, and
+   * the checkout and order pages match the shop. Their origins are allowed in the Content
+   * Security Policy.
+   */
+  styles?: readonly string[] | ((env: E) => readonly string[])
+}
+
+/** URLs given to serveCheckout, resolved: https, or on the page's own host. */
+function sources(what: string, list: readonly string[] | undefined, page: URL) {
+  const urls = (list ?? []).map((src) => new URL(src, page))
+  const bad = urls.find((u) => u.protocol !== 'https:' && u.origin !== page.origin)
+  if (bad) throw new Error(`serveCheckout: load ${what} over https, not ${bad.href}.`)
+  return {
+    list: list ?? [],
+    origins: [...new Set(urls.map((u) => u.origin))].filter((o) => o !== page.origin),
+  }
 }
 
 const escapeAttribute = (value: string) =>
@@ -144,19 +162,27 @@ export function serveCheckout<E>(options: ServeCheckoutOptions<E>) {
     if (!page.ok) return page
     const apiBase = typeof options.apiBase === 'function' ? options.apiBase(env) : options.apiBase
     const api = new URL(apiBase, url).origin
-    const locales = typeof options.locales === 'function' ? options.locales(env) : options.locales
-    const packs = (locales ?? []).map((src) => new URL(src, url))
-    const bad = packs.find((p) => p.protocol !== 'https:' && p.origin !== url.origin)
-    if (bad) throw new Error(`serveCheckout: load language packs over https, not ${bad.href}.`)
-    const packOrigins = [...new Set(packs.map((p) => p.origin))].filter((o) => o !== url.origin)
-    const packTags = (locales ?? [])
+    const packs = sources(
+      'language packs',
+      typeof options.locales === 'function' ? options.locales(env) : options.locales,
+      url,
+    )
+    const styles = sources(
+      'stylesheets',
+      typeof options.styles === 'function' ? options.styles(env) : options.styles,
+      url,
+    )
+    const packTags = packs.list
       .map((src) => `<script type="module" src="${escapeAttribute(src)}"></script>`)
+      .join('')
+    const styleTags = styles.list
+      .map((href) => `<link rel="stylesheet" href="${escapeAttribute(href)}" />`)
       .join('')
     const html = (await page.text())
       .replace('<base href="/" />', `<base href="${base}" />`)
       .replace(
         '<meta name="tala-api-base" content="/tala" />',
-        `<meta name="tala-api-base" content="${escapeAttribute(apiBase)}" />${packTags}`,
+        `<meta name="tala-api-base" content="${escapeAttribute(apiBase)}" />${packTags}${styleTags}`,
       )
     return new Response(html, {
       headers: {
@@ -168,9 +194,9 @@ export function serveCheckout<E>(options: ServeCheckoutOptions<E>) {
         'x-content-type-options': 'nosniff',
         'content-security-policy': [
           "default-src 'none'",
-          ['script-src', "'self'", ...packOrigins].join(' '),
-          // Inline style attributes (toasts, positioning); no inline scripts.
-          "style-src 'self' 'unsafe-inline'",
+          ['script-src', "'self'", ...packs.origins].join(' '),
+          // Inline style attributes (toasts, positioning, the channel's colors); no inline scripts.
+          ['style-src', "'self'", "'unsafe-inline'", ...styles.origins].join(' '),
           "img-src 'self' data:",
           "font-src 'self'",
           `connect-src ${api === url.origin ? "'self'" : `'self' ${api}`}`,

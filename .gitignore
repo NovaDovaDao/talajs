@@ -22,3 +22,7 @@ packages/**/.agents
 packages/**/.claude
 packages/**/.windsurf
 packages/**/skills-lock.json
+
+# Visual snapshots: only the Linux references (CI) are kept; see packages/admin/README.md.
+packages/admin/src/**/__screenshots__/**/*-darwin.png
+packages/admin/src/**/__screenshots__/**/*-win32.png

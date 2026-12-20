@@ -1,4 +1,6 @@
+import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
+import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { playwright } from '@vitest/browser-playwright'
 import { defineConfig } from 'vitest/config'
@@ -11,12 +13,28 @@ const browser = () => ({
   instances: [{ browser: 'chromium' as const }],
 })
 
+/**
+ * Visual snapshots (the visual.test.tsx files) compare against Linux renders, CI's. They run on
+ * Linux once those references are committed (`pnpm test:visual --update` makes them in Docker),
+ * or anywhere with TALA_VISUAL=1 (against that system's own renders, which aren't committed).
+ */
+const visual =
+  process.env.TALA_VISUAL === '1' ||
+  (process.platform === 'linux' &&
+    existsSync(
+      resolve(
+        import.meta.dirname,
+        'src/shop/__screenshots__/visual.test.tsx/default-menu-chromium-linux.png',
+      ),
+    ))
+
 export default defineConfig({
   resolve: {
     alias: { '@': resolve(import.meta.dirname, './src') },
     conditions: ['@talajs/source'],
   },
   test: {
+    provide: { visual },
     projects: [
       {
         extends: true,
@@ -36,7 +54,7 @@ export default defineConfig({
       // The checkout and order status pages (React) in Chromium.
       {
         extends: true,
-        plugins: [react()],
+        plugins: [react(), tailwindcss()],
         test: { name: 'checkout', include: ['src/checkout/**/*.test.tsx'], browser: browser() },
       },
     ],

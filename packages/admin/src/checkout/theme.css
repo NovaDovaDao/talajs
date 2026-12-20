@@ -1,0 +1,62 @@
+/* The checkout and order pages wear the shop's theme: the same --tala-* custom properties as
+   <tala-shop> (admin README, "Theming"), from a stylesheet given to serveCheckout({ styles }),
+   then the order's channel colors, then the admin's own look. They're mapped onto the shadcn
+   variables the page's components use. */
+:root {
+  --ui-background: var(--background);
+  --ui-foreground: var(--foreground);
+  --ui-card: var(--card);
+  --ui-primary: var(--primary);
+  --ui-primary-foreground: var(--primary-foreground);
+  --ui-muted: var(--muted);
+  --ui-muted-foreground: var(--muted-foreground);
+  --ui-border: var(--border);
+  --ui-input: var(--input);
+  --ui-destructive: var(--destructive);
+  --ui-radius: var(--radius);
+  --ui-font: var(--font-sans);
+}
+.tala-checkout {
+  --primary: var(--tala-accent, var(--tala-channel-accent, var(--ui-primary)));
+  --primary-foreground: var(
+    --tala-accent-text,
+    var(--tala-channel-accent-text, var(--ui-primary-foreground))
+  );
+  --card: var(--tala-surface, var(--tala-channel-surface, var(--ui-card)));
+  --popover: var(--card);
+  --background: var(--card);
+  --foreground: var(--tala-text, var(--tala-channel-text, var(--ui-foreground)));
+  --card-foreground: var(--foreground);
+  --popover-foreground: var(--foreground);
+  --secondary-foreground: var(--foreground);
+  --accent-foreground: var(--foreground);
+  --muted-foreground: var(--tala-muted, var(--ui-muted-foreground));
+  --border: var(--tala-border, var(--ui-border));
+  --input: var(--tala-border, var(--ui-input));
+  --muted: var(--tala-surface-2, var(--ui-muted));
+  --secondary: var(--muted);
+  --accent: var(--muted);
+  --destructive: var(--tala-danger, var(--ui-destructive));
+  --radius: var(--tala-radius, var(--tala-channel-radius, var(--ui-radius)));
+  --success: var(--tala-success, oklch(0.627 0.194 149.214));
+  --waiting: var(--tala-waiting, oklch(0.666 0.179 58.318));
+  font-family: var(--tala-font, var(--ui-font));
+  color: var(--foreground);
+}
+.tala-checkout [data-slot='card'] {
+  border: var(--tala-border-width, 1px) solid var(--border);
+  box-shadow: var(--tala-shadow, none);
+}
+.tala-checkout .font-heading,
+.tala-checkout [data-slot='card-title'] {
+  font-family: var(--tala-font-display, var(--tala-font, var(--ui-font)));
+}
+.tala-checkout [data-slot='card-title'] {
+  font-weight: var(--tala-title-weight, 600);
+  letter-spacing: var(--tala-title-tracking, normal);
+  text-transform: var(--tala-title-transform, none);
+}
+.tala-checkout .tala-amount {
+  font-family: var(--tala-font-numeric, inherit);
+  font-variant-numeric: tabular-nums;
+}

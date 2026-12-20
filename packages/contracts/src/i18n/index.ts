@@ -31,6 +31,10 @@ type Values<K extends ShopMessageKey> = (typeof en)[K] extends (v: infer V, f: n
     ? [values: V]
     : []
 
+const currencyDigits = (currency: string) =>
+  new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions()
+    .maximumFractionDigits ?? 2
+
 export interface Translator {
   /** The locale in use: the closest one with a pack, or `en`. Dates and money use it too. */
   locale: string
@@ -44,6 +48,11 @@ export interface Translator {
   list: MessageFormatters['list']
   /** An amount in minor units, e.g. "$4.50" or "4,50 $". */
   money(amountMinor: number, currency: string): string
+  /**
+   * An amount without the currency, the way a printed menu shows it: "15", "3.50" (whole amounts
+   * drop their decimals). For menu prices only: totals and payments keep the currency.
+   */
+  plainMoney(amountMinor: number, currency: string): string
   /** "10:30 AM" in the store's time zone. */
   time(at: string | Date, timeZone: string): string
   /** "10:30 AM" today, else "Friday, December 18 at 10:30 AM" (`day.at`). */
@@ -177,14 +186,20 @@ export function createTranslator(
     plural: formatters.plural,
     list: formatters.list,
     money: (amountMinor, currency) => {
-      const digits =
-        new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions()
-          .maximumFractionDigits ?? 2
+      const digits = currencyDigits(currency)
       return new Intl.NumberFormat(locale, {
         style: 'currency',
         currency,
         minimumFractionDigits: digits,
         maximumFractionDigits: digits,
+      }).format(amountMinor / 10 ** digits)
+    },
+    plainMoney: (amountMinor, currency) => {
+      const digits = currencyDigits(currency)
+      const shown = amountMinor % 10 ** digits === 0 ? 0 : digits
+      return new Intl.NumberFormat(locale, {
+        minimumFractionDigits: shown,
+        maximumFractionDigits: shown,
       }).format(amountMinor / 10 ** digits)
     },
     time,

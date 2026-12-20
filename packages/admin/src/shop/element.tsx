@@ -16,11 +16,14 @@ import styles from './styles.css?inline'
  * (docs/design/online-ordering.md §7), with the channel's branding, codes, points, tips and
  * customer sign-in (online-ordering-2.md). Everything lives in a shadow root.
  *
+ * `prices="plain"` shows menu prices without the currency ("15", "3.50"), like a printed menu;
+ * totals and payments keep it. Theming: custom properties and `::part()`s (admin README).
+ *
  * Its language (shop-i18n.md) is the `lang` attribute, else the page's `<html lang>`, matched to
  * the closest registered pack, else English. Changing either re-renders in place: the bag stays.
  */
 export class TalaShopElement extends HTMLElement {
-  static observedAttributes = ['key', 'store', 'api', 'lang']
+  static observedAttributes = ['key', 'store', 'api', 'lang', 'prices']
   #root: ShadowRoot | null = null
   #html: MutationObserver | null = null
   #onPack = () => this.#render()
@@ -96,6 +99,7 @@ export class TalaShopElement extends HTMLElement {
         storageKey={`tala-shop:${key}:${store}`}
         tr={tr}
         locale={locale}
+        prices={this.getAttribute('prices') === 'plain' ? 'plain' : 'symbol'}
       />,
       mount,
     )

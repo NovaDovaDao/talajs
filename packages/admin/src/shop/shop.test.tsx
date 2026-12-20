@@ -1,112 +1,14 @@
-import type { ShopMenu, ShopOrder } from '@talajs/contracts'
+import type { ShopMenu } from '@talajs/contracts'
 import { en, registerShopLocale, type ShopLocalePack } from '@talajs/contracts/i18n'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { page } from 'vitest/browser'
 import './element'
 import { es } from './locales/es'
+import { ID, menuFixture, orderFixture } from './test-fixtures'
 
 /** The <tala-shop> widget in its languages (docs/design/shop-i18n.md), against a fake API. */
 
-const ID = (n: number) => `0190f5a0-0000-7000-8000-${String(n).padStart(12, '0')}`
-const zone = 'America/El_Salvador'
-const tomorrow = new Intl.DateTimeFormat('en-CA', { timeZone: zone }).format(
-  new Date(Date.now() + 86_400_000),
-)
-const slot = `${tomorrow}T16:30:00.000Z`
-
-function menuFixture(): ShopMenu {
-  return {
-    store: {
-      id: ID(1),
-      name: 'Centro',
-      slug: 'main',
-      currency: 'USD',
-      timezone: zone,
-      pricesIncludeTax: false,
-    },
-    business: { name: 'Café' },
-    channel: { name: 'Café', theme: {}, logoUrl: null },
-    accepting: true,
-    message: null,
-    messageCode: null,
-    asap: true,
-    prepMinutes: 15,
-    slots: [],
-    days: [{ date: tomorrow, slots: [slot] }],
-    payments: [{ provider: 'fake', label: 'Wallet', hint: null }],
-    tipPercents: [10],
-    loyalty: null,
-    accounts: false,
-    categories: [
-      { id: ID(10), name: 'Drinks' },
-      { id: ID(11), name: 'Food' },
-    ],
-    modifierGroups: [
-      {
-        id: ID(20),
-        name: 'Milk',
-        minSelect: 1,
-        maxSelect: 1,
-        modifiers: [{ id: ID(21), name: 'Oat', priceDeltaMinor: 50 }],
-      },
-    ],
-    items: [
-      {
-        id: ID(30),
-        name: 'Latte',
-        description: null,
-        categoryIds: [ID(10)],
-        modifierGroupIds: [ID(20)],
-        image: null,
-        variants: [
-          { id: ID(31), name: '12oz', priceMinor: 450 },
-          { id: ID(32), name: '16oz', priceMinor: 500 },
-        ],
-      },
-      {
-        id: ID(40),
-        name: 'Croissant',
-        description: null,
-        categoryIds: [ID(11)],
-        modifierGroupIds: [],
-        image: null,
-        variants: [{ id: ID(41), name: 'Regular', priceMinor: 300 }],
-      },
-    ],
-  }
-}
-
-function orderFixture(): ShopOrder {
-  return {
-    id: ID(50),
-    number: '42',
-    statusToken: 'tok',
-    statusUrl: 'https://shop.test/pay/order/tok',
-    fulfillment: 'AWAITING_PAYMENT',
-    store: { name: 'Centro', timezone: zone },
-    business: { name: 'Café' },
-    currency: 'USD',
-    lines: [{ name: 'Croissant', quantity: 2, modifiers: [], totalMinor: 600 }],
-    discounts: [],
-    discountMinor: 0,
-    taxMinor: 78,
-    totalMinor: 678,
-    pricesIncludeTax: false,
-    tipMinor: 0,
-    paidMinor: 0,
-    balanceDueMinor: 678,
-    pickupAt: slot,
-    paymentDueAt: slot,
-    paidAt: null,
-    readyAt: null,
-    contactName: 'Ada',
-    locale: null,
-    checkoutUrl: null,
-    payments: [{ provider: 'fake', label: 'Wallet', hint: null }],
-    tipPercents: [10],
-    canceledReason: null,
-    placedAt: new Date().toISOString(),
-  }
-}
+type Item = ShopMenu['items'][number]
 
 let menu: ShopMenu
 let placed: Record<string, unknown>[]
@@ -354,5 +256,119 @@ describe('<tala-shop> languages', () => {
     const closed = mount({ lang: 'es' })
     await closed.openBag()
     await closed.see('Ya no recibimos pedidos en línea por hoy. Intenta mañana.')
+  })
+})
+
+describe('<tala-shop> theming', () => {
+  // A desktop window: on a phone the panel fills the screen, square and borderless.
+  beforeEach(() => page.viewport(1200, 900))
+  afterEach(() => page.viewport(414, 896))
+  const part = (shop: ReturnType<typeof mount>, name: string) =>
+    shop.root.querySelector<HTMLElement>(`[part~="${name}"]`)
+
+  it('names its parts, and shows the title the menu gives', async () => {
+    menu = { ...menuFixture(), channel: { ...menuFixture().channel, title: 'ceui.cafe' } }
+    const shop = mount()
+    await shop.openBag()
+    await shop.see('Latte')
+    expect(part(shop, 'title')?.textContent).toBe('ceui.cafe')
+    for (const name of [
+      'bag',
+      'panel',
+      'header',
+      'close',
+      'category',
+      'item',
+      'item-name',
+      'price',
+    ]) {
+      expect(part(shop, name), name).not.toBeNull()
+    }
+    await shop.click('Croissant')
+    await shop.click('View order')
+    expect(part(shop, 'button-primary')?.getAttribute('part')).toBe('button button-primary')
+  })
+
+  it('shows plain menu prices with prices="plain", and keeps the currency on totals', async () => {
+    const shop = mount({ prices: 'plain' })
+    await shop.openBag()
+    await shop.see('from 4.50')
+    const prices = [...shop.root.querySelectorAll('.items [part="price"]')].map(
+      (p) => p.textContent,
+    )
+    expect(prices).toEqual(['from 4.50', '3'])
+    // Only the number is in tabular figures, never the phrase.
+    expect(shop.root.querySelector('.items [part="price"] .num')?.textContent).toBe('4.50')
+    await shop.click('Croissant')
+    await shop.see('View order · 1 · $3.00')
+  })
+
+  it('leaves out picture boxes unless some items have pictures', async () => {
+    const shop = mount()
+    await shop.openBag()
+    await shop.see('Latte')
+    expect(shop.root.querySelectorAll('[part="item-image"]')).toHaveLength(0)
+    document.body.innerHTML = ''
+
+    const fixture = menuFixture()
+    const [latte, croissant] = fixture.items as [Item, Item]
+    menu = {
+      ...fixture,
+      items: [{ ...latte, image: { url: 'https://shop.test/l.png', alt: null } }, croissant],
+    }
+    const pictured = mount()
+    await pictured.openBag()
+    await pictured.see('Latte')
+    expect(pictured.root.querySelectorAll('img[part="item-image"]')).toHaveLength(1)
+    expect(pictured.root.querySelectorAll('.placeholder[part="item-image"]')).toHaveLength(1)
+  })
+
+  it('shows the logo whole, or filling the circle when the channel says so', async () => {
+    const logoUrl = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>'
+    menu = { ...menuFixture(), channel: { ...menuFixture().channel, logoUrl } }
+    const shop = mount()
+    await shop.openBag()
+    await vi.waitFor(() => expect(part(shop, 'bag-logo')).not.toBeNull())
+    expect(part(shop, 'bag')?.className).toContain('logo-contain')
+    expect(getComputedStyle(part(shop, 'bag-logo') as HTMLElement).objectFit).toBe('contain')
+    document.body.innerHTML = ''
+
+    menu = {
+      ...menuFixture(),
+      channel: { ...menuFixture().channel, logoUrl, theme: { logoShape: 'circle' } },
+    }
+    const circle = mount()
+    await circle.openBag()
+    await vi.waitFor(() => expect(part(circle, 'bag-logo')).not.toBeNull())
+    expect(getComputedStyle(part(circle, 'bag-logo') as HTMLElement).objectFit).toBe('cover')
+  })
+
+  it("takes the page's tokens: square corners, no shadows, its own notice colors", async () => {
+    menu = { ...menuFixture(), accepting: false, message: 'Closed', messageCode: 'closed.today' }
+    const shop = mount()
+    shop.el.setAttribute(
+      'style',
+      '--tala-radius: 2px; --tala-radius-pill: 3px; --tala-shadow: none; --tala-shadow-bag: none;' +
+        ' --tala-notice-bg: rgb(1, 2, 3); --tala-border: rgb(4, 5, 6); --tala-title-transform: lowercase',
+    )
+    await shop.openBag()
+    await shop.see('Latte')
+    const style = (name: string) => getComputedStyle(part(shop, name) as HTMLElement)
+    expect(style('panel').borderTopLeftRadius).toBe('2px')
+    expect(style('panel').boxShadow).toBe('none')
+    expect(style('panel').borderTopColor).toBe('rgb(4, 5, 6)')
+    expect(style('bag').boxShadow).toBe('none')
+    expect(style('bag').borderTopLeftRadius).toBe('3px')
+    expect(style('category').borderTopLeftRadius).toBe('3px')
+    expect(style('notice').backgroundColor).toBe('rgb(1, 2, 3)')
+    expect(parseFloat(style('notice').borderTopLeftRadius)).toBeLessThanOrEqual(2)
+    expect(style('title').textTransform).toBe('lowercase')
+  })
+
+  it('sizes the panel to its content', async () => {
+    const shop = mount()
+    await shop.openBag()
+    await shop.see('Latte')
+    expect((part(shop, 'panel') as HTMLElement).getBoundingClientRect().height).toBeLessThan(400)
   })
 })

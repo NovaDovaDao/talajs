@@ -109,6 +109,31 @@ describe('serveCheckout', () => {
     await expect(insecure(new Request('https://cafe.test/pay/tok_1'), {})).rejects.toThrow(/https/)
   })
 
+  it("loads the site's stylesheets, and allows their origins", async () => {
+    const themed = serveCheckout({
+      assets: () => assets,
+      apiBase: '/tala',
+      styles: () => ['/brand/tala.css', 'https://cdn.example/brand.css'],
+    })
+    const res = await themed(new Request('https://cafe.test/pay/tok_1'), {})
+    const html = await res.text()
+    expect(html).toContain(
+      '<meta name="tala-api-base" content="/tala" /><link rel="stylesheet" href="/brand/tala.css" /><link rel="stylesheet" href="https://cdn.example/brand.css" />',
+    )
+    const csp = res.headers.get('content-security-policy') ?? ''
+    expect(csp).toContain("style-src 'self' 'unsafe-inline' https://cdn.example;")
+    expect(csp).toContain("script-src 'self';")
+
+    const insecure = serveCheckout({
+      assets: () => assets,
+      apiBase: '/tala',
+      styles: ['http://cdn.example/brand.css'],
+    })
+    await expect(insecure(new Request('https://cafe.test/pay/tok_1'), {})).rejects.toThrow(
+      /stylesheets over https/,
+    )
+  })
+
   it('serves its assets and nothing else of the admin build', async () => {
     expect(await (await pay('/pay/assets/app.js')).text()).toBe('console.log(1)')
     expect((await pay('/pay/index.html')).status).toBe(404)
