@@ -15,7 +15,7 @@ const browser = () => ({
 
 /**
  * Visual snapshots (the visual.test.tsx files) compare against Linux renders, CI's. They run on
- * Linux once those references are committed (`pnpm test:visual --update` makes them in Docker),
+ * Linux once those references are committed (the Visual references workflow makes them),
  * or anywhere with TALA_VISUAL=1 (against that system's own renders, which aren't committed).
  */
 const visual =

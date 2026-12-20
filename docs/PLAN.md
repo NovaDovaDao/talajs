@@ -676,7 +676,7 @@ Things only the maintainer can do. Updated at each milestone; tick them off here
 - [ ] Pass `shopAccounts: { mailer }` to `createTalaApp` (the example worker does) so customers can sign in. Check the sign-in email arrives and isn't marked as spam.
 
 **Theming the shop (§7.25)**
-- [ ] With Docker running: `pnpm --filter @talajs/admin test:visual --update`, look at the Linux screenshots it writes under `packages/admin/src/{shop,checkout}/__screenshots__/`, and commit them. Until then CI skips the visual snapshots. (Docker Desktop quit on its own when the agent tried, so they aren't made yet.)
+- [ ] Once `feat/shop-theming` is merged (a manual workflow only shows up once it's on `main`): Actions → **Visual references** → Run workflow. Download the `visual-references` artifact, look at the images, unzip it over `packages/admin/src/` and commit. Until then CI skips the visual snapshots.
 - [ ] For the café's site: set its tokens on `tala-shop` (see "Theming" in the admin README), `prices="plain"` if its menu prints prices that way, and its display name in the channel. For the checkout pages, serve the same tokens on `:root` in a stylesheet and pass it to `serveCheckout({ styles })`.
 - [ ] If its logo is made to be cropped round, turn on "The logo fills the circle" in the channel.
 

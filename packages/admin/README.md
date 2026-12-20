@@ -221,7 +221,7 @@ pnpm build   # dist/ (the app and dist/shop/shop.js) and server/ (serveAdmin, se
 pnpm test
 ```
 
-The widget's and checkout pages' visual snapshots (`src/**/visual.test.tsx`) compare against Linux renders, CI's. `pnpm test:visual` runs them in Playwright's Docker image; `pnpm test:visual --update` writes the references after a deliberate change (look at them before committing). They run on Linux once the references are committed, and are skipped elsewhere: fonts render differently on each system. `TALA_VISUAL=1 pnpm test` runs them against your own system's renders (not committed).
+The widget's and checkout pages' visual snapshots (`src/**/visual.test.tsx`) compare against renders from CI's runner: fonts render differently on each system, so they're skipped elsewhere. After a deliberate visual change, run the **Visual references** workflow from GitHub's Actions tab on your branch, download its `visual-references` artifact, look at the images, unzip it over `packages/admin/src/` and commit. `TALA_VISUAL=1 pnpm test` runs them against your own system's renders (not committed).
 
 Other servers on those ports? Pick others for both: `TALA_ADMIN_PORT=5199 TALA_API_PORT=8799 pnpm dev`
 here, and `TALA_API_PORT=8799 pnpm dev` in `examples/worker`.

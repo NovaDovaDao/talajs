@@ -101,5 +101,5 @@ request but the map. The timeout's timer is cleared when the check settles.
 - Visual regression (`visual.test.tsx`, Vitest's `toMatchScreenshot`): the bag, the menu, an item
   sheet, the notice and the status in the default theme and a custom one (dark, square,
   shadowless, a serif display face, plain prices, a logo), and the checkout and order pages in
-  both. References are Linux renders, CI's, made in Playwright's Docker image with
-  `pnpm --filter @talajs/admin test:visual --update`; on other systems they're skipped.
+  both. References are renders from CI's own runner, made by the manual Visual references
+  workflow (an artifact to review and commit); on other systems they're skipped.

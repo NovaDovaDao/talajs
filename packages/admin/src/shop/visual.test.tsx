@@ -7,8 +7,8 @@ import { menuFixture, orderFixture } from './test-fixtures'
 /**
  * Visual regression snapshots of the widget, in the default theme and a custom one (dark, square
  * corners, hairlines instead of shadows, a display face, plain prices). References are Linux
- * renders (CI's); `pnpm --filter @talajs/admin test:visual` makes them in Docker. Elsewhere these
- * are skipped: fonts render differently on each system.
+ * renders made on CI's runner by the Visual references workflow (.github/workflows). Elsewhere
+ * these are skipped: fonts render differently on each system.
  */
 
 const NOW = new Date('2026-06-10T15:00:00Z')

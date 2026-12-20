@@ -30,8 +30,7 @@
     "build": "vite build && vite build -c vite.shop.config.ts && tsc -p tsconfig.serve.json",
     "typecheck": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.serve.json && tsc --noEmit -p tsconfig.shop.json",
     "test": "vitest run",
-    "preview": "vite preview",
-    "test:visual": "scripts/visual.sh"
+    "preview": "vite preview"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4",
