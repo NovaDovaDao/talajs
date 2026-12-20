@@ -35,7 +35,9 @@ GET  /v1/shop/orders/{token}                  follow it: PAID → READY → PICK
 2. **Place.** Send the lines (`variantId`, `quantity`, `modifierIds`), the customer's email (they
    get the link to pay and follow the order), and `pickupAt` (null for as soon as possible). Make
    an `id` (a UUIDv7) yourself and send the same one when you retry: you get the same order back.
-   Tala works out the prices; it never trusts yours.
+   Tala works out the prices; it never trusts yours. Send `locale` (a language tag like `es` or
+   `es-SV`) with the customer's language: the order's emails and status page use it when the
+   business has added that language.
 3. **Pay.** `POST /orders/{token}/pay { provider, tipMinor? }` with one of `payments[].provider`
    answers a `checkoutUrl`. Open it in a new tab. Unpaid orders are canceled at `paymentDueAt`.
 4. **Follow.** Poll `GET /orders/{token}` every few seconds while it's awaiting payment, and less
@@ -100,8 +102,11 @@ those, verify, and remove them from the address bar.
 
 ## Errors
 
-Errors are `{ "error": { "code", "message", "details"? } }`. Show `message` to the customer: it
-says what to do next.
+Errors are `{ "error": { "code", "message", "details"?, "messageCode"?, "messageValues"? } }`.
+Show `message` to the customer: it says what to do next, in English. To show it in another
+language, `messageCode` is its key in the `ShopMessages` catalog (`@talajs/contracts/i18n`), with
+`messageValues` for the parts that change; the menu's `messageCode` does the same for `message`.
+See [`docs/design/shop-i18n.md`](design/shop-i18n.md).
 
 | Status | `code` | When |
 |---|---|---|

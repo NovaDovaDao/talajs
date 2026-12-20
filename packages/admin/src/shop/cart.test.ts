@@ -1,3 +1,4 @@
+import { createTranslator } from '@talajs/contracts/i18n'
 import { describe, expect, it } from 'vitest'
 import {
   addLine,
@@ -10,6 +11,8 @@ import {
   setQuantity,
   tipFor,
 } from './cart'
+
+const en = createTranslator('en')
 
 const latte = {
   itemId: 'i1',
@@ -45,11 +48,11 @@ describe('the cart', () => {
       { id: 'milk', name: 'Milk', minSelect: 1, maxSelect: 1 },
       { id: 'extras', name: 'Extras', minSelect: 0, maxSelect: 2 },
     ]
-    expect(choiceProblem(groups, {})).toBe('Choose a milk')
-    expect(choiceProblem(groups, { milk: ['oat'], extras: ['a', 'b', 'c'] })).toBe(
+    expect(choiceProblem(groups, {}, en)).toBe('Choose a milk')
+    expect(choiceProblem(groups, { milk: ['oat'], extras: ['a', 'b', 'c'] }, en)).toBe(
       'Choose up to 2 from Extras',
     )
-    expect(choiceProblem(groups, { milk: ['oat'] })).toBeNull()
+    expect(choiceProblem(groups, { milk: ['oat'] }, en)).toBeNull()
   })
 })
 

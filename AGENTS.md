@@ -75,7 +75,7 @@ Run the affected packages' `typecheck` and `test` before you say something is do
   `postgresql://localhost:5432/tala_test`, override with `TALA_TEST_DATABASE_URL`. Test setup drops
   and recreates the `tala` and `tala_auth` schemas in it, then runs every migration.
 - **anvil** (Foundry) on `PATH` for `@talajs/usdc`.
-- **Chromium** for `@talajs/register`:
+- **Chromium** for `@talajs/register` and `@talajs/admin` (the widget and checkout page tests):
   `pnpm --filter @talajs/register exec playwright install chromium`.
 
 If a prerequisite is missing, say so; don't skip or delete the tests.

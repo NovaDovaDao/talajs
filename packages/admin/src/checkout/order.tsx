@@ -3,12 +3,8 @@ import { Button } from '@talajs/ui/components/button'
 import { useQuery } from '@tanstack/react-query'
 import { CheckCircle2, Clock, Loader2, ShoppingBag, XCircle } from 'lucide-react'
 import { useState } from 'react'
-import { ApiError } from '@/lib/api'
-import { money } from './money'
+import { errorText, usePageTranslator } from './i18n'
 import { type CheckoutApi, CheckoutPage } from './page'
-
-const time = (iso: string, timeZone: string) =>
-  new Intl.DateTimeFormat(undefined, { timeStyle: 'short', timeZone }).format(new Date(iso))
 
 /** How often the page checks on the order, by state. */
 const POLL: Partial<Record<ShopOrder['fulfillment'], number>> = {
@@ -23,7 +19,7 @@ const POLL: Partial<Record<ShopOrder['fulfillment'], number>> = {
  */
 export function OrderStatus({ token, api }: { token: string; api: CheckoutApi }) {
   const [paying, setPaying] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<unknown>(null)
   const path = `/v1/shop/orders/${encodeURIComponent(token)}`
   const view = useQuery({
     queryKey: ['shop-order', token],
@@ -31,26 +27,29 @@ export function OrderStatus({ token, api }: { token: string; api: CheckoutApi })
     retry: false,
     refetchInterval: (q) => (q.state.data ? (POLL[q.state.data.fulfillment] ?? false) : false),
   })
+  const tr = usePageTranslator(view.data?.locale)
 
   if (view.isPending) {
     return (
-      <CheckoutPage title="Your order">
+      <CheckoutPage title={tr.t('orderPage.title')}>
         <Loader2 className="mx-auto size-6 animate-spin" />
       </CheckoutPage>
     )
   }
   if (view.error || !view.data) {
     return (
-      <CheckoutPage title="Your order">
-        <p className="text-sm text-muted-foreground">
-          We couldn't find this order. Check the link in your email.
-        </p>
+      <CheckoutPage title={tr.t('orderPage.title')}>
+        <p className="text-sm text-muted-foreground">{tr.t('orderPage.notFound')}</p>
       </CheckoutPage>
     )
   }
   const o = view.data
   const tz = o.store.timezone
-  const pickup = o.pickupAt ? `Pickup at ${time(o.pickupAt, tz)}` : 'Pickup as soon as it’s ready'
+  const pickup = o.pickupAt
+    ? tr.isToday(o.pickupAt, tz)
+      ? tr.t('status.pickupAt', { time: tr.time(o.pickupAt, tz) })
+      : tr.t('status.pickupOn', { when: tr.when(o.pickupAt, tz) })
+    : tr.t('status.pickupAsap')
 
   const pay = async (provider: string) => {
     setError(null)
@@ -60,54 +59,45 @@ export function OrderStatus({ token, api }: { token: string; api: CheckoutApi })
       if (r.checkoutUrl) window.location.assign(`${r.checkoutUrl}#order=${token}`)
       else await view.refetch()
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Something went wrong. Try again.')
+      setError(e)
       setPaying(null)
     }
   }
 
-  const state: Record<ShopOrder['fulfillment'], { icon: React.ReactNode; headline: string }> = {
-    AWAITING_PAYMENT: {
-      icon: <Clock className="size-10 text-amber-600" />,
-      headline: 'Pay to confirm your order',
-    },
-    PAID: {
-      icon: <CheckCircle2 className="size-10 text-green-600" />,
-      headline: "We've got your order",
-    },
-    READY: {
-      icon: <ShoppingBag className="size-10 text-green-600" />,
-      headline: 'Ready for pickup',
-    },
-    PICKED_UP: {
-      icon: <CheckCircle2 className="size-10 text-muted-foreground" />,
-      headline: 'Picked up. Enjoy!',
-    },
-    CANCELED: {
-      icon: <XCircle className="size-10 text-destructive" />,
-      headline: 'This order was canceled',
-    },
+  const icons: Record<ShopOrder['fulfillment'], React.ReactNode> = {
+    AWAITING_PAYMENT: <Clock className="size-10 text-amber-600" />,
+    PAID: <CheckCircle2 className="size-10 text-green-600" />,
+    READY: <ShoppingBag className="size-10 text-green-600" />,
+    PICKED_UP: <CheckCircle2 className="size-10 text-muted-foreground" />,
+    CANCELED: <XCircle className="size-10 text-destructive" />,
   }
-  const { icon, headline } = state[o.fulfillment]
+  const icon = icons[o.fulfillment]
+  const headline = tr.t(`status.${o.fulfillment}`)
 
   return (
-    <CheckoutPage title={o.business.name} description={`${o.store.name} · Order ${o.number}`}>
+    <CheckoutPage
+      title={o.business.name}
+      description={tr.t('orderPage.subtitle', { store: o.store.name, number: o.number })}
+    >
       <div className="flex flex-col gap-4">
         <div className="flex flex-col items-center gap-2 py-2 text-center">
           {icon}
           <p className="font-heading text-lg font-semibold">{headline}</p>
           {o.fulfillment === 'AWAITING_PAYMENT' && (
             <p className="text-sm text-muted-foreground">
-              Pay by {time(o.paymentDueAt, tz)}, or it will be canceled. {pickup}.
+              {tr.t('orderPage.payBy', { time: tr.when(o.paymentDueAt, tz), pickup })}
             </p>
           )}
           {o.fulfillment === 'PAID' && <p className="text-sm text-muted-foreground">{pickup}.</p>}
           {o.fulfillment === 'READY' && (
-            <p className="text-sm text-muted-foreground">Come to the counter at {o.store.name}.</p>
+            <p className="text-sm text-muted-foreground">
+              {tr.t('status.counter', { store: o.store.name })}
+            </p>
           )}
           {o.fulfillment === 'CANCELED' && (
             <p className="text-sm text-muted-foreground">
               {o.canceledReason ? `${o.canceledReason} ` : ''}
-              {o.paidAt ? 'Your payment is being refunded.' : "You weren't charged."}
+              {o.paidAt ? tr.t('status.refunding') : tr.t('status.notCharged')}
             </p>
           )}
         </div>
@@ -116,7 +106,7 @@ export function OrderStatus({ token, api }: { token: string; api: CheckoutApi })
           <div className="flex flex-col gap-2">
             {o.checkoutUrl && (
               <Button size="lg" asChild>
-                <a href={`${o.checkoutUrl}#order=${token}`}>Continue paying</a>
+                <a href={`${o.checkoutUrl}#order=${token}`}>{tr.t('status.continuePaying')}</a>
               </Button>
             )}
             {o.payments.map((p) => (
@@ -129,16 +119,17 @@ export function OrderStatus({ token, api }: { token: string; api: CheckoutApi })
               >
                 {paying === p.provider ? <Loader2 className="animate-spin" /> : null}
                 {o.checkoutUrl
-                  ? `Start over with ${p.label}`
-                  : `Pay ${money(o.balanceDueMinor, o.currency)} with ${p.label}`}
+                  ? tr.t('status.startOver', { method: p.label })
+                  : tr.t('status.payWith', {
+                      amount: tr.money(o.balanceDueMinor, o.currency),
+                      method: p.label,
+                    })}
               </Button>
             ))}
             {o.payments.length === 0 && (
-              <p className="text-sm text-muted-foreground">
-                Online payment isn't available right now. Try again in a few minutes.
-              </p>
+              <p className="text-sm text-muted-foreground">{tr.t('orderPage.noPayments')}</p>
             )}
-            {error && <p className="text-sm text-destructive">{error}</p>}
+            {error ? <p className="text-sm text-destructive">{errorText(tr, error)}</p> : null}
           </div>
         )}
 
@@ -148,24 +139,24 @@ export function OrderStatus({ token, api }: { token: string; api: CheckoutApi })
               // biome-ignore lint/suspicious/noArrayIndexKey: lines have no id here and never reorder
               <li key={i} className="flex gap-2">
                 <span className="flex-1">
-                  {l.quantity} × {l.name}
+                  {tr.t('line.quantity', { quantity: l.quantity, name: l.name })}
                   {l.modifiers.length > 0 && (
                     <span className="block text-xs text-muted-foreground">
                       {l.modifiers.join(', ')}
                     </span>
                   )}
                 </span>
-                <span className="tabular-nums">{money(l.totalMinor, o.currency)}</span>
+                <span className="tabular-nums">{tr.money(l.totalMinor, o.currency)}</span>
               </li>
             ))}
           </ul>
           <div className="mt-2 flex border-t pt-2 font-medium">
-            <span className="flex-1">Total</span>
-            <span className="tabular-nums">{money(o.totalMinor, o.currency)}</span>
+            <span className="flex-1">{tr.t('common.total')}</span>
+            <span className="tabular-nums">{tr.money(o.totalMinor, o.currency)}</span>
           </div>
           {!o.pricesIncludeTax && o.taxMinor > 0 && (
             <p className="text-xs text-muted-foreground">
-              Includes {money(o.taxMinor, o.currency)} tax
+              {tr.t('orderPage.includesTax', { amount: tr.money(o.taxMinor, o.currency) })}
             </p>
           )}
         </div>

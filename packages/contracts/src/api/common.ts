@@ -12,6 +12,24 @@ export const Slug = z
 
 export const Name = z.string().trim().min(1).max(200)
 
+/** A BCP 47 language tag (`es`, `es-SV`), stored in its canonical form. */
+export const Locale = z
+  .string()
+  .trim()
+  .min(2)
+  .max(35)
+  .transform((tag, ctx) => {
+    try {
+      const canonical = Intl.getCanonicalLocales(tag)[0]
+      if (canonical) return canonical
+    } catch {
+      // reported below
+    }
+    ctx.addIssue({ code: 'custom', message: 'Use a language tag, like "es" or "es-SV"' })
+    return z.NEVER
+  })
+  .meta({ id: 'Locale', type: 'string', example: 'es-SV' })
+
 /** Stored and compared lower-cased. */
 export const Email = z
   .email()
@@ -94,7 +112,18 @@ export type ErrorCode = z.infer<typeof ErrorCode>
 
 export const ErrorBody = z
   .object({
-    error: z.object({ code: ErrorCode, message: z.string(), details: z.unknown().optional() }),
+    error: z.object({
+      code: ErrorCode,
+      message: z.string(),
+      details: z.unknown().optional(),
+      /**
+       * For texts a customer reads (the shop API): a key in the shop's message catalog
+       * (`@talajs/contracts/i18n`), to show `message` in the customer's language.
+       */
+      messageCode: z.string().optional(),
+      /** The values `messageCode`'s message needs. */
+      messageValues: z.record(z.string(), z.union([z.string(), z.number(), z.null()])).optional(),
+    }),
   })
   .meta({ id: 'Error' })
 export type ErrorBody = z.infer<typeof ErrorBody>

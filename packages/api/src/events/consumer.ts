@@ -1,4 +1,4 @@
-import { EventMessage, type TalaEvent } from '@talajs/contracts'
+import { EventMessage, type ShopLocalePack, type TalaEvent } from '@talajs/contracts'
 import type { TalaDb } from '@talajs/db'
 import { checkoutContext } from '../domain/checkout.js'
 import { allocate, storedDiscountSelect } from '../domain/discounts.js'
@@ -45,7 +45,12 @@ export interface ReceiptOptions<E> {
 export interface OnlineOrderEmailOptions<E> {
   /** `null` turns these emails off. The receipts mailer can be reused. */
   mailer: Configurable<Mailer | null, E>
-  /** Replace the built-in layout. */
+  /**
+   * Language packs (`@talajs/contracts/i18n`), the same modules the widget loads: each email goes
+   * in the order's `locale`, or the closest pack, else English.
+   */
+  locales?: readonly ShopLocalePack[]
+  /** Replace the built-in layout. `data.locale` is the order's language. */
   render?(data: OnlineEmailData): RenderedEmail
 }
 
@@ -354,6 +359,7 @@ async function sendOnlineEmail<E>(
       fulfillment: true,
       contactEmail: true,
       contactName: true,
+      locale: true,
       pickupAt: true,
       paymentDueAt: true,
       statusUrl: true,
@@ -377,8 +383,9 @@ async function sendOnlineEmail<E>(
   }
   const mailer = resolveConfig(options.mailer, env)
   if (!mailer) return
-  const email = (options.render ?? renderOnlineEmail)({
+  const data: OnlineEmailData = {
     kind,
+    locale: order.locale,
     tenantName: order.tenant.name,
     storeName: order.store.name,
     timezone: order.store.timezone,
@@ -400,7 +407,10 @@ async function sendOnlineEmail<E>(
     },
     reason: typeof event.payload.reason === 'string' ? event.payload.reason : null,
     refunded: event.payload.refunded === true,
-  })
+  }
+  const email = options.render
+    ? options.render(data)
+    : renderOnlineEmail(data, { locales: options.locales })
   await mailer.send({
     to: order.contactEmail,
     ...email,

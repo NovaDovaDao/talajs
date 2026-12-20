@@ -1,5 +1,6 @@
 export * from './api/index.js'
 export * from './discounts.js'
+export * from './i18n/index.js'
 export * from './ids.js'
 export * from './loyalty.js'
 export * from './money.js'

@@ -12,6 +12,7 @@ export const onlineSelect = {
   contactEmail: true,
   contactName: true,
   contactPhone: true,
+  locale: true,
   statusUrl: true,
 } as const
 

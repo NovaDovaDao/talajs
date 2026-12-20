@@ -84,6 +84,39 @@ Then paste the snippet from the channel's **Embed** button into the website:
 - The bag jiggles once after the page loads and every few seconds while the cart has something, except for people who ask for reduced motion.
 - Payment opens the checkout page in a new tab. The order's status page, linked from its emails, is part of the checkout page at `/pay/order/<token>`.
 
+### Languages
+
+The widget, the checkout page and the order status page are in English until you add a language. A language is a *pack*: `{ locale, messages }`, where `messages` maps each key of the `ShopMessages` catalog (`@talajs/contracts/i18n`) to a string or a function of its values. Tala ships no packs; a complete Spanish one to start from is [`src/shop/locales/es.ts`](src/shop/locales/es.ts). Design: [`docs/design/shop-i18n.md`](../../docs/design/shop-i18n.md).
+
+```js
+// es.js, served from your site
+const pack = {
+  locale: 'es',
+  messages: {
+    'bag.orderOnline': 'Pedir en línea',
+    'bag.yourOrder': ({ count }, f) =>
+      `Tu pedido, ${count} ${f.plural(count, { one: 'producto', other: 'productos' })}`,
+    'menu.from': ({ price }) => `desde ${price}`,
+    // …every key you translate; the rest stays English.
+  },
+}
+;(globalThis.talaShopLocales ??= []).push(pack)
+globalThis.dispatchEvent(new Event('tala-shop-locale'))
+```
+
+- **The widget:** load the pack's script before or after `shop.js`, in any order. The widget's language is its `lang` attribute, else the page's `<html lang>`, else English. `es-SV` uses an `es-SV` pack, then `es`, then English, key by key, so a regional pack only needs what differs. Changing `lang` re-renders without emptying the bag. Once `shop.js` has loaded, `customElements.get('tala-shop').register(pack)` works too.
+- **Dates and money** follow the language (`4,50 US$`, `viernes, 18 de diciembre a las 10:30`), in the store's time zone.
+- **The checkout and status pages** use the order's language, then `?lang=`, then the browser's, then English. Pass the packs' script URLs (paths on this host or https URLs) to `serveCheckout`; they load before the page and their hosts are allowed in its Content Security Policy:
+
+  ```ts
+  serveCheckout<Env>({ assets: (env) => env.ADMIN, apiBase: '/tala', locales: ['/locales/es.js'] })
+  ```
+
+  Serve those files yourself (`serveCheckout` only serves the page's own assets).
+- **Errors** from the API carry a `messageCode`, shown in the customer's language.
+- **Type-check a pack** in TypeScript with `satisfies ShopMessages` (every key, the right values) or `Partial<ShopMessages>`; in JavaScript, with `/** @type {import('@talajs/contracts/i18n').ShopLocalePack} */`. In development builds, the widget warns in the console for each key a pack is missing.
+- The emails are translated on the server: see "Languages" in the `@talajs/api` README.
+
 ## Runtime config (`tala-admin.json`)
 
 ```json

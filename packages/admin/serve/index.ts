@@ -99,6 +99,13 @@ export interface ServeCheckoutOptions<E> {
   assets: (env: E) => AssetsBinding
   /** Where the Tala API is mounted: a path on this host (e.g. `/tala`) or a full URL. */
   apiBase: string | ((env: E) => string)
+  /**
+   * Language packs for the page (docs/design/shop-i18n.md): script URLs, a path on this host or a
+   * full URL, each registering a pack. They load before the page, and their origins are allowed
+   * in the Content Security Policy. The page picks the order's language, then `?lang=`, then the
+   * browser's, then English.
+   */
+  locales?: readonly string[] | ((env: E) => readonly string[])
 }
 
 const escapeAttribute = (value: string) =>
@@ -137,11 +144,19 @@ export function serveCheckout<E>(options: ServeCheckoutOptions<E>) {
     if (!page.ok) return page
     const apiBase = typeof options.apiBase === 'function' ? options.apiBase(env) : options.apiBase
     const api = new URL(apiBase, url).origin
+    const locales = typeof options.locales === 'function' ? options.locales(env) : options.locales
+    const packs = (locales ?? []).map((src) => new URL(src, url))
+    const bad = packs.find((p) => p.protocol !== 'https:' && p.origin !== url.origin)
+    if (bad) throw new Error(`serveCheckout: load language packs over https, not ${bad.href}.`)
+    const packOrigins = [...new Set(packs.map((p) => p.origin))].filter((o) => o !== url.origin)
+    const packTags = (locales ?? [])
+      .map((src) => `<script type="module" src="${escapeAttribute(src)}"></script>`)
+      .join('')
     const html = (await page.text())
       .replace('<base href="/" />', `<base href="${base}" />`)
       .replace(
         '<meta name="tala-api-base" content="/tala" />',
-        `<meta name="tala-api-base" content="${escapeAttribute(apiBase)}" />`,
+        `<meta name="tala-api-base" content="${escapeAttribute(apiBase)}" />${packTags}`,
       )
     return new Response(html, {
       headers: {
@@ -153,7 +168,7 @@ export function serveCheckout<E>(options: ServeCheckoutOptions<E>) {
         'x-content-type-options': 'nosniff',
         'content-security-policy': [
           "default-src 'none'",
-          "script-src 'self'",
+          ['script-src', "'self'", ...packOrigins].join(' '),
           // Inline style attributes (toasts, positioning); no inline scripts.
           "style-src 'self' 'unsafe-inline'",
           "img-src 'self' data:",

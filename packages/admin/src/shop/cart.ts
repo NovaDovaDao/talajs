@@ -1,5 +1,7 @@
 /** The widget's cart: pure functions over plain data, kept in localStorage. */
 
+import type { Translator } from '@talajs/contracts/i18n'
+
 export interface CartLine {
   /** Same variant and choices = same line. */
   key: string
@@ -39,19 +41,23 @@ export const cartCount = (cart: CartLine[]) => cart.reduce((n, l) => n + l.quant
 export const cartTotal = (cart: CartLine[]) =>
   cart.reduce((n, l) => n + l.unitMinor * l.quantity, 0)
 
-/** Whether a choice of modifiers satisfies each group's limits; the first problem, or null. */
+/**
+ * Whether a choice of modifiers satisfies each group's limits; the first problem, in the
+ * translator's language, or null.
+ */
 export function choiceProblem(
   groups: { id: string; name: string; minSelect: number; maxSelect: number }[],
   chosen: Record<string, string[]>,
+  tr: Pick<Translator, 't'>,
 ): string | null {
   for (const g of groups) {
     const n = chosen[g.id]?.length ?? 0
     if (n < g.minSelect) {
       return g.minSelect === 1
-        ? `Choose a ${g.name.toLowerCase()}`
-        : `Choose ${g.minSelect} from ${g.name}`
+        ? tr.t('item.chooseOne', { group: g.name })
+        : tr.t('item.chooseN', { count: g.minSelect, group: g.name })
     }
-    if (n > g.maxSelect) return `Choose up to ${g.maxSelect} from ${g.name}`
+    if (n > g.maxSelect) return tr.t('item.chooseUpTo', { max: g.maxSelect, group: g.name })
   }
   return null
 }

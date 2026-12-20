@@ -6,12 +6,13 @@ import {
   paymentDueAt,
   pickupOptions,
   type ShopMenu,
+  type ShopMessageKey,
   type ShopOrder,
   type ShopPaymentOption,
   uuidv7,
 } from '@talajs/contracts'
 import type { Prisma, TalaDb } from '@talajs/db'
-import { HttpError, notFound } from '../errors.js'
+import { englishText, HttpError, notFound, textError } from '../errors.js'
 import { emit } from '../events/publish.js'
 import type { PaymentAdapter } from '../payments.js'
 import type { TenantContext } from '../types.js'
@@ -50,8 +51,6 @@ export interface ShopChannel {
 
 const conflict = (code: ErrorCode, message: string, details?: unknown) =>
   new HttpError(409, code, message, details)
-const invalid = (message: string, details?: unknown) =>
-  new HttpError(422, 'validation_error', message, details)
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -111,14 +110,11 @@ async function onlinePayments(ctx: TenantContext) {
 }
 
 /** Why a store isn't taking orders, or null. */
-function closedMessage(store: StoreRow, accepting: boolean, payments: number) {
-  if (!store.onlineOrders) return "We're not taking online orders right now."
-  if (payments === 0) return "Online payment isn't set up yet, so we can't take orders here."
-  if (!accepting) {
-    return store.onlineDaysAhead > 0
-      ? "We're not taking online orders right now. Try again later."
-      : "We've stopped taking online orders for today. Try again tomorrow."
-  }
+/** Why the store isn't taking online orders now, as a key in the shop's message catalog. */
+function closedCode(store: StoreRow, accepting: boolean, payments: number): ShopMessageKey | null {
+  if (!store.onlineOrders) return 'closed.paused'
+  if (payments === 0) return 'closed.noPayments'
+  if (!accepting) return store.onlineDaysAhead > 0 ? 'closed.later' : 'closed.today'
   return null
 }
 
@@ -192,7 +188,8 @@ export async function shopMenu(
   const liveCategories = new Set(categories.map((c) => c.id))
   const liveGroups = new Set(groups.map((g) => g.id))
   const pickup = pickupFor(store)
-  const message = closedMessage(store, pickup.accepting, payments.length)
+  const closed = closedCode(store, pickup.accepting, payments.length)
+  const message = closed && englishText(closed)
   return {
     store: {
       id: store.id,
@@ -210,6 +207,7 @@ export async function shopMenu(
     },
     accepting: message === null,
     message,
+    messageCode: closed,
     asap: message === null && pickup.asap,
     prepMinutes: store.onlinePrepMinutes,
     slots: message === null ? pickup.slots.map((s) => s.toISOString()) : [],
@@ -306,13 +304,13 @@ export async function placeOnlineOrder(
   const payments = await onlinePayments(ctx)
   const now = new Date()
   const pickup = pickupFor(store, now)
-  const closed = closedMessage(store, pickup.accepting, payments.length)
-  if (closed) throw conflict('not_accepting', closed)
+  const closed = closedCode(store, pickup.accepting, payments.length)
+  if (closed) throw textError(409, 'not_accepting', closed)
 
   let pickupAt: Date | null = null
   if (input.pickupAt === null) {
     if (!pickup.asap) {
-      throw invalid("As soon as possible isn't available now. Choose a pickup time.", {
+      throw textError(422, 'validation_error', 'error.asapUnavailable', undefined, {
         path: ['pickupAt'],
       })
     }
@@ -320,7 +318,7 @@ export async function placeOnlineOrder(
     const wanted = new Date(input.pickupAt).getTime()
     const slot = pickup.days.flatMap((d) => d.slots).find((s) => s.getTime() === wanted)
     if (!slot) {
-      throw invalid('That pickup time is no longer available. Choose another one.', {
+      throw textError(422, 'validation_error', 'error.slotGone', undefined, {
         path: ['pickupAt'],
         slots: pickup.slots.map((s) => s.toISOString()),
       })
@@ -337,12 +335,10 @@ export async function placeOnlineOrder(
   const sold = new Set(variants.map((v) => v.id))
   const missing = input.lines.findIndex((l) => !sold.has(l.variantId))
   if (missing >= 0) {
-    throw new HttpError(
-      422,
-      'item_unavailable',
-      'Something in your cart is no longer sold here. Remove it to continue.',
-      { index: missing, variantId: input.lines[missing]?.variantId },
-    )
+    throw textError(422, 'item_unavailable', 'error.itemGone', undefined, {
+      index: missing,
+      variantId: input.lines[missing]?.variantId,
+    })
   }
 
   const customerId = await customerFor(ctx, input)
@@ -377,6 +373,7 @@ export async function placeOnlineOrder(
       contactEmail: email,
       contactName: input.contact.name ?? null,
       contactPhone: input.contact.phone ?? null,
+      locale: input.locale ?? null,
       statusToken,
       statusUrl: `${ctx.checkoutBase ?? '/pay'}/order/${statusToken}`,
     },
@@ -392,7 +389,7 @@ export async function orderByToken(db: TalaDb, token: string) {
     where: { statusToken: token },
     select: { id: true, tenantId: true, channelId: true },
   })
-  if (!order) throw notFound('Order')
+  if (!order) throw textError(404, 'not_found', 'error.orderNotFound')
   return order
 }
 
@@ -472,6 +469,7 @@ export async function shopOrder(ctx: TenantContext, id: string): Promise<ShopOrd
     paidAt: order.paidAt?.toISOString() ?? null,
     readyAt: order.readyAt?.toISOString() ?? null,
     contactName: order.contactName,
+    locale: order.locale,
     checkoutUrl: awaiting ? (pending?.checkoutUrl ?? null) : null,
     payments: awaiting ? (await onlinePayments(ctx)).map((p) => p.option) : [],
     tipPercents: awaiting ? onlineTipPercents : [],
@@ -501,10 +499,10 @@ async function awaitingPayment(ctx: TenantContext, id: string) {
     },
   })
   if (order.fulfillment === 'CANCELED') {
-    throw conflict('invalid_state', 'This order was canceled. Place a new one.')
+    throw textError(409, 'invalid_state', 'error.orderCanceled')
   }
   if (order.fulfillment !== 'AWAITING_PAYMENT') {
-    throw conflict('invalid_state', 'This order is already paid.')
+    throw textError(409, 'invalid_state', 'error.alreadyPaid')
   }
   // Two tabs, or "try again": only the newest checkout stays open.
   for (const p of order.payments) {
@@ -523,9 +521,9 @@ export async function payOnlineOrder(
   const tipMinor = input.tipMinor ?? 0
   const option = (await onlinePayments(ctx)).find((p) => p.adapter.id === provider)
   const order = await awaitingPayment(ctx, id)
-  if (!option) throw invalid("That way to pay isn't available. Choose another one.")
+  if (!option) throw textError(422, 'validation_error', 'error.payOptionGone')
   if (tipMinor > 0 && order.store.onlineTipPercents.length === 0) {
-    throw invalid("This store doesn't take tips online.", { path: ['tipMinor'] })
+    throw textError(422, 'validation_error', 'error.noTips', undefined, { path: ['tipMinor'] })
   }
   const current = await loadOrder(ctx, ctx.db, id)
   if (current.fulfillment !== 'AWAITING_PAYMENT' || current.balanceDueMinor === 0) {
@@ -547,10 +545,9 @@ export async function payOnlineOrder(
   const shop = await shopOrder(ctx, id)
   if (payment.status !== 'PENDING' || !shop.checkoutUrl) {
     if (shop.fulfillment !== 'AWAITING_PAYMENT') return { checkoutUrl: null, order: shop }
-    throw conflict(
-      'payment_unavailable',
-      `We couldn't start the payment${payment.failureReason ? `: ${payment.failureReason}` : ''}. Try again, or choose another way to pay.`,
-    )
+    throw textError(409, 'payment_unavailable', 'error.paymentFailed', {
+      reason: payment.failureReason,
+    })
   }
   return { checkoutUrl: shop.checkoutUrl, order: shop }
 }
@@ -573,7 +570,7 @@ export async function shopRedeemPoints(
 ) {
   const order = await awaitingPayment(ctx, id)
   if (order.customerId !== customerId) {
-    throw new HttpError(403, 'forbidden', 'Sign in with the email on this order to use its points.')
+    throw textError(403, 'forbidden', 'error.pointsSignIn')
   }
   await redeemPoints(ctx, id, { amountMinor })
   return shopOrder(ctx, id)
@@ -588,7 +585,7 @@ export async function shopRemoveDiscount(ctx: TenantContext, id: string, discoun
   })
   if (!discount || discount.orderId !== id || discount.removedAt) throw notFound('Discount')
   if (discount.source !== 'LOYALTY' && !discount.code) {
-    throw conflict('invalid_state', 'This discount comes with the order and stays on it.')
+    throw textError(409, 'invalid_state', 'error.discountStays')
   }
   await removeDiscount(ctx, id, discountId, {})
   return shopOrder(ctx, id)

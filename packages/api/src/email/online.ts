@@ -1,4 +1,4 @@
-import { formatMoney } from '@talajs/contracts'
+import { createTranslator, type ShopLocalePack } from '@talajs/contracts'
 import type { RenderedEmail } from './receipt.js'
 
 /** The emails an online order's customer gets (docs/design/online-ordering.md §5). */
@@ -26,6 +26,8 @@ export interface OnlineEmailData {
   refunded?: boolean
   /** When it's sent: pickup times on another day say the day. Default: now. */
   now?: Date
+  /** The language the order was placed in (BCP 47), or null for English. */
+  locale?: string | null
 }
 
 const escapeHtml = (s: string) =>
@@ -34,91 +36,85 @@ const escapeHtml = (s: string) =>
     (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch] ?? ch,
   )
 
-/** A plain, dependency-free email. Pass your own `render` to `createTalaConsumer` to brand it. */
-export function renderOnlineEmail(data: OnlineEmailData): RenderedEmail {
+export interface EmailLanguageOptions {
+  /** Language packs (`@talajs/contracts/i18n`); English is built in. */
+  locales?: readonly ShopLocalePack[] | undefined
+}
+
+/**
+ * A plain, dependency-free email, in `data.locale` when a pack for it (or its language) is
+ * given, else English (docs/design/shop-i18n.md). Pass your own `render` to brand it.
+ */
+export function renderOnlineEmail(
+  data: OnlineEmailData,
+  options: EmailLanguageOptions = {},
+): RenderedEmail {
   const { order, storeName, timezone } = data
-  const day = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(d)
-  const today = day(data.now ?? new Date())
-  // "10:30 AM" today; "Friday, December 18 at 10:30 AM" on another day.
-  const time = (d: Date) => {
-    const clock = new Intl.DateTimeFormat('en', { timeStyle: 'short', timeZone: timezone }).format(
-      d,
-    )
-    if (day(d) === today) return clock
-    const date = new Intl.DateTimeFormat('en', {
-      weekday: 'long',
-      month: 'long',
-      day: 'numeric',
-      timeZone: timezone,
-    }).format(d)
-    return `${date} at ${clock}`
-  }
-  const total = formatMoney(order.totalMinor, order.currency)
+  const tr = createTranslator(data.locale ?? null, { packs: options.locales ?? [] })
+  const now = data.now ?? new Date()
+  const time = (d: Date) => tr.when(d, timezone, now)
+  const total = tr.money(order.totalMinor, order.currency)
   const pickup = order.pickupAt
-    ? `Pickup ${day(order.pickupAt) === today ? 'at ' : ''}${time(order.pickupAt)}.`
-    : 'Pickup as soon as it is ready.'
-  const hi = order.contactName ? `Hi ${order.contactName},` : 'Hi,'
-  const n = order.number
+    ? tr.isToday(order.pickupAt, timezone, now)
+      ? tr.t('email.pickupAt', { time: time(order.pickupAt) })
+      : tr.t('email.pickupOn', { when: time(order.pickupAt) })
+    : tr.t('email.pickupAsap')
+  const hi = order.contactName
+    ? tr.t('email.hiName', { name: order.contactName })
+    : tr.t('email.hi')
+  const number = order.number
+  const due = time(order.paymentDueAt)
 
   const content: Record<OnlineEmailKind, { subject: string; body: string[]; button: string }> = {
     placed: {
-      subject: `Order ${n}: pay to confirm it`,
+      subject: tr.t('email.placed.subject', { number }),
       body: [
-        `Thanks for your order at ${storeName}. It's confirmed once it's paid.`,
-        `Pay by ${time(order.paymentDueAt)}, or it will be canceled. ${pickup}`,
+        tr.t('email.placed.thanks', { store: storeName }),
+        tr.t('email.placed.payBy', { time: due, pickup }),
       ],
-      button: 'Pay now',
+      button: tr.t('email.placed.button'),
     },
     reminder: {
-      subject: `Order ${n}: your payment didn't go through`,
-      body: [
-        `Your payment for order ${n} didn't go through, so we haven't started it yet.`,
-        `You can try again until ${time(order.paymentDueAt)}.`,
-      ],
-      button: 'Try again',
+      subject: tr.t('email.reminder.subject', { number }),
+      body: [tr.t('email.reminder.body', { number }), tr.t('email.reminder.until', { time: due })],
+      button: tr.t('email.reminder.button'),
     },
     paid: {
-      subject: `Order ${n}: we've got it`,
-      body: [`Your order is paid and ${storeName} is on it. ${pickup}`],
-      button: 'See your order',
+      subject: tr.t('email.paid.subject', { number }),
+      body: [tr.t('email.paid.body', { store: storeName, pickup })],
+      button: tr.t('email.seeOrder'),
     },
     ready: {
-      subject: `Order ${n} is ready`,
-      body: [`Your order is ready for pickup at ${storeName}.`],
-      button: 'See your order',
+      subject: tr.t('email.ready.subject', { number }),
+      body: [tr.t('email.ready.body', { store: storeName })],
+      button: tr.t('email.seeOrder'),
     },
     canceled: {
-      subject: `Order ${n} was canceled`,
+      subject: tr.t('email.canceled.subject', { number }),
       body: [
-        `We canceled your order at ${storeName}${data.reason ? `: ${data.reason}` : '.'}`,
-        data.refunded
-          ? 'Your payment is being refunded the way you paid. It can take a few days to show.'
-          : "You weren't charged.",
+        tr.t('email.canceled.body', { store: storeName, reason: data.reason ?? null }),
+        data.refunded ? tr.t('email.canceled.refunded') : tr.t('email.canceled.notCharged'),
       ],
-      button: 'See your order',
+      button: tr.t('email.seeOrder'),
     },
   }
   const { subject, body, button } = content[data.kind]
-  const lines = order.lines.map((l) => `${l.quantity} × ${l.name}`)
+  const lines = order.lines.map((l) =>
+    tr.t('line.quantity', { quantity: l.quantity, name: l.name }),
+  )
+  const totalLine = tr.t('email.total', { total })
 
-  const text = [
-    hi,
-    '',
-    ...body,
-    '',
-    ...lines,
-    `Total: ${total}`,
-    '',
-    `${button}: ${order.statusUrl}`,
-  ].join('\n')
+  const text = [hi, '', ...body, '', ...lines, totalLine, '', `${button}: ${order.statusUrl}`].join(
+    '\n',
+  )
 
-  const html = `<!doctype html><html><body style="font-family:system-ui,sans-serif;max-width:480px;margin:auto;color:#222">
+  const html = `<!doctype html><html lang="${escapeHtml(tr.locale)}"><body style="font-family:system-ui,sans-serif;max-width:480px;margin:auto;color:#222">
 <h2 style="margin-bottom:0">${escapeHtml(storeName)}</h2>
-<p style="margin-top:4px;color:#666">Order ${escapeHtml(n)}</p>
+<p style="margin-top:4px;color:#666">${escapeHtml(tr.t('email.order', { number }))}</p>
 <p>${escapeHtml(hi)}</p>
 ${body.map((p) => `<p>${escapeHtml(p)}</p>`).join('\n')}
 <p style="margin:24px 0"><a href="${escapeHtml(order.statusUrl)}" style="background:#222;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none">${escapeHtml(button)}</a></p>
-<table style="width:100%;border-collapse:collapse">${lines.map((l) => `<tr><td style="padding:4px 0">${escapeHtml(l)}</td></tr>`).join('')}<tr><td style="padding:8px 0;border-top:1px solid #ddd"><b>Total: ${escapeHtml(total)}</b></td></tr></table>
+<table style="width:100%;border-collapse:collapse">${lines.map((l) => `<tr><td style="padding:4px 0">${escapeHtml(l)}</td></tr>`).join('')}<tr><td style="padding:8px 0;border-top:1px solid #ddd"><b>${escapeHtml(totalLine)}</b></td></tr></table>
 </body></html>`
   return { subject, html, text }
 }
@@ -129,28 +125,31 @@ export interface SignInEmailData {
   code: string
   /** Signs in on the channel's website, when it has one. */
   link: string | null
+  /** The language the customer asked in (BCP 47), or null. */
+  locale: string | null
 }
 
-/** The sign-in code for a shop customer (docs/design/online-ordering-2.md §6). */
-export function renderSignInEmail(data: SignInEmailData): RenderedEmail {
-  const subject = `${data.code} is your code for ${data.shopName}`
-  const body = [
-    `Enter this code to sign in to ${data.shopName}. It works for 10 minutes.`,
-    "If you didn't ask for it, you can ignore this email.",
-  ]
+/** The sign-in code for a shop customer (docs/design/online-ordering-2.md §6), in their language. */
+export function renderSignInEmail(
+  data: SignInEmailData,
+  options: EmailLanguageOptions = {},
+): RenderedEmail {
+  const tr = createTranslator(data.locale, { packs: options.locales ?? [] })
+  const subject = tr.t('email.signIn.subject', { code: data.code, shop: data.shopName })
+  const body = [tr.t('email.signIn.body', { shop: data.shopName }), tr.t('email.signIn.ignore')]
   const text = [
     ...body.slice(0, 1),
     '',
     data.code,
     '',
-    ...(data.link ? [`Or sign in with this link: ${data.link}`, ''] : []),
+    ...(data.link ? [tr.t('email.signIn.link', { link: data.link }), ''] : []),
     ...body.slice(1),
   ].join('\n')
-  const html = `<!doctype html><html><body style="font-family:system-ui,sans-serif;max-width:480px;margin:auto;color:#222">
+  const html = `<!doctype html><html lang="${escapeHtml(tr.locale)}"><body style="font-family:system-ui,sans-serif;max-width:480px;margin:auto;color:#222">
 <h2>${escapeHtml(data.shopName)}</h2>
 <p>${escapeHtml(body[0] ?? '')}</p>
 <p style="font-size:32px;letter-spacing:6px;font-weight:600;margin:24px 0">${escapeHtml(data.code)}</p>
-${data.link ? `<p style="margin:24px 0"><a href="${escapeHtml(data.link)}" style="background:#222;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none">Sign in</a></p>` : ''}
+${data.link ? `<p style="margin:24px 0"><a href="${escapeHtml(data.link)}" style="background:#222;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none">${escapeHtml(tr.t('email.signIn.button'))}</a></p>` : ''}
 <p style="color:#666">${escapeHtml(body[1] ?? '')}</p>
 </body></html>`
   return { subject, html, text }

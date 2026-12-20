@@ -42,6 +42,7 @@ export async function findCheckout(db: TalaDb, token: string) {
       currency: true,
       expiresAt: true,
       externalId: true,
+      order: { select: { locale: true } },
     },
   })
   if (!payment?.provider) throw notFound('Payment')
@@ -85,6 +86,7 @@ export async function viewCheckout(ctx: TenantContext, found: Found): Promise<Ch
     totalMinor: found.amountMinor + found.tipMinor,
     currency: found.currency,
     expiresAt: found.expiresAt?.toISOString() ?? null,
+    locale: found.order.locale,
     data,
   }
 }
