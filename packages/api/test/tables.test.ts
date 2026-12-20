@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { today } from '../src/lib/business-day.js'
-import { cafe } from './fixtures.js'
+import { cafe, farCutoff } from './fixtures.js'
 
 const latte = (ids: { latte12: string; single: string }) => ({
   variantId: ids.latte12,
@@ -8,7 +8,7 @@ const latte = (ids: { latte12: string; single: string }) => ({
 })
 
 async function floor() {
-  const ctx = await cafe()
+  const ctx = await cafe({ dayCutoffMinutes: farCutoff() })
   const { api, store } = ctx
   const patio = (await api.post('/floor-sections', { storeId: store.id, name: 'Patio' })).body
   const bar = (await api.post('/floor-sections', { storeId: store.id, name: 'Bar', position: 1 }))

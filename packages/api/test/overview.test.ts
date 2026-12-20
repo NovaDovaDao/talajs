@@ -1,14 +1,14 @@
 import { env } from 'cloudflare:workers'
 import { describe, expect, it } from 'vitest'
 import { addDays, today } from '../src/lib/business-day.js'
-import { cafe } from './fixtures.js'
+import { cafe, farCutoff } from './fixtures.js'
 import { testDb } from './helpers.js'
 
 const db = testDb(env)
 
 describe('overview', () => {
   it('shows today against last week, by hour, by day, busy hours, best sellers and payments', async () => {
-    const { t, api, store, ids } = await cafe()
+    const { t, api, store, ids } = await cafe({ dayCutoffMinutes: farCutoff() })
     const sale = async (lines: unknown[], tipMinor = 0) => {
       const order = (await api.post('/orders', { storeId: store.id, lines })).body
       await api.post(`/orders/${order.id}/payments`, {

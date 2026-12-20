@@ -1,17 +1,31 @@
 import { app, type TestApp, tenantWithOwner } from './helpers.js'
 
+/**
+ * A business-day cut-off 12 hours from now (in whole hours, UTC like the store), for tests that
+ * work out "today" and then sell: run across the default 04:00, the two would differ.
+ */
+export const farCutoff = () => ((new Date().getUTCHours() + 12) % 24) * 60
+
 /** A small café: a taxed latte (two sizes, milk choice, required shots), croissants in stock. */
 export async function cafe({
   pricesIncludeTax = false,
   target = app,
+  dayCutoffMinutes = 240,
 }: {
   pricesIncludeTax?: boolean
   target?: TestApp
+  dayCutoffMinutes?: number
 } = {}) {
   const t = await tenantWithOwner('USD', target)
   const api = t.as(t.owner.caller)
   const store = (
-    await api.post('/stores', { name: 'Main', slug: 'main', currency: 'USD', pricesIncludeTax })
+    await api.post('/stores', {
+      name: 'Main',
+      slug: 'main',
+      currency: 'USD',
+      pricesIncludeTax,
+      dayCutoffMinutes,
+    })
   ).body
   const tax = (await api.post('/tax-rates', { name: 'Sales tax', rateBps: 825 })).body
   const croissants = (
