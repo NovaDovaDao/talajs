@@ -35,7 +35,7 @@ import {
   reconcilePayment,
   voidOrder,
 } from './orders.js'
-import { moduleOf } from './payment-modules.js'
+import { type ModuleCheck, moduleOf } from './payment-modules.js'
 import { applyCode } from './promotions.js'
 
 /**
@@ -93,12 +93,16 @@ const pickupFor = (store: StoreRow, now = new Date()) =>
     now,
   )
 
-/** Payment modules that are ready and can take a payment the customer completes online. */
-async function onlinePayments(ctx: TenantContext) {
+/**
+ * Payment modules that are ready and can take a payment the customer completes online. The menu
+ * trusts a check from the last minute and keeps a module open when its check fails; paying asks
+ * again, so a module that's really down fails there (`error.payOptionGone`).
+ */
+async function onlinePayments(ctx: TenantContext, check: ModuleCheck) {
   const ready: { adapter: PaymentAdapter; option: ShopPaymentOption }[] = []
   for (const adapter of ctx.payments) {
     if (!adapter.checkout) continue
-    const module = await moduleOf(ctx, adapter)
+    const module = await moduleOf(ctx, adapter, check)
     if (!module.available) continue
     ready.push({
       adapter,
@@ -134,14 +138,15 @@ export async function shopMenu(
   options: { accounts: boolean } = { accounts: false },
 ): Promise<ShopMenu> {
   const store = await shopStore(ctx, storeRef)
-  const [tenant, branding, program, payments, rows] = await Promise.all([
+  const [tenant, stores, branding, program, payments, rows] = await Promise.all([
     ctx.db.tenant.findFirst({ select: { name: true } }),
+    ctx.db.store.count({ where: { archivedAt: null } }),
     ctx.db.channel.findUniqueOrThrow({
       where: { id: channel.id },
       select: { displayName: true, theme: true, logoUrl: true },
     }),
     loadProgram(ctx.db),
-    onlinePayments(ctx),
+    onlinePayments(ctx, { assumeReady: true }),
     ctx.db.item.findMany({
       where: offered(channel, store.id),
       orderBy: [{ name: 'asc' }, { id: 'asc' }],
@@ -202,6 +207,9 @@ export async function shopMenu(
     business: { name: tenant?.name ?? '' },
     channel: {
       name: branding.displayName ?? tenant?.name ?? '',
+      title:
+        branding.displayName ??
+        (stores > 1 ? `${tenant?.name ?? ''} · ${store.name}` : (tenant?.name ?? '')),
       theme: themeOf(branding.theme),
       logoUrl: branding.logoUrl,
     },
@@ -301,7 +309,7 @@ export async function placeOnlineOrder(
   }
 
   const store = await shopStore(ctx, input.storeId)
-  const payments = await onlinePayments(ctx)
+  const payments = await onlinePayments(ctx, { assumeReady: true })
   const now = new Date()
   const pickup = pickupFor(store, now)
   const closed = closedCode(store, pickup.accepting, payments.length)
@@ -423,10 +431,12 @@ export async function shopOrder(ctx: TenantContext, id: string): Promise<ShopOrd
       statusToken: true,
       paymentDueAt: true,
       store: { select: { name: true, timezone: true, onlineTipPercents: true } },
+      channel: { select: { theme: true } },
     },
   })
   if (!order.fulfillment || !extra.statusToken || !extra.paymentDueAt) throw notFound('Order')
   const { onlineTipPercents, ...store } = extra.store
+  const theme = extra.channel ? themeOf(extra.channel.theme) : null
   const tenant = await ctx.db.tenant.findFirst({ select: { name: true } })
   const awaiting = order.fulfillment === 'AWAITING_PAYMENT'
   const pending = order.payments.filter((p) => p.status === 'PENDING' && p.checkoutUrl).at(-1)
@@ -470,8 +480,11 @@ export async function shopOrder(ctx: TenantContext, id: string): Promise<ShopOrd
     readyAt: order.readyAt?.toISOString() ?? null,
     contactName: order.contactName,
     locale: order.locale,
+    theme,
     checkoutUrl: awaiting ? (pending?.checkoutUrl ?? null) : null,
-    payments: awaiting ? (await onlinePayments(ctx)).map((p) => p.option) : [],
+    payments: awaiting
+      ? (await onlinePayments(ctx, { assumeReady: true })).map((p) => p.option)
+      : [],
     tipPercents: awaiting ? onlineTipPercents : [],
     canceledReason: order.fulfillment === 'CANCELED' ? order.voidReason : null,
     placedAt: order.openedAt.toISOString(),
@@ -519,7 +532,7 @@ export async function payOnlineOrder(
 ) {
   const { provider } = input
   const tipMinor = input.tipMinor ?? 0
-  const option = (await onlinePayments(ctx)).find((p) => p.adapter.id === provider)
+  const option = (await onlinePayments(ctx, { fresh: true })).find((p) => p.adapter.id === provider)
   const order = await awaitingPayment(ctx, id)
   if (!option) throw textError(422, 'validation_error', 'error.payOptionGone')
   if (tipMinor > 0 && order.store.onlineTipPercents.length === 0) {

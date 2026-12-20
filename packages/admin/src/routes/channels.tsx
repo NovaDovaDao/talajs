@@ -52,6 +52,7 @@ function ChannelDialog({
   const [logoUrl, setLogoUrl] = useState('')
   const [accent, setAccent] = useState('')
   const [accentText, setAccentText] = useState('')
+  const [logoCircle, setLogoCircle] = useState(false)
   const urlOk = (value: string, https: boolean) =>
     value.trim() === '' || (https ? /^https:\/\/\S+$/ : /^https?:\/\/\S+$/).test(value.trim())
   const colorOk = (value: string) => value === '' || /^#[0-9a-fA-F]{6}$/.test(value)
@@ -63,6 +64,7 @@ function ChannelDialog({
         ...channel?.theme,
         accent: accent || undefined,
         accentText: accentText || undefined,
+        logoShape: logoCircle ? ('circle' as const) : undefined,
       }
       const body = {
         name: name.trim(),
@@ -104,6 +106,7 @@ function ChannelDialog({
         setLogoUrl(channel?.logoUrl ?? '')
         setAccent(channel?.theme.accent ?? '')
         setAccentText(channel?.theme.accentText ?? '')
+        setLogoCircle(channel?.theme.logoShape === 'circle')
       }}
       pending={save.isPending}
       disabled={name.trim() === '' || (!allItems && chosen.size === 0) || !brandingOk}
@@ -158,6 +161,10 @@ function ChannelDialog({
             placeholder="Your business's name"
             onChange={(e) => setDisplayName(e.target.value)}
           />
+          <FieldDescription>
+            The shop's title, shown alone. Left empty, the title is your business's name, followed
+            by the store's name when you have more than one store.
+          </FieldDescription>
         </Field>
         <Field data-invalid={!urlOk(siteUrl, false) || undefined}>
           <FieldLabel htmlFor="channel-site">Website</FieldLabel>
@@ -179,8 +186,15 @@ function ChannelDialog({
             placeholder="https://partner.example/logo.png"
             onChange={(e) => setLogoUrl(e.target.value)}
           />
-          <FieldDescription>A square picture, at an https:// address.</FieldDescription>
+          <FieldDescription>
+            A square picture, at an https:// address. It's shown whole, with space around it, on the
+            button color.
+          </FieldDescription>
         </Field>
+        <label className="flex items-center gap-2 text-sm">
+          <Switch checked={logoCircle} onCheckedChange={setLogoCircle} /> The logo fills the circle
+          (for a logo made to be cropped round)
+        </label>
         <div className="grid gap-4 sm:grid-cols-2">
           <ColorField
             id="channel-accent"
@@ -202,7 +216,13 @@ function ChannelDialog({
             style={{ background: accent || '#1f2937', color: accentText || '#ffffff' }}
           >
             {logoUrl && urlOk(logoUrl, true) ? (
-              <img src={logoUrl} alt="" className="size-full object-cover" />
+              <img
+                src={logoUrl}
+                alt=""
+                className={
+                  logoCircle ? 'size-full object-cover' : 'size-full object-contain p-[18%]'
+                }
+              />
             ) : (
               <ShoppingBag className="size-5" />
             )}

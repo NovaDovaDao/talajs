@@ -3,6 +3,7 @@ import type { TalaDb } from '@talajs/db'
 import { HttpError, notFound } from '../errors.js'
 import type { ChargeResult, CheckoutPayment, PaymentAdapter } from '../payments.js'
 import type { TenantContext } from '../types.js'
+import { themeOf } from './channels.js'
 import { expireCheckouts, settlePayment } from './orders.js'
 import { accountFor, adapterById } from './payment-modules.js'
 
@@ -42,7 +43,7 @@ export async function findCheckout(db: TalaDb, token: string) {
       currency: true,
       expiresAt: true,
       externalId: true,
-      order: { select: { locale: true } },
+      order: { select: { locale: true, channel: { select: { theme: true } } } },
     },
   })
   if (!payment?.provider) throw notFound('Payment')
@@ -87,6 +88,7 @@ export async function viewCheckout(ctx: TenantContext, found: Found): Promise<Ch
     currency: found.currency,
     expiresAt: found.expiresAt?.toISOString() ?? null,
     locale: found.order.locale,
+    theme: found.order.channel ? themeOf(found.order.channel.theme) : null,
     data,
   }
 }

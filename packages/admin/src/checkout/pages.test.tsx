@@ -37,6 +37,7 @@ const order = (locale: string | null): ShopOrder => ({
   readyAt: new Date().toISOString(),
   contactName: null,
   locale,
+  theme: null,
   checkoutUrl: null,
   payments: [],
   tipPercents: [],
@@ -112,6 +113,21 @@ describe('the checkout page', () => {
     root = createRoot(host)
     await render(<Pay token="t" api={api(checkout('es'))} />)
     await see('Paid $6.78')
+  })
+})
+
+describe("the pages' theme", () => {
+  it("wear the order's channel colors under the site's own tokens", async () => {
+    await render(
+      <OrderStatus
+        token="tok"
+        api={api({ ...order(null), theme: { accent: '#6b3e26', radius: 2 } })}
+      />,
+    )
+    await see('Ready for pickup')
+    const css = getComputedStyle(document.documentElement)
+    expect(css.getPropertyValue('--tala-channel-accent')).toBe('#6b3e26')
+    expect(css.getPropertyValue('--tala-channel-radius')).toBe('2px')
   })
 })
 

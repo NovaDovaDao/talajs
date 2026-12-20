@@ -1,19 +1,50 @@
 /* <tala-shop>'s own styles, inside its shadow root: the site's CSS doesn't reach in, and these
-   don't leak out. Theme with custom properties on the element, e.g.
-   tala-shop { --tala-accent: #6b3e26; }
-   The channel's colors (set in the admin) come next, then these defaults. */
+   don't leak out. Theme it with custom properties on the element (every one is listed in the
+   admin README, "Theming"), e.g. tala-shop { --tala-accent: #6b3e26; --tala-radius: 2px }, and
+   style its parts from the page: tala-shop::part(item-name) { text-transform: lowercase }.
+   The channel's colors (set in the admin) come next, then these defaults.
+
+   This block is the only place colors, radii, shadows and fonts are written: everything below
+   uses the variables (a test checks). */
 :host {
   all: initial;
 }
 .tala-shop {
+  /* Colors. */
   --accent: var(--tala-accent, var(--tala-channel-accent, #1f1f1f));
   --accent-text: var(--tala-accent-text, var(--tala-channel-accent-text, #fff));
   --surface: var(--tala-surface, var(--tala-channel-surface, #fff));
   --text: var(--tala-text, var(--tala-channel-text, #1f1f1f));
-  --muted: var(--tala-muted, #6b6b6b);
-  --line: var(--tala-line, #e6e6e6);
+  --muted: var(--tala-muted, color-mix(in srgb, var(--text) 66%, var(--surface)));
+  --border: var(--tala-border, var(--tala-line, color-mix(in srgb, var(--text) 11%, var(--surface))));
+  --surface-2: var(--tala-surface-2, var(--border));
+  --notice-bg: var(--tala-notice-bg, #fff7e0);
+  --notice-text: var(--tala-notice-text, #6b4e00);
+  --danger: var(--tala-danger, #c4282d);
+  --danger-text: var(--tala-danger-text, #fff);
+  --badge: var(--tala-badge, #e5484d);
+  /* Shape. */
   --radius: var(--tala-radius, var(--tala-channel-radius, 14px));
-  font-family: var(--tala-font, system-ui, -apple-system, 'Segoe UI', sans-serif);
+  --radius-inner: calc(var(--radius) * 5 / 7);
+  --radius-button: calc(var(--radius) * 6 / 7);
+  --pill: var(--tala-radius-pill, 999px);
+  --bw: var(--tala-border-width, 1px);
+  /* Depth: “none” leaves the border to carry the edge. */
+  --shadow: var(--tala-shadow, 0 16px 48px rgb(0 0 0 / 0.25));
+  --shadow-bag: var(--tala-shadow-bag, 0 6px 20px rgb(0 0 0 / 0.22));
+  --panel-max-height: var(--tala-panel-max-height, 640px);
+  --logo-inset: var(--tala-logo-inset, 18%);
+  --logo-bg: var(--tala-logo-bg, var(--accent));
+  --logo-border: var(--tala-logo-border, var(--logo-bg));
+  /* Type. */
+  --font: var(--tala-font, system-ui, -apple-system, 'Segoe UI', sans-serif);
+  --font-display: var(--tala-font-display, var(--font));
+  --font-numeric: var(--tala-font-numeric, var(--font));
+  --title-transform: var(--tala-title-transform, none);
+  --title-weight: var(--tala-title-weight, 700);
+  --title-tracking: var(--tala-title-tracking, normal);
+  --name-weight: var(--tala-name-weight, 600);
+  font-family: var(--font);
   color: var(--text);
 }
 * {
@@ -44,13 +75,14 @@ button:disabled {
   z-index: 2147483000;
   width: 60px;
   height: 60px;
-  border: 0;
-  border-radius: 50%;
+  border: var(--bw) solid var(--accent);
+  border-radius: var(--pill);
   background: var(--accent);
   color: var(--accent-text);
   display: grid;
   place-items: center;
-  box-shadow: 0 6px 20px rgb(0 0 0 / 0.22);
+  overflow: visible;
+  box-shadow: var(--shadow-bag);
   transition: transform 0.15s ease;
 }
 .bag:hover {
@@ -63,11 +95,13 @@ button:disabled {
   min-width: 22px;
   height: 22px;
   padding: 0 6px;
-  border-radius: 11px;
-  background: #e5484d;
-  color: #fff;
+  border-radius: var(--pill);
+  background: var(--badge);
+  color: var(--danger-text);
+  font-family: var(--font-numeric);
   font-size: 12px;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
   line-height: 22px;
   text-align: center;
   box-shadow: 0 0 0 2px var(--surface);
@@ -110,12 +144,14 @@ button:disabled {
   bottom: 92px;
   z-index: 2147483000;
   width: min(400px, calc(100vw - 40px));
-  height: min(640px, calc(100vh - 120px));
+  max-height: min(var(--panel-max-height), calc(100vh - 120px));
   display: flex;
   flex-direction: column;
   background: var(--surface);
+  color: var(--text);
+  border: var(--bw) solid var(--border);
   border-radius: var(--radius);
-  box-shadow: 0 16px 48px rgb(0 0 0 / 0.25);
+  box-shadow: var(--shadow);
   overflow: hidden;
   font-size: 15px;
   line-height: 1.4;
@@ -125,6 +161,8 @@ button:disabled {
     inset: 0;
     width: 100%;
     height: 100%;
+    max-height: none;
+    border: 0;
     border-radius: 0;
   }
   .bag[aria-expanded='true'] {
@@ -136,25 +174,35 @@ header {
   align-items: center;
   gap: 8px;
   padding: 12px 12px 12px 16px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: var(--bw) solid var(--border);
 }
 header strong {
   flex: 1;
+  min-width: 0;
+  font-family: var(--font-display);
   font-size: 16px;
+  font-weight: var(--title-weight);
+  letter-spacing: var(--title-tracking);
+  text-transform: var(--title-transform);
 }
 .body {
-  flex: 1;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 16px;
 }
 footer {
   padding: 12px 16px;
-  border-top: 1px solid var(--line);
+  border-top: var(--bw) solid var(--border);
 }
 h2 {
   margin: 4px 0 8px;
+  font-family: var(--font-display);
   font-size: 20px;
+  font-weight: var(--title-weight);
+  letter-spacing: var(--title-tracking);
+  text-transform: var(--title-transform);
 }
 p {
   margin: 0 0 10px;
@@ -170,13 +218,13 @@ p {
 }
 .notice {
   padding: 10px 12px;
-  border-radius: 10px;
-  background: #fff7e0;
-  color: #6b4e00;
+  border-radius: var(--radius-inner);
+  background: var(--notice-bg);
+  color: var(--notice-text);
   font-size: 14px;
 }
 .error {
-  color: #c4282d;
+  color: var(--danger);
   font-size: 14px;
 }
 .error .secondary {
@@ -187,12 +235,12 @@ p {
   width: 44px;
   height: 44px;
   border: 0;
-  border-radius: 50%;
+  border-radius: var(--pill);
   background: transparent;
   font-size: 18px;
 }
 .icon:hover {
-  background: var(--line);
+  background: var(--surface-2);
 }
 .primary,
 .secondary {
@@ -200,18 +248,18 @@ p {
   width: 100%;
   min-height: 48px;
   padding: 10px 16px;
-  border-radius: 12px;
-  font-weight: 600;
+  border-radius: var(--radius-button);
+  font-weight: var(--name-weight);
   text-align: center;
   text-decoration: none;
 }
 .primary {
-  border: 0;
+  border: var(--bw) solid var(--accent);
   background: var(--accent);
   color: var(--accent-text);
 }
 .secondary {
-  border: 1px solid var(--line);
+  border: var(--bw) solid var(--border);
   background: transparent;
 }
 
@@ -225,8 +273,8 @@ p {
   flex: none;
   min-height: 36px;
   padding: 6px 14px;
-  border: 1px solid var(--line);
-  border-radius: 18px;
+  border: var(--bw) solid var(--border);
+  border-radius: var(--pill);
   background: transparent;
 }
 .chips button[aria-selected='true'] {
@@ -242,7 +290,7 @@ p {
 }
 .items li + li,
 .lines li + li {
-  border-top: 1px solid var(--line);
+  border-top: var(--bw) solid var(--border);
 }
 .items button {
   display: flex;
@@ -260,9 +308,9 @@ p {
   flex: none;
   width: 56px;
   height: 56px;
-  border-radius: 10px;
+  border-radius: var(--radius-inner);
   object-fit: cover;
-  background: var(--line);
+  background: var(--surface-2);
 }
 .text {
   flex: 1;
@@ -271,17 +319,21 @@ p {
   flex-direction: column;
 }
 .name {
-  font-weight: 600;
+  font-weight: var(--name-weight);
+}
+/* Numbers only, never whole phrases: some fonts widen spaces under tabular-nums. */
+.num {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
 }
 .price {
   flex: none;
-  font-variant-numeric: tabular-nums;
 }
 .hero {
   width: 100%;
   aspect-ratio: 4 / 3;
   object-fit: cover;
-  border-radius: 12px;
+  border-radius: var(--radius-button);
 }
 fieldset {
   margin: 0 0 14px;
@@ -290,7 +342,7 @@ fieldset {
 }
 legend {
   margin-bottom: 6px;
-  font-weight: 600;
+  font-weight: var(--name-weight);
 }
 .choice {
   display: flex;
@@ -308,8 +360,8 @@ legend {
 }
 .choice select {
   min-height: 36px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  border: var(--bw) solid var(--border);
+  border-radius: var(--radius-inner);
   padding: 4px 8px;
   background: var(--surface);
 }
@@ -320,10 +372,9 @@ legend {
   gap: 16px;
   margin: 8px 0 14px;
   font-size: 18px;
-  font-variant-numeric: tabular-nums;
 }
 .qty .icon {
-  border: 1px solid var(--line);
+  border: var(--bw) solid var(--border);
 }
 .qty.small {
   gap: 6px;
@@ -349,7 +400,7 @@ legend {
   justify-content: space-between;
   margin: 10px 0;
   padding-top: 10px;
-  border-top: 1px solid var(--line);
+  border-top: var(--bw) solid var(--border);
   font-weight: 700;
 }
 .field {
@@ -359,14 +410,14 @@ legend {
   margin-bottom: 14px;
 }
 .field > span:first-child {
-  font-weight: 600;
+  font-weight: var(--name-weight);
   font-size: 14px;
 }
 .field input {
   min-height: 44px;
   padding: 8px 12px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  border: var(--bw) solid var(--border);
+  border-radius: var(--radius-inner);
   background: var(--surface);
 }
 .details > .primary {
@@ -390,7 +441,16 @@ legend {
 .bag .logo {
   width: 100%;
   height: 100%;
-  border-radius: 50%;
+  padding: var(--logo-inset);
+  border-radius: inherit;
+  object-fit: contain;
+}
+.bag.has-logo {
+  border-color: var(--logo-border);
+  background: var(--logo-bg);
+}
+.bag.logo-circle .logo {
+  padding: 0;
   object-fit: cover;
 }
 .choice.later {
@@ -435,8 +495,8 @@ legend {
   min-width: 0;
   min-height: 44px;
   padding: 8px 12px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  border: var(--bw) solid var(--border);
+  border-radius: var(--radius-inner);
   background: var(--surface);
   text-transform: uppercase;
 }

@@ -1,6 +1,7 @@
 import type { ShopCustomer, ShopMenu, ShopOrder, ShopPastOrder } from '@talajs/contracts'
 import type { Translator } from '@talajs/contracts/i18n'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { createContext } from 'preact'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { type ShopApi, ShopError, shopApi } from './api'
 import {
   addLine,
@@ -15,8 +16,38 @@ import {
   tipFor,
 } from './cart'
 import { errorText, I18n, useT } from './i18n'
+import { channelThemeVars } from './theme'
 
 type Item = ShopMenu['items'][number]
+
+/** How menu prices read (the `prices` attribute): `symbol` "$15.00", `plain` "15". */
+export type PriceStyle = 'symbol' | 'plain'
+const Prices = createContext<PriceStyle>('symbol')
+
+/** A menu price in the shop's style. Totals and payments always keep the currency. */
+function useMenuPrice() {
+  const tr = useT()
+  const style = useContext(Prices)
+  return (amountMinor: number, currency: string) =>
+    style === 'plain' ? tr.plainMoney(amountMinor, currency) : tr.money(amountMinor, currency)
+}
+
+/**
+ * A phrase with an amount in it ("From $4.50"), the amount alone in tabular figures: some fonts
+ * widen spaces under `tabular-nums`, so it never goes on a whole phrase.
+ */
+function Amount({ text, amount }: { text?: string; amount: string }) {
+  const phrase = text ?? amount
+  const at = phrase.indexOf(amount)
+  if (at < 0) return <>{phrase}</>
+  return (
+    <>
+      {phrase.slice(0, at)}
+      <span class="num">{amount}</span>
+      {phrase.slice(at + amount.length)}
+    </>
+  )
+}
 type View = 'menu' | 'item' | 'cart' | 'details' | 'status' | 'account'
 
 interface Session {
@@ -55,18 +86,6 @@ function signInFromUrl(): { code: string; email: string } | null {
     `${window.location.pathname}${window.location.search}${rest ? `#${rest}` : ''}`,
   )
   return { code, email }
-}
-
-/** The channel's colors, as defaults the page's own `--tala-*` properties override. */
-function themeStyle(theme: ShopMenu['channel']['theme'] | undefined) {
-  if (!theme) return undefined
-  const vars: Record<string, string> = {}
-  if (theme.accent) vars['--tala-channel-accent'] = theme.accent
-  if (theme.accentText) vars['--tala-channel-accent-text'] = theme.accentText
-  if (theme.surface) vars['--tala-channel-surface'] = theme.surface
-  if (theme.text) vars['--tala-channel-text'] = theme.text
-  if (theme.radius !== undefined) vars['--tala-channel-radius'] = `${theme.radius}px`
-  return vars
 }
 
 function load(storageKey: string): Saved {
@@ -131,6 +150,7 @@ export function Shop({
   storageKey,
   tr,
   locale,
+  prices = 'symbol',
 }: {
   apiBase: string
   channelKey: string
@@ -140,6 +160,8 @@ export function Shop({
   tr: Translator
   /** The language asked for (`lang`), sent with orders and sign-ins for their emails. */
   locale: string | null
+  /** How menu prices read: with the currency (default) or plain, like a printed menu. */
+  prices?: PriceStyle
 }) {
   const [open, setOpen] = useState(false)
   const [saved, setSaved] = useState<Saved>(() => load(storageKey))
@@ -248,164 +270,170 @@ export function Shop({
     setView('item')
   }
 
+  const logo = menu?.channel.logoUrl ?? null
+  const logoShape = menu?.channel.theme.logoShape ?? 'contain'
+
   return (
     <I18n.Provider value={tr}>
-      <div class="tala-shop" lang={tr.locale} style={themeStyle(menu?.channel.theme)}>
-        <button
-          type="button"
-          class={`bag${jiggle ? ' jiggle' : ''}`}
-          aria-label={count > 0 ? tr.t('bag.yourOrder', { count }) : tr.t('bag.orderOnline')}
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-        >
-          {menu?.channel.logoUrl ? (
-            <img class="logo" src={menu.channel.logoUrl} alt="" />
-          ) : (
-            <BagIcon />
-          )}
-          {count > 0 && <span class="badge">{count}</span>}
-        </button>
-        {open && (
-          <div class="panel" role="dialog" aria-label={tr.t('bag.orderOnline')}>
-            <header>
-              {view !== 'menu' && view !== 'status' && (
-                <button
-                  type="button"
-                  class="icon"
-                  aria-label={tr.t('nav.back')}
-                  onClick={() =>
-                    setView(
-                      view === 'details'
-                        ? 'cart'
-                        : view === 'account' && saved.orderToken
-                          ? 'status'
-                          : 'menu',
-                    )
-                  }
-                >
-                  ←
-                </button>
-              )}
-              <strong>
-                {menu
-                  ? `${menu.channel.name}${menu.channel.name === menu.store.name ? '' : ` · ${menu.store.name}`}`
-                  : tr.t('bag.orderOnline')}
-              </strong>
-              {menu?.accounts && view !== 'account' && (
-                <button
-                  type="button"
-                  class="icon"
-                  aria-label={saved.session ? tr.t('nav.account') : tr.t('nav.signIn')}
-                  onClick={() => setView('account')}
-                >
-                  <PersonIcon />
-                </button>
-              )}
-              <button
-                type="button"
-                class="icon"
-                aria-label={tr.t('nav.close')}
-                onClick={() => setOpen(false)}
-              >
-                ✕
-              </button>
-            </header>
-            <div class="body">
-              {view === 'account' ? (
-                <Account
-                  api={api}
-                  menu={menu}
-                  session={saved.session}
-                  linkError={linkError}
-                  onSession={(session) => {
-                    setLinkError(null)
-                    save({ session })
-                  }}
-                  onSignedOut={signedOut}
-                  onReorder={(lines, gone) => {
-                    let cart = saved.cart
-                    for (const l of lines) cart = addLine(cart, l)
-                    save({ cart })
-                    setView('cart')
-                    setSkipped(gone)
-                  }}
-                />
-              ) : view === 'status' && saved.orderToken ? (
-                <Status
-                  api={api}
-                  menu={menu}
-                  session={saved.session}
-                  token={saved.orderToken}
-                  onSignIn={() => setView('account')}
-                  onSignedOut={signedOut}
-                  onNew={() => {
-                    save({ orderToken: null })
-                    setMenu(null)
-                    setView('menu')
-                  }}
-                />
-              ) : menuError ? (
-                <div class="empty">
-                  <p>{errorText(tr, menuError)}</p>
-                  <button type="button" class="secondary" onClick={loadMenu}>
-                    {tr.t('common.tryAgain')}
+      <Prices.Provider value={prices}>
+        <div class="tala-shop" lang={tr.locale} style={channelThemeVars(menu?.channel.theme)}>
+          <button
+            type="button"
+            part="bag"
+            class={`bag${jiggle ? ' jiggle' : ''}${logo ? ` has-logo logo-${logoShape}` : ''}`}
+            aria-label={count > 0 ? tr.t('bag.yourOrder', { count }) : tr.t('bag.orderOnline')}
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
+            {logo ? <img class="logo" part="bag-logo" src={logo} alt="" /> : <BagIcon />}
+            {count > 0 && <span class="badge">{count}</span>}
+          </button>
+          {open && (
+            <div class="panel" part="panel" role="dialog" aria-label={tr.t('bag.orderOnline')}>
+              <header part="header">
+                {view !== 'menu' && view !== 'status' && (
+                  <button
+                    type="button"
+                    class="icon"
+                    aria-label={tr.t('nav.back')}
+                    onClick={() =>
+                      setView(
+                        view === 'details'
+                          ? 'cart'
+                          : view === 'account' && saved.orderToken
+                            ? 'status'
+                            : 'menu',
+                      )
+                    }
+                  >
+                    ←
                   </button>
-                </div>
-              ) : !menu ? (
-                <p class="empty">{tr.t('menu.loading')}</p>
-              ) : view === 'item' && picked ? (
-                <ItemOptions
-                  item={picked}
-                  menu={menu}
-                  onAdd={(line) => {
-                    save({ cart: addLine(saved.cart, line) })
-                    setView('menu')
-                  }}
-                />
-              ) : view === 'cart' ? (
-                <Cart
-                  menu={menu}
-                  note={
-                    skipped.length > 0 ? tr.t('menu.notOffered', { items: tr.list(skipped) }) : null
-                  }
-                  cart={saved.cart}
-                  onChange={(cart) => save({ cart })}
-                  onCheckout={() => setView('details')}
-                />
-              ) : view === 'details' ? (
-                <Details
-                  api={api}
-                  menu={menu}
-                  saved={saved}
-                  onSignedOut={signedOut}
-                  onContact={(contact) => save({ contact })}
-                  onCart={(cart) => save({ cart })}
-                  onPlaced={(order) => {
-                    save({ cart: [], orderToken: order.statusToken })
-                    setView('status')
-                  }}
-                  onMenu={() => {
-                    setMenu(null)
-                    setView('cart')
-                  }}
-                />
-              ) : (
-                <Menu menu={menu} onPick={pick} />
+                )}
+                <strong part="title">{menu ? menu.channel.title : tr.t('bag.orderOnline')}</strong>
+                {menu?.accounts && view !== 'account' && (
+                  <button
+                    type="button"
+                    class="icon"
+                    aria-label={saved.session ? tr.t('nav.account') : tr.t('nav.signIn')}
+                    onClick={() => setView('account')}
+                  >
+                    <PersonIcon />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  class="icon"
+                  part="close"
+                  aria-label={tr.t('nav.close')}
+                  onClick={() => setOpen(false)}
+                >
+                  ✕
+                </button>
+              </header>
+              <div class="body">
+                {view === 'account' ? (
+                  <Account
+                    api={api}
+                    menu={menu}
+                    session={saved.session}
+                    linkError={linkError}
+                    onSession={(session) => {
+                      setLinkError(null)
+                      save({ session })
+                    }}
+                    onSignedOut={signedOut}
+                    onReorder={(lines, gone) => {
+                      let cart = saved.cart
+                      for (const l of lines) cart = addLine(cart, l)
+                      save({ cart })
+                      setView('cart')
+                      setSkipped(gone)
+                    }}
+                  />
+                ) : view === 'status' && saved.orderToken ? (
+                  <Status
+                    api={api}
+                    menu={menu}
+                    session={saved.session}
+                    token={saved.orderToken}
+                    onSignIn={() => setView('account')}
+                    onSignedOut={signedOut}
+                    onNew={() => {
+                      save({ orderToken: null })
+                      setMenu(null)
+                      setView('menu')
+                    }}
+                  />
+                ) : menuError ? (
+                  <div class="empty">
+                    <p>{errorText(tr, menuError)}</p>
+                    <button type="button" class="secondary" part="button" onClick={loadMenu}>
+                      {tr.t('common.tryAgain')}
+                    </button>
+                  </div>
+                ) : !menu ? (
+                  <p class="empty">{tr.t('menu.loading')}</p>
+                ) : view === 'item' && picked ? (
+                  <ItemOptions
+                    item={picked}
+                    menu={menu}
+                    onAdd={(line) => {
+                      save({ cart: addLine(saved.cart, line) })
+                      setView('menu')
+                    }}
+                  />
+                ) : view === 'cart' ? (
+                  <Cart
+                    menu={menu}
+                    note={
+                      skipped.length > 0
+                        ? tr.t('menu.notOffered', { items: tr.list(skipped) })
+                        : null
+                    }
+                    cart={saved.cart}
+                    onChange={(cart) => save({ cart })}
+                    onCheckout={() => setView('details')}
+                  />
+                ) : view === 'details' ? (
+                  <Details
+                    api={api}
+                    menu={menu}
+                    saved={saved}
+                    onSignedOut={signedOut}
+                    onContact={(contact) => save({ contact })}
+                    onCart={(cart) => save({ cart })}
+                    onPlaced={(order) => {
+                      save({ cart: [], orderToken: order.statusToken })
+                      setView('status')
+                    }}
+                    onMenu={() => {
+                      setMenu(null)
+                      setView('cart')
+                    }}
+                  />
+                ) : (
+                  <Menu menu={menu} onPick={pick} />
+                )}
+              </div>
+              {view === 'menu' && menu && count > 0 && (
+                <footer>
+                  <button
+                    type="button"
+                    class="primary"
+                    part="button button-primary"
+                    onClick={() => setView('cart')}
+                  >
+                    {tr.t('menu.viewOrder', {
+                      count,
+                      total: tr.money(cartTotal(saved.cart), menu.store.currency),
+                    })}
+                  </button>
+                </footer>
               )}
             </div>
-            {view === 'menu' && menu && count > 0 && (
-              <footer>
-                <button type="button" class="primary" onClick={() => setView('cart')}>
-                  {tr.t('menu.viewOrder', {
-                    count,
-                    total: tr.money(cartTotal(saved.cart), menu.store.currency),
-                  })}
-                </button>
-              </footer>
-            )}
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      </Prices.Provider>
     </I18n.Provider>
   )
 }
@@ -415,17 +443,25 @@ const closedText = (tr: Translator, menu: ShopMenu) => tr.code(menu.messageCode)
 
 function Menu({ menu, onPick }: { menu: ShopMenu; onPick: (item: Item) => void }) {
   const tr = useT()
+  const price = useMenuPrice()
   const [category, setCategory] = useState<string | null>(null)
   const used = menu.categories.filter((c) => menu.items.some((i) => i.categoryIds.includes(c.id)))
   const items = category ? menu.items.filter((i) => i.categoryIds.includes(category)) : menu.items
+  // A picture box only when some items have pictures, so rows stay aligned; otherwise none.
+  const pictures = items.some((i) => i.image)
   return (
     <>
-      {!menu.accepting && <p class="notice">{closedText(tr, menu)}</p>}
+      {!menu.accepting && (
+        <p class="notice" part="notice">
+          {closedText(tr, menu)}
+        </p>
+      )}
       {used.length > 1 && (
         <div class="chips" role="tablist">
           <button
             type="button"
             role="tab"
+            part="category"
             aria-selected={category === null}
             onClick={() => setCategory(null)}
           >
@@ -436,6 +472,7 @@ function Menu({ menu, onPick }: { menu: ShopMenu; onPick: (item: Item) => void }
               key={c.id}
               type="button"
               role="tab"
+              part="category"
               aria-selected={category === c.id}
               onClick={() => setCategory(c.id)}
             >
@@ -450,23 +487,42 @@ function Menu({ menu, onPick }: { menu: ShopMenu; onPick: (item: Item) => void }
         <ul class="items">
           {items.map((item) => {
             const prices = item.variants.map((v) => v.priceMinor)
-            const from = Math.min(...prices)
+            const from = price(Math.min(...prices), menu.store.currency)
             return (
               <li key={item.id}>
-                <button type="button" disabled={!menu.accepting} onClick={() => onPick(item)}>
+                <button
+                  type="button"
+                  part="item"
+                  disabled={!menu.accepting}
+                  onClick={() => onPick(item)}
+                >
                   {item.image ? (
-                    <img src={item.image.url} alt={item.image.alt ?? ''} loading="lazy" />
+                    <img
+                      part="item-image"
+                      src={item.image.url}
+                      alt={item.image.alt ?? ''}
+                      loading="lazy"
+                    />
                   ) : (
-                    <span class="placeholder" aria-hidden="true" />
+                    pictures && <span class="placeholder" part="item-image" aria-hidden="true" />
                   )}
                   <span class="text">
-                    <span class="name">{item.name}</span>
-                    {item.description && <span class="muted">{item.description}</span>}
+                    <span class="name" part="item-name">
+                      {item.name}
+                    </span>
+                    {item.description && (
+                      <span class="muted" part="item-description">
+                        {item.description}
+                      </span>
+                    )}
                   </span>
-                  <span class="price">
-                    {prices.length > 1 && new Set(prices).size > 1
-                      ? tr.t('menu.from', { price: tr.money(from, menu.store.currency) })
-                      : tr.money(from, menu.store.currency)}
+                  <span class="price" part="price">
+                    <Amount
+                      amount={from}
+                      {...(prices.length > 1 && new Set(prices).size > 1
+                        ? { text: tr.t('menu.from', { price: from }) }
+                        : {})}
+                    />
                   </span>
                 </button>
               </li>
@@ -500,6 +556,7 @@ function ItemOptions({
   const unit = (variant?.priceMinor ?? 0) + modifiers.reduce((s, m) => s + m.priceDeltaMinor, 0)
   const problem = choiceProblem(groups, chosen, tr)
   const cur = menu.store.currency
+  const price = useMenuPrice()
   const toggle = (g: (typeof groups)[number], id: string) => {
     const current = chosen[g.id] ?? []
     const next =
@@ -533,9 +590,15 @@ function ItemOptions({
         })
       }}
     >
-      {item.image && <img class="hero" src={item.image.url} alt={item.image.alt ?? ''} />}
-      <h2>{item.name}</h2>
-      {item.description && <p class="muted">{item.description}</p>}
+      {item.image && (
+        <img class="hero" part="item-image" src={item.image.url} alt={item.image.alt ?? ''} />
+      )}
+      <h2 part="item-name">{item.name}</h2>
+      {item.description && (
+        <p class="muted" part="item-description">
+          {item.description}
+        </p>
+      )}
       {item.variants.length > 1 && (
         <fieldset>
           <legend>{tr.t('item.size')}</legend>
@@ -548,7 +611,9 @@ function ItemOptions({
                 onChange={() => setVariantId(v.id)}
               />
               <span>{v.name}</span>
-              <span class="muted">{tr.money(v.priceMinor, cur)}</span>
+              <span class="muted" part="price">
+                <Amount amount={price(v.priceMinor, cur)} />
+              </span>
             </label>
           ))}
         </fieldset>
@@ -573,9 +638,9 @@ function ItemOptions({
               />
               <span>{m.name}</span>
               {m.priceDeltaMinor !== 0 && (
-                <span class="muted">
+                <span class="muted" part="price">
                   {m.priceDeltaMinor > 0 ? '+' : '−'}
-                  {tr.money(Math.abs(m.priceDeltaMinor), cur)}
+                  <Amount amount={price(Math.abs(m.priceDeltaMinor), cur)} />
                 </span>
               )}
             </label>
@@ -591,7 +656,9 @@ function ItemOptions({
         >
           −
         </button>
-        <span aria-live="polite">{quantity}</span>
+        <span class="num" aria-live="polite">
+          {quantity}
+        </span>
         <button
           type="button"
           class="icon"
@@ -602,8 +669,11 @@ function ItemOptions({
         </button>
       </div>
       {tried && problem && <p class="error">{problem}</p>}
-      <button type="submit" class="primary">
-        {tr.t('item.add', { price: tr.money(unit * quantity, cur) })}
+      <button type="submit" class="primary" part="button button-primary">
+        <Amount
+          text={tr.t('item.add', { price: tr.money(unit * quantity, cur) })}
+          amount={tr.money(unit * quantity, cur)}
+        />
       </button>
     </form>
   )
@@ -627,7 +697,11 @@ function Cart({
   if (cart.length === 0) return <p class="empty">{tr.t('cart.empty')}</p>
   return (
     <>
-      {note && <p class="notice">{note}</p>}
+      {note && (
+        <p class="notice" part="notice">
+          {note}
+        </p>
+      )}
       <ul class="lines">
         {cart.map((l) => (
           <li key={l.key}>
@@ -649,7 +723,7 @@ function Cart({
               >
                 −
               </button>
-              <span>{l.quantity}</span>
+              <span class="num">{l.quantity}</span>
               <button
                 type="button"
                 class="icon"
@@ -659,17 +733,29 @@ function Cart({
                 +
               </button>
             </span>
-            <span class="price">{tr.money(l.unitMinor * l.quantity, cur)}</span>
+            <span class="price" part="price">
+              <Amount amount={tr.money(l.unitMinor * l.quantity, cur)} />
+            </span>
           </li>
         ))}
       </ul>
       <p class="total">
         <span>{menu.store.pricesIncludeTax ? tr.t('common.total') : tr.t('cart.subtotal')}</span>
-        <span>{tr.money(cartTotal(cart), cur)}</span>
+        <span class="num">{tr.money(cartTotal(cart), cur)}</span>
       </p>
       {!menu.store.pricesIncludeTax && <p class="muted">{tr.t('cart.taxLater')}</p>}
-      {!menu.accepting && <p class="notice">{closedText(tr, menu)}</p>}
-      <button type="button" class="primary" disabled={!menu.accepting} onClick={onCheckout}>
+      {!menu.accepting && (
+        <p class="notice" part="notice">
+          {closedText(tr, menu)}
+        </p>
+      )}
+      <button
+        type="button"
+        class="primary"
+        part="button button-primary"
+        disabled={!menu.accepting}
+        onClick={onCheckout}
+      >
         {tr.t('cart.continue')}
       </button>
     </>
@@ -768,6 +854,7 @@ function Details({
       <label class="field">
         <span>{tr.t('details.email')}</span>
         <input
+          part="input"
           type="email"
           required
           autoComplete="email"
@@ -779,11 +866,17 @@ function Details({
       </label>
       <label class="field">
         <span>{tr.t('details.name')}</span>
-        <input autoComplete="name" value={contact.name} onInput={field('name')} />
+        <input part="input" autoComplete="name" value={contact.name} onInput={field('name')} />
       </label>
       <label class="field">
         <span>{tr.t('details.phone')}</span>
-        <input type="tel" autoComplete="tel" value={contact.phone} onInput={field('phone')} />
+        <input
+          part="input"
+          type="tel"
+          autoComplete="tel"
+          value={contact.phone}
+          onInput={field('phone')}
+        />
       </label>
       <fieldset>
         <legend>{tr.t('details.pickup')}</legend>
@@ -852,6 +945,7 @@ function Details({
             <button
               type="button"
               class="secondary"
+              part="button"
               onClick={() => {
                 onCart(saved.cart.filter((_, i) => i !== badIndex))
                 setError(null)
@@ -862,7 +956,7 @@ function Details({
           )}
           {error.code === 'validation_error' &&
             (error.details as { path?: string[] } | undefined)?.path?.[0] === 'pickupAt' && (
-              <button type="button" class="secondary" onClick={onMenu}>
+              <button type="button" class="secondary" part="button" onClick={onMenu}>
                 {tr.t('details.seeTimes')}
               </button>
             )}
@@ -871,6 +965,7 @@ function Details({
       <button
         type="submit"
         class="primary"
+        part="button button-primary"
         disabled={!emailOk || !pickup || placing || saved.cart.length === 0}
       >
         {placing ? tr.t('details.placing') : tr.t('details.continue')}
@@ -966,7 +1061,7 @@ function Status({
     return (
       <div class="empty">
         <p>{tr.t('status.notFound')}</p>
-        <button type="button" class="primary" onClick={onNew}>
+        <button type="button" class="primary" part="button button-primary" onClick={onNew}>
           {tr.t('status.startNew')}
         </button>
       </div>
@@ -1044,6 +1139,7 @@ function Status({
           {order.checkoutUrl && (
             <a
               class="primary"
+              part="button button-primary"
               href={`${order.checkoutUrl}#order=${token}`}
               target="_blank"
               rel="noopener"
@@ -1056,6 +1152,7 @@ function Status({
               key={p.provider}
               type="button"
               class={order.checkoutUrl ? 'secondary' : 'primary'}
+              part={order.checkoutUrl ? 'button' : 'button button-primary'}
               disabled={paying !== null}
               onClick={() => pay(p.provider)}
             >
@@ -1081,7 +1178,9 @@ function Status({
               <span>{tr.t('line.quantity', { quantity: l.quantity, name: l.name })}</span>
               {l.modifiers.length > 0 && <span class="muted">{l.modifiers.join(', ')}</span>}
             </span>
-            <span class="price">{tr.money(l.totalMinor, cur)}</span>
+            <span class="price" part="price">
+              <Amount amount={tr.money(l.totalMinor, cur)} />
+            </span>
           </li>
         ))}
       </ul>
@@ -1094,21 +1193,21 @@ function Status({
                 ? tr.t('status.code', { code: d.code })
                 : d.label}
           </span>
-          <span>−{tr.money(d.amountMinor, cur)}</span>
+          <span class="num">−{tr.money(d.amountMinor, cur)}</span>
         </p>
       ))}
       <p class="total">
         <span>{tr.t('common.total')}</span>
-        <span>{tr.money(order.totalMinor, cur)}</span>
+        <span class="num">{tr.money(order.totalMinor, cur)}</span>
       </p>
       {order.tipMinor > 0 && (
         <p class="total discount">
           <span>{tr.t('status.tip')}</span>
-          <span>{tr.money(order.tipMinor, cur)}</span>
+          <span class="num">{tr.money(order.tipMinor, cur)}</span>
         </p>
       )}
       {done && (
-        <button type="button" class="primary" onClick={onNew}>
+        <button type="button" class="primary" part="button button-primary" onClick={onNew}>
           {tr.t('status.startNew')}
         </button>
       )}
@@ -1203,13 +1302,14 @@ function Extras({
         }}
       >
         <input
+          part="input"
           aria-label={tr.t('extras.promoCode')}
           placeholder={tr.t('extras.promoCode')}
           autoCapitalize="characters"
           value={code}
           onInput={(e) => setCode((e.target as HTMLInputElement).value)}
         />
-        <button type="submit" class="secondary" disabled={busy || !code.trim()}>
+        <button type="submit" class="secondary" part="button" disabled={busy || !code.trim()}>
           {tr.t('extras.apply')}
         </button>
       </form>
@@ -1221,6 +1321,7 @@ function Extras({
             <button
               type="button"
               class="secondary"
+              part="button"
               disabled={busy}
               onClick={() => run(() => api.points(order.statusToken, usable))}
             >
@@ -1308,6 +1409,7 @@ function Account({
         <label class="field">
           <span>{tr.t('signIn.code')}</span>
           <input
+            part="input"
             inputMode="numeric"
             autoComplete="one-time-code"
             maxLength={6}
@@ -1316,7 +1418,12 @@ function Account({
           />
         </label>
         {errorLine}
-        <button type="submit" class="primary" disabled={busy || code.length !== 6}>
+        <button
+          type="submit"
+          class="primary"
+          part="button button-primary"
+          disabled={busy || code.length !== 6}
+        >
           {busy ? tr.t('signIn.signingIn') : tr.t('signIn.submit')}
         </button>
         <button type="button" class="link" onClick={() => setSentTo(null)}>
@@ -1340,6 +1447,7 @@ function Account({
         <label class="field">
           <span>{tr.t('details.email')}</span>
           <input
+            part="input"
             type="email"
             required
             autoComplete="email"
@@ -1348,7 +1456,12 @@ function Account({
           />
         </label>
         {errorLine}
-        <button type="submit" class="primary" disabled={busy || !email.includes('@')}>
+        <button
+          type="submit"
+          class="primary"
+          part="button button-primary"
+          disabled={busy || !email.includes('@')}
+        >
           {busy ? tr.t('signIn.sending') : tr.t('signIn.emailMe')}
         </button>
       </form>
@@ -1402,6 +1515,7 @@ function Account({
                 <button
                   type="button"
                   class="secondary"
+                  part="button"
                   onClick={() => {
                     const { lines, skipped } = reorderLines(menu, o.lines)
                     onReorder(lines, skipped)

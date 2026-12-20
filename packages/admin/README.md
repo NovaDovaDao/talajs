@@ -77,12 +77,96 @@ Then paste the snippet from the channel's **Embed** button into the website:
 ```
 
 - The menu, cart, checkout (email first, then pickup time) and the order's status, in a shadow root, so the site's CSS doesn't reach it. The cart and the last order survive a reload.
-- Theme it with custom properties on the element: `--tala-accent`, `--tala-accent-text`, `--tala-surface`, `--tala-text`, `--tala-font`, `--tala-radius`. Without them, the channel's own colors, logo and name (set in the admin) apply.
+- Theme it to match the site: see [Theming](#theming). Without anything set, the channel's own colors, logo and name (set in the admin) apply.
+- `prices="plain"` shows menu prices the way a printed menu does, without the currency: `15`, `3.50`. Totals, the checkout page and emails keep the currency, so an amount to pay is never ambiguous.
+- The header shows the channel's **Shop name** alone when it's set. Otherwise it's the business's name, followed by the store's name when the business has more than one store.
 - Pickup as soon as possible, later today, or on a later day when the store takes orders ahead.
 - After placing the order: a promo code, points (signed in) and a tip, then the ways to pay.
 - With `shopAccounts` on the API, a person icon signs customers in with a code by email. They see their points and past orders, with **Order again**. A sign-in link opens the website with `#tala-sign-in=…`, and the widget signs in from it.
 - The bag jiggles once after the page loads and every few seconds while the cart has something, except for people who ask for reduced motion.
 - Payment opens the checkout page in a new tab. The order's status page, linked from its emails, is part of the checkout page at `/pay/order/<token>`.
+
+### Theming
+
+Everything the widget draws (every color, corner, border, shadow and font) comes from a custom property, so a site with its own design system can match it without forking the widget. Set them on the element, from the site's stylesheet:
+
+```css
+tala-shop {
+  --tala-accent: #2a211b;
+  --tala-radius: 2px;
+  --tala-radius-pill: 2px;
+  --tala-shadow: none;
+  --tala-shadow-bag: none;
+  --tala-font-display: 'Fraunces', serif;
+  --tala-title-transform: lowercase;
+}
+```
+
+The order is: the page's `--tala-*` properties, then the channel's colors from the admin, then the defaults below. Custom properties and part names are a stable API: they're renamed or removed only in a major release.
+
+| Property | Default | What it styles |
+|---|---|---|
+| `--tala-accent` | `#1f1f1f` (or the channel's) | The bag, primary buttons, the chosen category and tip |
+| `--tala-accent-text` | `#fff` (or the channel's) | Text and icons on the accent |
+| `--tala-surface` | `#fff` (or the channel's) | The panel's background |
+| `--tala-surface-2` | `--tala-border` | Picture placeholders, hovered icon buttons |
+| `--tala-text` | `#1f1f1f` (or the channel's) | Text |
+| `--tala-muted` | text mixed 66% into surface | Descriptions, hints, secondary text |
+| `--tala-border` | text mixed 11% into surface | Hairlines: the panel's edge, dividers, inputs, outlined buttons |
+| `--tala-notice-bg` | `#fff7e0` | The "not taking orders" notice and other notes |
+| `--tala-notice-text` | `#6b4e00` | Text on the notice |
+| `--tala-danger` | `#c4282d` | Error messages |
+| `--tala-danger-text` | `#fff` | Text on the bag's count badge |
+| `--tala-badge` | `#e5484d` | The bag's count badge |
+| `--tala-radius` | `14px` (or the channel's) | The panel; inputs, notices, pictures and buttons scale from it (5/7 and 6/7) |
+| `--tala-radius-pill` | `999px` | The bag, its badge, category and tip chips, icon buttons |
+| `--tala-border-width` | `1px` | Every border and hairline |
+| `--tala-shadow` | `0 16px 48px rgb(0 0 0 / 0.25)` | The panel. `none` leaves the border to carry the edge |
+| `--tala-shadow-bag` | `0 6px 20px rgb(0 0 0 / 0.22)` | The bag. `none` works too |
+| `--tala-panel-max-height` | `640px` | The panel grows with its content up to this (and the window) |
+| `--tala-font` | `system-ui, …` | Body text |
+| `--tala-font-display` | `--tala-font` | The title and headings |
+| `--tala-font-numeric` | `--tala-font` | Prices, totals and quantities (always `tabular-nums`, on the numbers only) |
+| `--tala-title-transform` | `none` | `text-transform` of the title and headings, e.g. `lowercase` |
+| `--tala-title-weight` | `700` | Their weight |
+| `--tala-title-tracking` | `normal` | Their letter spacing |
+| `--tala-name-weight` | `600` | Item names, labels and buttons |
+| `--tala-logo-inset` | `18%` | Space around the logo in the bag |
+| `--tala-logo-bg` | `--tala-accent` | The bag's background behind a logo |
+| `--tala-logo-border` | `--tala-logo-bg` | The bag's border when it shows a logo |
+
+For what properties can't reach, style the widget's parts from the page, e.g. `tala-shop::part(item-name) { text-transform: lowercase }`:
+
+| Part | Element |
+|---|---|
+| `bag` | The floating button |
+| `bag-logo` | The logo in it |
+| `panel` | The open shop |
+| `header` | Its top bar |
+| `title` | The shop's name in it |
+| `close` | The close button |
+| `notice` | Notices ("not taking orders", items left out) |
+| `category` | Each category chip |
+| `item` | An item's row on the menu |
+| `item-image` | Its picture (the menu row and the item sheet) |
+| `item-name` | Its name |
+| `item-description` | Its description |
+| `price` | A menu or line price |
+| `button` | Every full-width button |
+| `button-primary` | The main action (also has `button`) |
+| `input` | Text fields: email, name, phone, promo code, sign-in code |
+
+**The logo** (the channel's logo address) is shown whole, with `--tala-logo-inset` of clear space, on the accent color: a square logo keeps its corners. A logo made to be cropped round can fill the circle instead: turn on **The logo fills the circle** in the channel (the theme's `logoShape: 'circle'`). With no logo, the bag shows a bag icon.
+
+**Pictures:** an item without one has no picture box, and its text takes the space. When some items in the list have pictures, the others keep an empty box so the rows line up.
+
+**The checkout and order pages** take the same properties (all but the parts, sizes and logo ones, plus `--tala-success` and `--tala-waiting` for the status icons). They wear the order's channel colors by default. To use your own, put the properties on `:root` in a stylesheet and pass it to `serveCheckout`; its host is allowed in the page's Content Security Policy:
+
+```ts
+serveCheckout<Env>({ assets: (env) => env.ADMIN, apiBase: '/tala', styles: ['/brand/tala.css'] })
+```
+
+Examples: a dark theme and a square-cornered, shadowless one are in [`src/shop/visual.test.tsx`](src/shop/visual.test.tsx) and [`src/checkout/visual.test.tsx`](src/checkout/visual.test.tsx), with their screenshots in the `__screenshots__` folders next to them.
 
 ### Languages
 
@@ -136,6 +220,8 @@ pnpm dev     # Vite on 127.0.0.1:5173, proxying /tala to the example worker on :
 pnpm build   # dist/ (the app and dist/shop/shop.js) and server/ (serveAdmin, serveCheckout, serveShop)
 pnpm test
 ```
+
+The widget's and checkout pages' visual snapshots (`src/**/visual.test.tsx`) compare against renders from CI's runner: fonts render differently on each system, so they're skipped elsewhere. After a deliberate visual change, run the **Visual references** workflow from GitHub's Actions tab on your branch, download its `visual-references` artifact, look at the images, unzip it over `packages/admin/src/` and commit. `TALA_VISUAL=1 pnpm test` runs them against your own system's renders (not committed).
 
 Other servers on those ports? Pick others for both: `TALA_ADMIN_PORT=5199 TALA_API_PORT=8799 pnpm dev`
 here, and `TALA_API_PORT=8799 pnpm dev` in `examples/worker`.

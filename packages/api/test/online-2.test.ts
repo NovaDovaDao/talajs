@@ -158,6 +158,7 @@ describe('partner channels', () => {
     const menu = (await shopJson(key, 'GET', '/stores/main/menu')).body
     expect(menu.channel).toEqual({
       name: 'Hotel Sol café',
+      title: 'Hotel Sol café',
       theme: { accent: '#0a7d5a', radius: 4 },
       logoUrl: 'https://hotel.example/logo.png',
     })

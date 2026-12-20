@@ -1,4 +1,4 @@
-import type { ErrorBody } from '@talajs/contracts'
+import type { ChannelTheme, ErrorBody } from '@talajs/contracts'
 import {
   Card,
   CardContent,
@@ -6,8 +6,23 @@ import {
   CardHeader,
   CardTitle,
 } from '@talajs/ui/components/card'
-import type { ReactNode } from 'react'
+import { type ReactNode, useEffect } from 'react'
 import { ApiError } from '@/lib/api'
+import { channelThemeVars } from '../shop/theme'
+
+/** The order's channel colors, on the whole page (theme.css maps them, under the site's own). */
+export function useChannelTheme(theme: ChannelTheme | null | undefined) {
+  const key = JSON.stringify(theme ?? null)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` is the theme's value
+  useEffect(() => {
+    const vars = channelThemeVars(theme)
+    const root = document.documentElement
+    for (const [name, value] of Object.entries(vars)) root.style.setProperty(name, value)
+    return () => {
+      for (const name of Object.keys(vars)) root.style.removeProperty(name)
+    }
+  }, [key])
+}
 
 /** One card in the middle of the screen: the whole checkout page. */
 export function CheckoutPage({
@@ -20,7 +35,7 @@ export function CheckoutPage({
   children: ReactNode
 }) {
   return (
-    <main className="flex min-h-svh items-center justify-center bg-muted/40 p-6">
+    <main className="tala-checkout flex min-h-svh items-center justify-center bg-muted/40 p-6">
       <Card className="w-full max-w-sm">
         <CardHeader>
           <CardTitle className="font-heading text-xl">{title}</CardTitle>

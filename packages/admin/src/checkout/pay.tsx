@@ -6,7 +6,7 @@ import { CheckCircle2, Copy, Loader2, Wallet } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { errorText, usePageTranslator } from './i18n'
-import { type CheckoutApi, CheckoutPage } from './page'
+import { type CheckoutApi, CheckoutPage, useChannelTheme } from './page'
 
 /** EIP-1193, as injected by wallet apps' browsers (Coinbase Wallet, Base, MetaMask). */
 interface Eip1193 {
@@ -73,6 +73,7 @@ export function Pay({ token, api }: { token: string; api: CheckoutApi }) {
     refetchInterval: (q) => (q.state.data?.status === 'PENDING' ? 3000 : false),
   })
   const tr = usePageTranslator(view.data?.locale)
+  useChannelTheme(view.data?.theme)
 
   if (view.isPending) {
     return (
@@ -94,7 +95,7 @@ export function Pay({ token, api }: { token: string; api: CheckoutApi }) {
     return (
       <CheckoutPage title={v.businessName}>
         <div className="flex flex-col items-center gap-2 py-4 text-center">
-          <CheckCircle2 className="size-12 text-green-600" />
+          <CheckCircle2 className="size-12 text-(--success)" />
           <p className="font-heading text-lg font-semibold">
             {tr.t('checkout.paid', { amount: total })}
           </p>
@@ -198,7 +199,7 @@ export function Pay({ token, api }: { token: string; api: CheckoutApi }) {
       <div className="flex flex-col gap-4">
         <div className="rounded-md border p-4 text-center">
           <p className="font-heading text-3xl font-semibold">
-            {Number(data.amount).toFixed(2)} USDC
+            <span className="tala-amount">{Number(data.amount).toFixed(2)}</span> USDC
           </p>
           <p className="text-xs text-muted-foreground">
             {tr.t('checkout.noFee', { business: v.businessName })}

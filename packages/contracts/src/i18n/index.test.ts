@@ -28,6 +28,10 @@ describe('createTranslator', () => {
     expect(t.t('bag.yourOrder', { count: 3 })).toBe('Your order, 3 items')
     expect(t.money(450, 'USD')).toBe('$4.50')
     expect(t.money(1500, 'JPY')).toBe('¥1,500')
+    expect(t.plainMoney(1500, 'USD')).toBe('15')
+    expect(t.plainMoney(350, 'USD')).toBe('3.50')
+    expect(t.plainMoney(150000, 'USD')).toBe('1,500')
+    expect(t.plainMoney(1500, 'JPY')).toBe('1,500')
   })
 
   it('uses a pack, with plurals, money and dates in its locale', () => {
@@ -37,6 +41,7 @@ describe('createTranslator', () => {
     expect(t.t('bag.yourOrder', { count: 1 })).toBe('Tu pedido, 1 producto')
     expect(t.t('bag.yourOrder', { count: 2 })).toBe('Tu pedido, 2 productos')
     expect(t.money(450, 'USD').replace(/\s/g, ' ')).toBe('4,50 US$')
+    expect(t.plainMoney(450, 'USD')).toBe('4,50')
     const now = new Date('2026-12-16T15:00:00Z')
     expect(t.when('2026-12-18T16:30:00Z', 'America/El_Salvador', now)).toBe(
       'viernes, 18 de diciembre a las 10:30',

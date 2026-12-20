@@ -67,6 +67,11 @@ export const ChannelTheme = z
     text: Color.optional(),
     /** Corner radius in pixels. */
     radius: z.number().int().min(0).max(32).optional(),
+    /**
+     * How the shop's bag shows `logoUrl`: `contain` (default) shows all of it, inset on the
+     * accent color; `circle` fills the round bag, for a logo made to be cropped to a circle.
+     */
+    logoShape: z.enum(['circle', 'contain']).optional(),
   })
   .meta({ id: 'ChannelTheme' })
 export type ChannelTheme = z.infer<typeof ChannelTheme>
@@ -174,6 +179,11 @@ export const ShopMenu = z
     channel: z.object({
       /** The display name, or the business's name. */
       name: z.string(),
+      /**
+       * What the shop's header shows: the display name alone when set; otherwise the business's
+       * name, followed by the store's name when the business has more than one store.
+       */
+      title: z.string(),
       theme: ChannelTheme,
       logoUrl: z.string().nullable(),
     }),
@@ -298,6 +308,8 @@ export const ShopOrder = z
     contactName: z.string().nullable(),
     /** The language it was placed in; its emails and pages use it. */
     locale: z.string().nullable(),
+    /** The channel's theme: the order's status page wears its colors. */
+    theme: ChannelTheme.nullable(),
     /** The checkout under way, to go back to. */
     checkoutUrl: z.string().nullable(),
     /** Ways to pay, while it's awaiting payment. */

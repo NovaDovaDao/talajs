@@ -1,0 +1,37 @@
+name: Visual references
+
+# Renders the widget's and checkout pages' visual snapshots (packages/admin/src/**/visual.test.tsx)
+# on CI's own runner and attaches them to the run as the "visual-references" artifact. Run it
+# from the Actions tab after a deliberate visual change, download the artifact, look at the
+# images, and commit them over packages/admin/src/. CI then compares against them.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # Same runner image and setup as ci.yml, so the renders match.
+      - uses: ./.github/actions/setup
+
+      - name: Render the snapshots
+        working-directory: packages/admin
+        env:
+          TALA_VISUAL: "1"
+        run: >-
+          pnpm exec vitest run --update --project shop --project checkout
+          src/shop/visual.test.tsx src/checkout/visual.test.tsx
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: visual-references
+          path: |
+            packages/admin/src/shop/__screenshots__/
+            packages/admin/src/checkout/__screenshots__/
+          if-no-files-found: error

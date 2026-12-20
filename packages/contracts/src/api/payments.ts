@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { Id } from '../ids.js'
 import { Name, Timestamp } from './common.js'
+import { ChannelTheme } from './online.js'
 import { PaymentMethod, PaymentStatus } from './orders.js'
 
 /**
@@ -52,6 +53,8 @@ export const CheckoutView = z
     expiresAt: Timestamp.nullable(),
     /** The order's language, when it was placed online in one: the page uses it. */
     locale: z.string().nullable(),
+    /** The online channel's theme, when the order came from one: the page wears its colors. */
+    theme: ChannelTheme.nullable(),
     /** Provider-specific data for paying, e.g. the EIP-712 message to sign. */
     data: z.unknown(),
   })

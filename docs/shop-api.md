@@ -31,7 +31,11 @@ GET  /v1/shop/orders/{token}                  follow it: PAID → READY → PICK
 1. **Menu.** `accepting` says whether orders are taken now, and `message` says why not. Offer "as
    soon as possible" when `asap` is true, and the times in `days[].slots` (today first, then later
    days if the store takes orders ahead). Prices are in minor units (`450` is $4.50) in
-   `store.currency`. `channel` has the name, colors and logo the business set for you.
+   `store.currency`. `channel` has the name, colors and logo the business set for you;
+   `channel.title` is what to call the shop (the display name, else the business's name, plus the
+   store's when it has several). `payments` lists the ways to pay; a provider whose own check is
+   briefly failing stays listed, and paying through it fails with `error.payOptionGone` if it's
+   really down.
 2. **Place.** Send the lines (`variantId`, `quantity`, `modifierIds`), the customer's email (they
    get the link to pay and follow the order), and `pickupAt` (null for as soon as possible). Make
    an `id` (a UUIDv7) yourself and send the same one when you retry: you get the same order back.
@@ -39,7 +43,8 @@ GET  /v1/shop/orders/{token}                  follow it: PAID → READY → PICK
    `es-SV`) with the customer's language: the order's emails and status page use it when the
    business has added that language.
 3. **Pay.** `POST /orders/{token}/pay { provider, tipMinor? }` with one of `payments[].provider`
-   answers a `checkoutUrl`. Open it in a new tab. Unpaid orders are canceled at `paymentDueAt`.
+   answers a `checkoutUrl`. If that way to pay has stopped working, it answers 422 with
+   `messageCode: 'error.payOptionGone'`: offer the others. Open it in a new tab. Unpaid orders are canceled at `paymentDueAt`.
 4. **Follow.** Poll `GET /orders/{token}` every few seconds while it's awaiting payment, and less
    often after. The same page is at `statusUrl`, and the customer's emails link to it.
 
