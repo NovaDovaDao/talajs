@@ -1,5 +1,12 @@
 # @talajs/dte-sv
 
+## 0.20.0
+
+### Patch Changes
+
+- Updated dependencies [c82d238]
+  - @talajs/api@0.20.0
+
 ## 0.19.0
 
 ### Patch Changes
