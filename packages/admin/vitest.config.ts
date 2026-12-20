@@ -26,6 +26,11 @@ export default defineConfig({
       {
         extends: true,
         oxc: { jsx: { runtime: 'automatic', importSource: 'preact' } },
+        // Pre-bundled up front: found mid-run on a cold cache (CI), Vite reloads the page and
+        // the test file fails to load.
+        optimizeDeps: {
+          include: ['preact', 'preact/hooks', 'preact/jsx-runtime', 'preact/jsx-dev-runtime'],
+        },
         test: { name: 'shop', include: ['src/shop/**/*.test.tsx'], browser: browser() },
       },
       // The checkout and order status pages (React) in Chromium.

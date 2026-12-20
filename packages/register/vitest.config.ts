@@ -10,6 +10,7 @@ export default defineConfig({
   resolve: { conditions: ['@talajs/source'] },
   test: {
     include: ['test/**/*.test.tsx'],
+    setupFiles: ['test/setup.ts'],
     browser: {
       enabled: true,
       provider: playwright(),
