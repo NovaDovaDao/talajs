@@ -45,7 +45,11 @@ export async function accountFor(ctx: TenantContext, adapter: PaymentAdapter) {
   return contextFor(ctx, await rowFor(ctx, adapter.id))
 }
 
-/** How long a module's own status check is trusted before it's asked again. */
+/**
+ * How long a module's "ready" answer is trusted before it's asked again. Any other answer is
+ * asked again on the next request, so the module comes back as soon as the business fixes it
+ * (funds the gas wallet, say).
+ */
 export const STATUS_TTL_MS = 60_000
 /** A status check slower than this counts as failed (the last known state is used instead). */
 const STATUS_TIMEOUT_MS = 3_000
@@ -67,7 +71,7 @@ async function checkStatus(
 ): Promise<StatusCheck> {
   const key = `${ctx.tenantId}:${adapter.id}`
   const known = lastStatus.get(key)
-  if (!fresh && known && Date.now() - known.at < STATUS_TTL_MS) {
+  if (!fresh && known?.state.status === 'READY' && Date.now() - known.at < STATUS_TTL_MS) {
     return { state: known.state, stale: false }
   }
   let timer: ReturnType<typeof setTimeout> | undefined

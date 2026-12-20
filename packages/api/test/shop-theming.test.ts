@@ -136,6 +136,14 @@ describe("a payment module's status check", () => {
     expect(checks).toBe(before + 1)
   })
 
+  it('is asked again at once after a "not set up", so the shop reopens when it is fixed', async () => {
+    const { menu } = await setup()
+    next = 'not-set-up'
+    expect((await menu()).body.accepting).toBe(false)
+    next = 'ready'
+    expect((await menu()).body.accepting).toBe(true)
+  })
+
   it('is asked again at pay time, so a module that went down fails clearly', async () => {
     const { menu, place } = await setup()
     await menu()

@@ -75,7 +75,7 @@ Cash is built in. Every call gets the business's `account`:
 - **Be idempotent on `paymentId` / `refundId`.** Pass them to the processor as idempotency keys: a retried request can call you again.
 - **Never take raw card data.** Use hosted pages, QR codes or devices.
 - **Say what to do.** A `status` message or a refund `failureReason` is shown to the merchant as is.
-- **`status` answers what's true, and throws when it can't tell.** Return `NOT_SET_UP` or `NEEDS_FUNDS` only when that's so: it closes online ordering through the module. A network error or a slow provider should throw (or time out after 3 seconds): the shop then keeps the module's last answer and logs the failure, with the module and the reason. Answers are cached for 60 seconds per business; paying, the payment modules page and `setup` ask again.
+- **`status` answers what's true, and throws when it can't tell.** Return `NOT_SET_UP` or `NEEDS_FUNDS` only when that's so: it closes online ordering through the module. A network error or a slow provider should throw (or time out after 3 seconds): the shop then keeps the module's last answer and logs the failure, with the module and the reason. A `READY` answer is cached for 60 seconds per business; any other answer is asked again on the next request, so the module comes back as soon as it's fixed. Paying (online or at the register), the payment modules page and `setup` always ask again.
 
 ## Email: `Mailer`
 

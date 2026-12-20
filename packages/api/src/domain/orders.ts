@@ -970,9 +970,9 @@ function adapterFor(ctx: TenantContext, method: string, provider?: string) {
   return adapter
 }
 
-/** Refuse a payment through a module that can't take one now, saying why. */
+/** Refuse a payment through a module that can't take one now, saying why. Asks the module now. */
 async function assertAvailable(ctx: TenantContext, adapter: PaymentAdapter) {
-  const module = await moduleOf(ctx, adapter)
+  const module = await moduleOf(ctx, adapter, { fresh: true })
   if (!module.available) {
     throw new HttpError(
       409,
