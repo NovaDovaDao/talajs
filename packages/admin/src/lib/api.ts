@@ -7,6 +7,9 @@ export class ApiError extends Error {
     readonly code: string,
     message: string,
     readonly details?: unknown,
+    /** A customer-facing catalog key (docs/design/shop-i18n.md), and its values. */
+    readonly messageCode?: string,
+    readonly messageValues?: Record<string, unknown>,
   ) {
     super(message)
   }

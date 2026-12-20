@@ -1,5 +1,6 @@
 import {
   type ShopCustomer,
+  type ShopLocalePack,
   type ShopPastOrders,
   type ShopSession,
   type UpdateShopCustomer,
@@ -9,7 +10,7 @@ import type { TalaDb } from '@talajs/db'
 import { renderSignInEmail, type SignInEmailData } from '../email/online.js'
 import type { RenderedEmail } from '../email/receipt.js'
 import type { Mailer } from '../email/types.js'
-import { HttpError, notFound } from '../errors.js'
+import { notFound, textError } from '../errors.js'
 import type { TenantContext } from '../types.js'
 import { balanceOf, loadProgram } from './loyalty.js'
 
@@ -27,6 +28,7 @@ const SESSION_DAYS = 90
 export interface ShopAccountOptionsResolved {
   mailer: Mailer
   render?: ((data: SignInEmailData) => RenderedEmail) | undefined
+  locales?: readonly ShopLocalePack[] | undefined
 }
 
 async function sha256(value: string) {
@@ -65,6 +67,7 @@ export async function requestSignIn(
   ctx: TenantContext,
   channel: { id: string; siteUrl: string | null },
   rawEmail: string,
+  locale: string | null,
   options: ShopAccountOptionsResolved,
 ) {
   const email = rawEmail.toLowerCase()
@@ -82,6 +85,7 @@ export async function requestSignIn(
         channelId: channel.id,
         email,
         codeHash: await sha256(code),
+        locale,
         expiresAt: new Date(now.getTime() + CODE_MINUTES * 60_000),
       },
     })
@@ -93,15 +97,20 @@ export async function requestSignIn(
   const link = channel.siteUrl
     ? `${channel.siteUrl.replace(/#.*$/, '')}#tala-sign-in=${code}&email=${encodeURIComponent(email)}`
     : null
-  const data = { shopName: branding?.displayName ?? tenant?.name ?? 'the shop', code, link }
-  const message = (options.render ?? renderSignInEmail)(data)
+  const data: SignInEmailData = {
+    shopName: branding?.displayName ?? tenant?.name ?? 'the shop',
+    code,
+    link,
+    locale,
+  }
+  const message = options.render
+    ? options.render(data)
+    : renderSignInEmail(data, { locales: options.locales })
   await options.mailer.send({ to: email, ...message })
 }
 
 const wrongCode = () =>
-  new HttpError(422, 'validation_error', "That code isn't right. Check the email and try again.", {
-    path: ['code'],
-  })
+  textError(422, 'validation_error', 'error.wrongCode', undefined, { path: ['code'] })
 
 async function shopCustomer(ctx: TenantContext, customerId: string): Promise<ShopCustomer> {
   const [customer, program] = await Promise.all([
@@ -136,9 +145,7 @@ export async function verifySignIn(
     select: { id: true, codeHash: true, attempts: true },
   })
   if (!signIn || signIn.attempts >= MAX_ATTEMPTS) {
-    throw new HttpError(422, 'validation_error', 'That code has expired. Ask for a new one.', {
-      path: ['code'],
-    })
+    throw textError(422, 'validation_error', 'error.codeExpired', undefined, { path: ['code'] })
   }
   if (!same(signIn.codeHash, await sha256(code))) {
     await ctx.db.customerSignIn.update({
@@ -171,11 +178,7 @@ export async function verifySignIn(
     }
   }
   if (!customer || customer.archivedAt) {
-    throw new HttpError(
-      403,
-      'forbidden',
-      "This email can't sign in here. Ask the business for help.",
-    )
+    throw textError(403, 'forbidden', 'error.cantSignIn')
   }
 
   const token = randomToken()
@@ -197,8 +200,7 @@ export async function verifySignIn(
   }
 }
 
-const signedOut = () =>
-  new HttpError(401, 'unauthenticated', 'Your sign-in has ended. Sign in again.')
+const signedOut = () => textError(401, 'unauthenticated', 'error.signedOut')
 
 /** The session a token belongs to, across tenants. */
 export async function sessionByToken(db: TalaDb, token: string) {
@@ -236,12 +238,7 @@ export async function updateMe(ctx: TenantContext, customerId: string, input: Up
     await ctx.db.customer.update({ where: { id: customerId }, data: input })
   } catch (error) {
     if ((error as { code?: string }).code === 'P2002') {
-      throw new HttpError(
-        409,
-        'conflict',
-        'Another customer already has that phone number. Use a different one.',
-        { path: ['phone'] },
-      )
+      throw textError(409, 'conflict', 'error.phoneTaken', undefined, { path: ['phone'] })
     }
     throw error
   }

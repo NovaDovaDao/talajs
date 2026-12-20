@@ -50,6 +50,8 @@ export const CheckoutView = z
     totalMinor: z.number().int(),
     currency: z.string(),
     expiresAt: Timestamp.nullable(),
+    /** The order's language, when it was placed online in one: the page uses it. */
+    locale: z.string().nullable(),
     /** Provider-specific data for paying, e.g. the EIP-712 message to sign. */
     data: z.unknown(),
   })

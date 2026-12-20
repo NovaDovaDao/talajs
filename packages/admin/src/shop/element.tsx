@@ -1,3 +1,11 @@
+import {
+  canonicalLocale,
+  createTranslator,
+  registeredShopLocales,
+  registerShopLocale,
+  SHOP_LOCALE_EVENT,
+  type ShopLocalePack,
+} from '@talajs/contracts/i18n'
 import { render } from 'preact'
 import { Shop } from './shop'
 import styles from './styles.css?inline'
@@ -7,13 +15,31 @@ import styles from './styles.css?inline'
  * that opens the channel's menu, takes the order and its payment, and follows it to pickup
  * (docs/design/online-ordering.md §7), with the channel's branding, codes, points, tips and
  * customer sign-in (online-ordering-2.md). Everything lives in a shadow root.
+ *
+ * Its language (shop-i18n.md) is the `lang` attribute, else the page's `<html lang>`, matched to
+ * the closest registered pack, else English. Changing either re-renders in place: the bag stays.
  */
 export class TalaShopElement extends HTMLElement {
-  static observedAttributes = ['key', 'store', 'api']
+  static observedAttributes = ['key', 'store', 'api', 'lang']
   #root: ShadowRoot | null = null
+  #html: MutationObserver | null = null
+  #onPack = () => this.#render()
+
+  /**
+   * Adds a language: `customElements.get('tala-shop').register(pack)`. Same as
+   * `registerShopLocale`; packs registered before this script loaded are picked up too.
+   */
+  static register(pack: ShopLocalePack) {
+    registerShopLocale(pack)
+  }
 
   connectedCallback() {
     this.#root ??= this.attachShadow({ mode: 'open' })
+    globalThis.addEventListener(SHOP_LOCALE_EVENT, this.#onPack)
+    this.#html = new MutationObserver(() => {
+      if (!this.hasAttribute('lang')) this.#render()
+    })
+    this.#html.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] })
     this.#render()
   }
 
@@ -22,6 +48,9 @@ export class TalaShopElement extends HTMLElement {
   }
 
   disconnectedCallback() {
+    globalThis.removeEventListener(SHOP_LOCALE_EVENT, this.#onPack)
+    this.#html?.disconnect()
+    this.#html = null
     if (this.#root) render(null, this.#root)
   }
 
@@ -48,6 +77,16 @@ export class TalaShopElement extends HTMLElement {
       mount.dataset.mount = ''
       root.append(mount)
     }
+    const locale = canonicalLocale(this.getAttribute('lang') || document.documentElement.lang)
+    const tr = createTranslator(locale, {
+      packs: registeredShopLocales(),
+      ...(import.meta.env.DEV
+        ? {
+            onMissing: (l: string, k: string) =>
+              console.warn(`tala-shop: no "${k}" in the ${l} pack, using English.`),
+          }
+        : {}),
+    })
     render(
       <Shop
         key={`${key}:${store}`}
@@ -55,6 +94,8 @@ export class TalaShopElement extends HTMLElement {
         channelKey={key}
         store={store}
         storageKey={`tala-shop:${key}:${store}`}
+        tr={tr}
+        locale={locale}
       />,
       mount,
     )

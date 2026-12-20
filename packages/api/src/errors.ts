@@ -1,11 +1,21 @@
-import type { ErrorBody, ErrorCode } from '@talajs/contracts'
+import {
+  createTranslator,
+  type ErrorBody,
+  type ErrorCode,
+  type ShopMessageKey,
+} from '@talajs/contracts'
 import { TenantScopeError } from '@talajs/db'
 import type { Context } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 
+type MessageValues = Record<string, string | number | null>
+
 export class HttpError extends Error {
   override name = 'HttpError'
+  /** A key in the shop's message catalog, for texts customers read (see `textError`). */
+  messageCode?: ShopMessageKey
+  messageValues?: MessageValues
   constructor(
     readonly status: ContentfulStatusCode,
     readonly code: ErrorCode,
@@ -15,6 +25,35 @@ export class HttpError extends Error {
     super(message)
   }
 }
+
+const english = createTranslator('en')
+
+/**
+ * An error a customer may read (the shop API and what it calls): its message is the catalog's
+ * English for `messageCode`, and the response carries the code and values so the widget and
+ * pages can show it in the customer's language (docs/design/shop-i18n.md).
+ */
+export function textError(
+  status: ContentfulStatusCode,
+  code: ErrorCode,
+  messageCode: ShopMessageKey,
+  values?: MessageValues,
+  details?: unknown,
+) {
+  const error = new HttpError(
+    status,
+    code,
+    english.code(messageCode, values) ?? messageCode,
+    details,
+  )
+  error.messageCode = messageCode
+  if (values) error.messageValues = values
+  return error
+}
+
+/** The catalog's English for a key, e.g. for a `message` field next to a `messageCode`. */
+export const englishText = (key: ShopMessageKey, values?: MessageValues) =>
+  english.code(key, values) ?? key
 
 export const notFound = (what: string) => new HttpError(404, 'not_found', `${what} not found`)
 export const forbidden = (message = 'Not allowed') => new HttpError(403, 'forbidden', message)
@@ -73,6 +112,8 @@ export function errorResponse(c: Context, error: HttpError) {
       code: error.code,
       message: error.message,
       ...(error.details === undefined ? {} : { details: error.details }),
+      ...(error.messageCode ? { messageCode: error.messageCode } : {}),
+      ...(error.messageValues ? { messageValues: error.messageValues } : {}),
     },
   }
   return c.json(body, error.status)

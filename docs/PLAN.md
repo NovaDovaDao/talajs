@@ -369,6 +369,12 @@ Verified, in `examples/worker/test/spike-db.test.ts` (inside workerd, through a 
     - **Move, merge, hand off:** lines move with their own discounts; nothing that would overpay the tab left behind or break a payment under way. A merged tab is voided with `merged_into_id` and isn't counted as a void at close-out.
     - **Who to hand off to** comes with the floor (the store's staff, names only), since listing staff profiles is for managers.
     - **Online** (`RegisterData.floor`), like discounts; selling and paying don't depend on it.
+24. **Languages for online ordering (2026-12-19).** Design: [`docs/design/shop-i18n.md`](design/shop-i18n.md).
+    - **One typed catalog** (`ShopMessages` in `@talajs/contracts/i18n`) for the widget, the checkout and status pages, the online order and sign-in emails, and the shop API's texts. Messages are functions; plurals go through `Intl.PluralRules`.
+    - **Languages are packs** the business adds; Tala ships English only. Fallback is key by key: `es-SV`, then `es`, then English.
+    - **Which language:** the widget uses its `lang` attribute or `<html lang>`; the pages use the order's language, then `?lang=`, then the browser's. The order and the sign-in request store the locale, and their emails follow it.
+    - **API errors** keep their English `message` and add `messageCode` and `messageValues`; the clients translate.
+    - **Not yet:** menu translations, and the admin and register screens.
 11. **MCP server for merchants (2026-11-29).** A new, optional `@talajs/mcp` lets people manage their business from Claude (custom connectors) and other MCP clients, as themselves. Design: [`docs/design/mcp.md`](design/mcp.md).
     - **Sign-in:** OAuth 2.1 through `@talajs/auth`, on `@better-auth/oauth-provider`. No API keys.
     - **Scope of a connection:** each one is bound to one business and to the person's current role. Tools call the REST API in-process as the person, so there's no second permission system.
@@ -663,6 +669,10 @@ Things only the maintainer can do. Updated at each milestone; tick them off here
 **Online ordering, release 2 (§7.22)**
 - [ ] After deploying: `tala-db migrate` (migration `0024`).
 - [ ] Pass `shopAccounts: { mailer }` to `createTalaApp` (the example worker does) so customers can sign in. Check the sign-in email arrives and isn't marked as spam.
+
+**Languages for online ordering (§7.24)**
+- [ ] After deploying: `tala-db migrate` (migration `0026`).
+- [ ] For a café that serves Spanish: proofread `packages/admin/src/shop/locales/es.ts` (or write its own pack), serve it as a script, and pass it to `serveCheckout({ locales })`, `createTalaApp({ shopAccounts: { locales } })` and `createTalaConsumer({ orders: { locales } })`, and register it on the website next to `shop.js`.
 - [ ] Each store's page: choose how many days ahead it takes orders, and the tips to offer (for example 10, 15, 20), or leave tips empty.
 - [ ] For a partner: Online channels → New channel, with its name, colors, logo and website. Send them the snippet, their key and `docs/shop-api.md`.
 - [ ] Ask the accountant how a tip paid online should appear on the tax document (today it's on the payment, as at the register).

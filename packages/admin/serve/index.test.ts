@@ -87,6 +87,28 @@ describe('serveCheckout', () => {
     }
   })
 
+  it('loads language packs before the page, and allows their origins', async () => {
+    const withPacks = serveCheckout({
+      assets: () => assets,
+      apiBase: '/tala',
+      locales: ['/locales/es.js', 'https://cdn.example/tala/fr.js'],
+    })
+    const res = await withPacks(new Request('https://cafe.test/pay/tok_1'), {})
+    const html = await res.text()
+    expect(html).toContain(
+      '<meta name="tala-api-base" content="/tala" /><script type="module" src="/locales/es.js"></script><script type="module" src="https://cdn.example/tala/fr.js"></script>',
+    )
+    const csp = res.headers.get('content-security-policy') ?? ''
+    expect(csp).toContain("script-src 'self' https://cdn.example;")
+
+    const insecure = serveCheckout({
+      assets: () => assets,
+      apiBase: '/tala',
+      locales: ['http://cdn.example/es.js'],
+    })
+    await expect(insecure(new Request('https://cafe.test/pay/tok_1'), {})).rejects.toThrow(/https/)
+  })
+
   it('serves its assets and nothing else of the admin build', async () => {
     expect(await (await pay('/pay/assets/app.js')).text()).toBe('console.log(1)')
     expect((await pay('/pay/index.html')).status).toBe(404)

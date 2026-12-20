@@ -13,12 +13,13 @@ import {
   type PromotionRule,
   type PromotionSkipReason,
   planPromotions,
+  type ShopMessageKey,
   triggerError,
   type UpdatePromotion,
   uuidv7,
 } from '@talajs/contracts'
 import type { Prisma } from '@talajs/db'
-import { HttpError, notFound } from '../errors.js'
+import { HttpError, notFound, textError } from '../errors.js'
 import { recordChange } from '../lib/change-log.js'
 import { toPage, withCursor } from '../lib/pagination.js'
 import type { TenantContext, TenantTx } from '../types.js'
@@ -727,22 +728,23 @@ export async function previewPayment(
 // ── codes ───────────────────────────────────────────────────────────────────
 
 const codeError = (reason: PromotionSkipReason | 'unavailable') => {
-  const messages: Record<PromotionSkipReason | 'unavailable', string> = {
-    inactive: 'This code is paused right now.',
-    not_entered: "That code doesn't apply to this order.",
-    already_applied: 'This code is already on the order.',
-    store: "This code isn't valid at this store.",
-    not_started: "This code isn't valid yet.",
-    ended: 'This code has expired.',
-    schedule: "This code isn't valid at this time of day.",
-    unknown_kind: 'This code needs a newer version of Tala. Ask the owner to update.',
-    payment: "That code doesn't apply to this order.",
-    contains: "The order doesn't have what this code needs yet.",
-    min_subtotal: "The order doesn't reach this code's minimum spend yet.",
-    nothing_to_discount: 'There is nothing in the order this code takes off.',
-    unavailable: "This code's free item isn't available here right now.",
+  // Keys in the shop's message catalog, so customers read it in their language too.
+  const keys: Record<PromotionSkipReason | 'unavailable', ShopMessageKey> = {
+    inactive: 'error.code.inactive',
+    not_entered: 'error.code.notApplicable',
+    already_applied: 'error.code.alreadyApplied',
+    store: 'error.code.store',
+    not_started: 'error.code.notStarted',
+    ended: 'error.code.ended',
+    schedule: 'error.code.schedule',
+    unknown_kind: 'error.code.unknownKind',
+    payment: 'error.code.notApplicable',
+    contains: 'error.code.contains',
+    min_subtotal: 'error.code.minSubtotal',
+    nothing_to_discount: 'error.code.nothingToDiscount',
+    unavailable: 'error.code.unavailable',
   }
-  return invalid(messages[reason], { reason })
+  return textError(422, 'validation_error', keys[reason], undefined, { reason })
 }
 
 /**
@@ -777,7 +779,7 @@ export async function applyCode(ctx: TenantContext, orderId: string, input: Appl
       select,
     })
     if (!promotion) {
-      throw new HttpError(404, 'not_found', `${code} isn't a promo code here. Check the spelling.`)
+      throw textError(404, 'not_found', 'error.code.unknown', { code })
     }
     // Two registers taking the last redemption at once: one waits for the other.
     await tx.$queryRaw`SELECT id FROM tala.promotion WHERE tenant_id = ${ctx.tenantId}::uuid AND id = ${promotion.id}::uuid FOR UPDATE`
@@ -788,7 +790,7 @@ export async function applyCode(ctx: TenantContext, orderId: string, input: Appl
       promotion.maxRedemptions !== null &&
       (await inUse(tx, ctx.tenantId, promotion.id, orderId)) >= promotion.maxRedemptions
     ) {
-      throw new HttpError(409, 'invalid_state', 'This code has been used up.')
+      throw textError(409, 'invalid_state', 'error.code.usedUp')
     }
 
     let skipped: PromotionSkipReason = 'not_entered'

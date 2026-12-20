@@ -15,6 +15,9 @@ export class ShopError extends Error {
     readonly code: string,
     readonly status: number,
     readonly details?: unknown,
+    /** A catalog key the widget translates (docs/design/shop-i18n.md), and its values. */
+    readonly messageCode?: string,
+    readonly messageValues?: Record<string, unknown>,
   ) {
     super(message)
   }
@@ -22,10 +25,20 @@ export class ShopError extends Error {
 
 /**
  * The public shop API (`/v1/shop`), with the channel's key and, when signed in, the customer's
- * token. No cookies.
+ * token. No cookies. `locale` is the customer's language, sent with orders and sign-ins so their
+ * emails are written in it.
  */
-export function shopApi(apiBase: string, key: string, customerToken: () => string | null) {
+export function shopApi(
+  apiBase: string,
+  key: string,
+  customerToken: () => string | null,
+  locale: () => string | null = () => null,
+) {
   const base = apiBase.replace(/\/+$/, '')
+  const withLocale = () => {
+    const l = locale()
+    return l ? { locale: l } : {}
+  }
   async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
     let res: Response
     try {
@@ -50,13 +63,21 @@ export function shopApi(apiBase: string, key: string, customerToken: () => strin
     const json = text ? JSON.parse(text) : null
     if (!res.ok) {
       const error = json?.error as
-        | { code?: string; message?: string; details?: unknown }
+        | {
+            code?: string
+            message?: string
+            details?: unknown
+            messageCode?: string
+            messageValues?: Record<string, unknown>
+          }
         | undefined
       throw new ShopError(
         error?.message ?? 'Something went wrong. Try again.',
         error?.code ?? 'internal_error',
         res.status,
         error?.details,
+        error?.messageCode,
+        error?.messageValues,
       )
     }
     return json as T
@@ -68,7 +89,7 @@ export function shopApi(apiBase: string, key: string, customerToken: () => strin
         pickupAt: string | null
         marketingOptIn: boolean
       },
-    ) => request<ShopOrder>('POST', '/orders', input),
+    ) => request<ShopOrder>('POST', '/orders', { ...input, ...withLocale() }),
     order: (token: string) => request<ShopOrder>('GET', `/orders/${encodeURIComponent(token)}`),
     pay: (token: string, provider: string, tipMinor: number) =>
       request<ShopCheckout>('POST', `/orders/${encodeURIComponent(token)}/pay`, {
@@ -84,7 +105,7 @@ export function shopApi(apiBase: string, key: string, customerToken: () => strin
         'DELETE',
         `/orders/${encodeURIComponent(token)}/discounts/${encodeURIComponent(discountId)}`,
       ),
-    signIn: (email: string) => request<null>('POST', '/sign-in', { email }),
+    signIn: (email: string) => request<null>('POST', '/sign-in', { email, ...withLocale() }),
     verify: (email: string, code: string) =>
       request<ShopSession>('POST', '/sign-in/verify', { email, code }),
     me: () => request<ShopCustomer>('GET', '/me'),

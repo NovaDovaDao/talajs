@@ -653,6 +653,8 @@ model Order {
   contactEmail     String?           @map("contact_email")
   contactName      String?           @map("contact_name")
   contactPhone     String?           @map("contact_phone")
+  /// The customer's language when ordering online (BCP 47): its emails and pages use it.
+  locale           String?
   /// The public status page's token.
   statusToken      String?           @unique @map("status_token")
   /// The status page's whole link, for emails sent from the queue.
@@ -2020,6 +2022,8 @@ model CustomerSignIn {
   /// SHA-256 of the code, hex.
   codeHash  String    @map("code_hash")
   attempts  Int       @default(0) @db.SmallInt
+  /// The language the code's email was sent in (BCP 47).
+  locale    String?
   expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
   usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)

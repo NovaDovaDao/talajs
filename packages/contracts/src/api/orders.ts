@@ -209,6 +209,8 @@ const orderFields = {
   contactEmail: z.string().nullable(),
   contactName: z.string().nullable(),
   contactPhone: z.string().nullable(),
+  /** An online order's language (BCP 47), as its customer ordered. */
+  locale: z.string().nullable(),
   /** The customer's status page for an online order. */
   statusUrl: z.string().nullable(),
   /** Net of tax, after discounts; `subtotalMinor + taxMinor === totalMinor`. */

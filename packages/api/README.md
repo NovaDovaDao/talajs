@@ -138,6 +138,23 @@ Release 2 (design: [`docs/design/online-ordering-2.md`](../../docs/design/online
 
 The `<tala-shop>` widget in `@talajs/admin` is a ready-made storefront for this API.
 
+### Languages
+
+Customers can order in their own language (design: [`docs/design/shop-i18n.md`](../../docs/design/shop-i18n.md)). English is built in; other languages are packs (`ShopLocalePack` from `@talajs/contracts`) you pass in. The admin README's "Languages" section shows how to write one.
+
+- **`locale` on orders and sign-ins:** `POST /v1/shop/orders` and `POST /v1/shop/sign-in` take an optional `locale`, a BCP 47 tag like `es` or `es-SV` (the widget sends its own). It's stored canonical, and a tag that isn't one is a `400`. Orders return it as `locale` (`ShopOrder`, `Order`), and so does the checkout view.
+- **Emails** follow the stored locale, falling back key by key (`es-SV`, `es`, English):
+
+  ```ts
+  import { es } from './locales/es'   // your pack
+
+  createTalaApp({ /* … */ shopAccounts: { mailer, locales: [es] } })   // sign-in emails
+  createTalaConsumer({ /* … */ orders: { mailer, locales: [es] } })    // online order emails
+  ```
+
+  A custom `render` gets `locale` in its data. `renderOnlineEmail(data, { locales })` and `renderSignInEmail(data, { locales })` are the defaults.
+- **Texts and errors** keep their English `message` and stable `code`, and add `messageCode`, a key in the catalog, with `messageValues` (for example `"code": "not_found", "messageCode": "error.code.unknown", "messageValues": { "code": "NOPE" }`). The menu has `messageCode` beside `message` when it isn't taking orders. Translate `messageCode` in your client with `createTranslator(locale, { packs }).code(messageCode, messageValues)`, and show `message` when it returns null.
+
 ## Item pictures
 
 Pass `images` to store pictures of items. Tala keeps one original per picture and makes each size the first time it's asked for:

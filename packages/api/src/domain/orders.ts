@@ -382,9 +382,11 @@ export async function takeStock(
       }
     }
     if (count === 0) {
-      throw new HttpError(409, 'insufficient_stock', 'Not enough stock for this order', {
+      const error = new HttpError(409, 'insufficient_stock', 'Not enough stock for this order', {
         stockLevelId: take.stockLevelId,
       })
+      error.messageCode = 'error.outOfStock'
+      throw error
     }
     await tx.stockMovement.create({
       data: {

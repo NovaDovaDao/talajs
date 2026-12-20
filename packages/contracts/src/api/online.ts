@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { ClientId, Id } from '../ids.js'
-import { Email, Name, Timestamp } from './common.js'
+import { Email, Locale, Name, Timestamp } from './common.js'
 
 /**
  * Online ordering (docs/design/online-ordering.md, online-ordering-2.md): channels and the public
@@ -181,6 +181,8 @@ export const ShopMenu = z
     accepting: z.boolean(),
     /** Why not, when not accepting: "We're not taking online orders right now." */
     message: z.string().nullable(),
+    /** `message`'s key in the shop's message catalog, to show it in the customer's language. */
+    messageCode: z.string().nullable(),
     /** As soon as possible is possible now. */
     asap: z.boolean(),
     /** About how long as soon as possible takes. */
@@ -243,6 +245,8 @@ export const PlaceOnlineOrder = z
     /** Null: as soon as possible. Otherwise one of the menu's pickup times, on any of its `days`. */
     pickupAt: Timestamp.nullable().default(null),
     marketingOptIn: z.boolean().default(false),
+    /** The customer's language (BCP 47): the order's emails and pages use it. */
+    locale: Locale.optional(),
   })
   .meta({ id: 'PlaceOnlineOrder' })
 export type PlaceOnlineOrder = z.infer<typeof PlaceOnlineOrder>
@@ -292,6 +296,8 @@ export const ShopOrder = z
     paidAt: Timestamp.nullable(),
     readyAt: Timestamp.nullable(),
     contactName: z.string().nullable(),
+    /** The language it was placed in; its emails and pages use it. */
+    locale: z.string().nullable(),
     /** The checkout under way, to go back to. */
     checkoutUrl: z.string().nullable(),
     /** Ways to pay, while it's awaiting payment. */
@@ -339,7 +345,13 @@ export type ShopRedeemPoints = z.infer<typeof ShopRedeemPoints>
 
 // ── shop customers ──────────────────────────────────────────────────────────
 
-export const ShopSignIn = z.object({ email: Email }).meta({ id: 'ShopSignIn' })
+export const ShopSignIn = z
+  .object({
+    email: Email,
+    /** The language to send the code in (BCP 47). */
+    locale: Locale.optional(),
+  })
+  .meta({ id: 'ShopSignIn' })
 export type ShopSignIn = z.infer<typeof ShopSignIn>
 
 export const ShopVerifySignIn = z

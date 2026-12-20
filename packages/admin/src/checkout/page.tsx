@@ -57,6 +57,8 @@ export function checkoutApi(apiBase: string): CheckoutApi {
         error?.code ?? 'internal_error',
         error?.message ?? res.statusText,
         error?.details,
+        error?.messageCode,
+        error?.messageValues,
       )
     }
     return json as T

@@ -6,6 +6,7 @@ import {
   ShopApplyCode,
   ShopCheckout,
   ShopCustomer,
+  type ShopLocalePack,
   ShopMenu,
   ShopOrder,
   ShopPastOrders,
@@ -42,7 +43,7 @@ import {
 import type { SignInEmailData } from '../email/online.js'
 import type { RenderedEmail } from '../email/receipt.js'
 import type { Mailer } from '../email/types.js'
-import { HttpError } from '../errors.js'
+import { HttpError, textError } from '../errors.js'
 import type { EventQueue } from '../events/publish.js'
 import { publishEvents } from '../events/publish.js'
 import type { ImageOptions } from '../images.js'
@@ -72,7 +73,9 @@ const DiscountParams = TokenParams.extend({ discountId: z.uuid() })
 export interface ShopAccountOptions<E> {
   /** Sends the sign-in codes. `null` turns customer accounts off. */
   mailer: Configurable<Mailer | null, E>
-  /** Replace the built-in email. */
+  /** Language packs (`@talajs/contracts/i18n`): the code goes in the language it was asked in. */
+  locales?: readonly ShopLocalePack[]
+  /** Replace the built-in email. `data.locale` is the customer's language. */
   render?(data: SignInEmailData): RenderedEmail
 }
 
@@ -145,7 +148,7 @@ async function limited<E>(
   })
   if (!limit.allowed) {
     c.header('retry-after', String(limit.retryAfter))
-    throw new HttpError(429, 'too_many_requests', 'Too many requests. Wait a minute and try again.')
+    throw textError(429, 'too_many_requests', 'error.tooManyRequests')
   }
 }
 
@@ -221,11 +224,11 @@ export function registerShopRoutes<E>(app: TalaApp<E>, options: ShopRouteOptions
   const customerOf = async (c: TalaContext<E>, tenantId: string) => {
     const token = c.req.header(CUSTOMER_HEADER)
     if (!token) {
-      throw new HttpError(401, 'unauthenticated', 'Sign in first.')
+      throw textError(401, 'unauthenticated', 'error.signInFirst')
     }
     const session = await sessionByToken(c.get('db'), token)
     if (session.tenantId !== tenantId) {
-      throw new HttpError(401, 'unauthenticated', 'Your sign-in has ended. Sign in again.')
+      throw textError(401, 'unauthenticated', 'error.signedOut')
     }
     return session
   }
@@ -393,14 +396,15 @@ export function registerShopRoutes<E>(app: TalaApp<E>, options: ShopRouteOptions
       responses: { 202: { description: 'Sent' }, ...errorResponses },
     }),
     async (c) => {
-      const { email } = c.req.valid('json')
+      const { email, locale } = c.req.valid('json')
       await limited(c, 'shop-sign-in', 5, { window: 600 })
       await limited(c, 'shop-sign-in-email', 5, { window: 600, key: email.toLowerCase() })
       const { channel, ctx } = await withKey(c)
       const mailer = mailerOf(c)
-      await requestSignIn(ctx, channel, email, {
+      await requestSignIn(ctx, channel, email, locale ?? null, {
         mailer,
         render: options.accounts?.render?.bind(options.accounts),
+        locales: options.accounts?.locales,
       })
       return c.body(null, 202)
     },
