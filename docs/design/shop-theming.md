@@ -76,7 +76,9 @@ the host, or https), linked in the page and allowed in its `style-src`.
 `moduleOf` (`packages/api/src/domain/payment-modules.ts`) remembers each module's last `status`
 answer per tenant, in the isolate's memory:
 
-- An answer is trusted for 60 seconds (`STATUS_TTL_MS`).
+- A `READY` answer is trusted for 60 seconds (`STATUS_TTL_MS`). Any other answer is asked again
+  on the next request, so the shop reopens as soon as the business fixes the module (0.20.1: a
+  cached "needs funds" kept refusing payments for a minute after the gas wallet was funded).
 - A check that throws or doesn't answer in 3 seconds keeps the last answer and logs
   `payment module "<id>" status check failed for tenant <id>, using its last known state: <reason>`.
 - With no earlier answer, the menu assumes the module is fine (`assumeReady`): only a definite
@@ -92,7 +94,7 @@ request but the map. The timeout's timer is cleared when the check settles.
 ## 6. Tests
 
 - API (`shop-theming.test.ts`): a check that throws or hangs after succeeding keeps the menu open
-  and is logged; "not set up" closes it and refuses orders; the cache is trusted for a minute,
+  and is logged; "not set up" closes it and refuses orders; a "ready" answer is trusted for a minute, a "not set up" is asked again at once,
   then asked again; paying asks again and fails with `error.payOptionGone`; the title rule; the
   logo shape is validated.
 - Widget (Chromium): parts, plain prices with the number alone in tabular figures, picture boxes,
