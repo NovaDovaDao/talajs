@@ -16,13 +16,16 @@ import {
   type TalaEnv,
 } from '../types.js'
 
-/** One database client per request, disposed after the response (via waitUntil when available). */
+/**
+ * A database for the request, closed after the response (via waitUntil when available). It opens a
+ * connection only when a query needs one, so a 401, a preflight or a 404 costs no database work.
+ */
 export function dbMiddleware<E>(createDb: (env: E) => TalaDb) {
   return createMiddleware<TalaEnv<E>>(async (c, next) => {
     const db = createDb(c.env)
     c.set('db', db)
     try {
-      await next()
+      await db.run(next)
     } finally {
       const done = db.dispose()
       try {

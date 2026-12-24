@@ -142,68 +142,73 @@ export function createTalaMcp<E>(options: TalaMcpOptions<E>) {
 
     const db = options.db(env)
     try {
-      const access = await resolveAccessToken(db, bearer, resource)
-      if (!access) return challenge(resource, 401, 'invalid_token')
-      const membership = await db.client.membership.findUnique({
-        where: { tenantId_subject: { tenantId: access.tenantId, subject: access.subject } },
-        include: { tenant: { select: { name: true, defaultCurrency: true, disabledAt: true } } },
-      })
-      // Removed from the business (or the business disabled): the grant is worthless.
-      if (!membership || membership.revokedAt || membership.tenant.disabledAt) {
-        return challenge(resource, 401, 'invalid_token')
-      }
-
-      const grantLimit: RateLimitRule = { window: 60, max: options.rateLimitPerGrant ?? 60 }
-      const businessLimit: RateLimitRule = { window: 60, max: options.rateLimitPerBusiness ?? 300 }
-      for (const [key, rule] of [
-        [`mcp:grant:${access.clientId}:${access.userId}:${access.tenantId}`, grantLimit],
-        [`mcp:tenant:${access.tenantId}`, businessLimit],
-      ] as const) {
-        const limit = await consumeRateLimit(db, key, rule)
-        if (!limit.allowed) {
-          return jsonRpcError(429, 'Too many requests; slow down', {
-            'retry-after': String(limit.retryAfter),
-          })
+      return await db.run(async () => {
+        const access = await resolveAccessToken(db, bearer, resource)
+        if (!access) return challenge(resource, 401, 'invalid_token')
+        const membership = await db.client.membership.findUnique({
+          where: { tenantId_subject: { tenantId: access.tenantId, subject: access.subject } },
+          include: { tenant: { select: { name: true, defaultCurrency: true, disabledAt: true } } },
+        })
+        // Removed from the business (or the business disabled): the grant is worthless.
+        if (!membership || membership.revokedAt || membership.tenant.disabledAt) {
+          return challenge(resource, 401, 'invalid_token')
         }
-      }
 
-      const identity: Identity = {
-        kind: 'staff',
-        subject: access.subject,
-        email: access.email,
-        emailVerified: access.emailVerified,
-        ...(access.name ? { name: access.name } : {}),
-        tenantId: access.tenantId,
-        scopes: access.scopes,
-        claims: { oauthClientId: access.clientId },
-      }
-      const internalEnv = Object.assign(Object.create(env as object), {
-        [REQUEST]: { db, identity },
-      }) as InternalEnv<E>
-      const admin = `${new URL(resource).origin}${(settings.adminPath ?? '/admin').replace(/\/$/, '')}`
-      const toolCtx = await toolContext(api, internalEnv, access, membership.role, {
-        name: membership.tenant.name,
-        currency: membership.tenant.defaultCurrency,
-        proposalUrl: (id) => `${admin}/t/${access.tenantId}/proposals/${id}`,
+        const grantLimit: RateLimitRule = { window: 60, max: options.rateLimitPerGrant ?? 60 }
+        const businessLimit: RateLimitRule = {
+          window: 60,
+          max: options.rateLimitPerBusiness ?? 300,
+        }
+        for (const [key, rule] of [
+          [`mcp:grant:${access.clientId}:${access.userId}:${access.tenantId}`, grantLimit],
+          [`mcp:tenant:${access.tenantId}`, businessLimit],
+        ] as const) {
+          const limit = await consumeRateLimit(db, key, rule)
+          if (!limit.allowed) {
+            return jsonRpcError(429, 'Too many requests; slow down', {
+              'retry-after': String(limit.retryAfter),
+            })
+          }
+        }
+
+        const identity: Identity = {
+          kind: 'staff',
+          subject: access.subject,
+          email: access.email,
+          emailVerified: access.emailVerified,
+          ...(access.name ? { name: access.name } : {}),
+          tenantId: access.tenantId,
+          scopes: access.scopes,
+          claims: { oauthClientId: access.clientId },
+        }
+        const internalEnv = Object.assign(Object.create(env as object), {
+          [REQUEST]: { db, identity },
+        }) as InternalEnv<E>
+        const admin = `${new URL(resource).origin}${(settings.adminPath ?? '/admin').replace(/\/$/, '')}`
+        const toolCtx = await toolContext(api, internalEnv, access, membership.role, {
+          name: membership.tenant.name,
+          currency: membership.tenant.defaultCurrency,
+          proposalUrl: (id) => `${admin}/t/${access.tenantId}/proposals/${id}`,
+        })
+
+        const server = new McpServer(
+          { name: 'tala', title: membership.tenant.name, version: VERSION },
+          {
+            jsonSchemaValidator: new CfWorkerJsonSchemaValidator(),
+            instructions:
+              'Tala runs this business: menu, stock, orders and sales. Call get_business_overview first for store ids and time zones. Money comes as exact minor units plus a formatted string; times are in the store time zone. Changes are two steps: a propose_* tool prepares one change and shows its diff; apply it with apply_proposal only after the person explicitly says yes to that change.',
+          },
+        )
+        for (const tool of toolsFor(tools, membership.role, access.scopes))
+          register(server, tool, toolCtx)
+
+        const transport = new WebStandardStreamableHTTPServerTransport({
+          sessionIdGenerator: undefined,
+          enableJsonResponse: true,
+        })
+        await server.connect(transport)
+        return await transport.handleRequest(request)
       })
-
-      const server = new McpServer(
-        { name: 'tala', title: membership.tenant.name, version: VERSION },
-        {
-          jsonSchemaValidator: new CfWorkerJsonSchemaValidator(),
-          instructions:
-            'Tala runs this business: menu, stock, orders and sales. Call get_business_overview first for store ids and time zones. Money comes as exact minor units plus a formatted string; times are in the store time zone. Changes are two steps: a propose_* tool prepares one change and shows its diff; apply it with apply_proposal only after the person explicitly says yes to that change.',
-        },
-      )
-      for (const tool of toolsFor(tools, membership.role, access.scopes))
-        register(server, tool, toolCtx)
-
-      const transport = new WebStandardStreamableHTTPServerTransport({
-        sessionIdGenerator: undefined,
-        enableJsonResponse: true,
-      })
-      await server.connect(transport)
-      return await transport.handleRequest(request)
     } finally {
       const done = db.dispose()
       if (ctx) ctx.waitUntil(done)

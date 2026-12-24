@@ -84,7 +84,13 @@ export function usdcOnBase(options: UsdcOnBaseOptions = {}): PaymentAdapter {
   const net: UsdcNetwork =
     typeof options.network === 'object' ? options.network : NETWORKS[options.network ?? 'base']
   const transport = http(options.rpcUrl ?? net.publicRpcUrl)
-  const client = createPublicClient({ chain: net.chain, transport })
+  // Built on first use: the adapter is constructed for every request, most never touch the chain.
+  const newClient = () => createPublicClient({ chain: net.chain, transport })
+  let publicClient: ReturnType<typeof newClient> | undefined
+  const chain = () => {
+    publicClient ??= newClient()
+    return publicClient
+  }
   const minGas = parseEther(options.minGasEth ?? '0.00005')
 
   const configOf = (account: PaymentAccountContext): Config | null => {
@@ -100,8 +106,8 @@ export function usdcOnBase(options: UsdcOnBaseOptions = {}): PaymentAdapter {
 
   async function balances(operator: Address) {
     const [eth, usdc] = await Promise.all([
-      client.getBalance({ address: operator }),
-      client.readContract({ address: net.usdc, abi, functionName: 'balanceOf', args: [operator] }),
+      chain().getBalance({ address: operator }),
+      chain().readContract({ address: net.usdc, abi, functionName: 'balanceOf', args: [operator] }),
     ])
     return { eth, usdc }
   }
@@ -145,7 +151,7 @@ export function usdcOnBase(options: UsdcOnBaseOptions = {}): PaymentAdapter {
       functionName: 'transfer',
       args: [to, value],
     })
-    const receipt = await client.waitForTransactionReceipt({
+    const receipt = await chain().waitForTransactionReceipt({
       hash,
       pollingInterval: 500,
       timeout: 60_000,
@@ -259,8 +265,13 @@ export function usdcOnBase(options: UsdcOnBaseOptions = {}): PaymentAdapter {
         if (!valid) throw new Error('The signature does not match this payment')
 
         const [held, used] = await Promise.all([
-          client.readContract({ address: net.usdc, abi, functionName: 'balanceOf', args: [payer] }),
-          client.readContract({
+          chain().readContract({
+            address: net.usdc,
+            abi,
+            functionName: 'balanceOf',
+            args: [payer],
+          }),
+          chain().readContract({
             address: net.usdc,
             abi,
             functionName: 'authorizationState',
@@ -293,7 +304,7 @@ export function usdcOnBase(options: UsdcOnBaseOptions = {}): PaymentAdapter {
             s,
           ],
         })
-        const receipt = await client.waitForTransactionReceipt({
+        const receipt = await chain().waitForTransactionReceipt({
           hash,
           pollingInterval: 300,
           timeout: 60_000,

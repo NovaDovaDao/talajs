@@ -35,7 +35,9 @@ GET  /v1/shop/orders/{token}                  follow it: PAID → READY → PICK
    `channel.title` is what to call the shop (the display name, else the business's name, plus the
    store's when it has several). `payments` lists the ways to pay; a provider whose own check is
    briefly failing stays listed, and paying through it fails with `error.payOptionGone` if it's
-   really down.
+   really down. While the shop takes orders, the menu can be up to 15 seconds old (prices
+   are checked again when the order is placed). It comes with an `ETag`: send it back in
+   `If-None-Match` and an unchanged menu answers `304` with no body.
 2. **Place.** Send the lines (`variantId`, `quantity`, `modifierIds`), the customer's email (they
    get the link to pay and follow the order), and `pickupAt` (null for as soon as possible). Make
    an `id` (a UUIDv7) yourself and send the same one when you retry: you get the same order back.

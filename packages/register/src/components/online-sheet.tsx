@@ -11,6 +11,8 @@ import { Panel } from './panel'
 
 /** How often the register asks for new online orders. */
 export const ONLINE_POLL_MS = 15_000
+/** While the register's tab is hidden: still chimes for a new order, just later. */
+export const ONLINE_POLL_HIDDEN_MS = 60_000
 
 const time = (iso: string) =>
   new Intl.DateTimeFormat(undefined, { timeStyle: 'short' }).format(new Date(iso))
@@ -75,7 +77,8 @@ export function OnlineButton({ data, online }: { data: RegisterData; online: Reg
   const orders = useQuery({
     queryKey: queryKey(data),
     queryFn: () => online.list(),
-    refetchInterval: ONLINE_POLL_MS,
+    refetchInterval: () =>
+      document.visibilityState === 'hidden' ? ONLINE_POLL_HIDDEN_MS : ONLINE_POLL_MS,
     refetchIntervalInBackground: true,
   })
   const waiting = (orders.data ?? []).filter((o) => o.fulfillment === 'PAID' && !isUpcoming(o))

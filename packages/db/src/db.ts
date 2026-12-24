@@ -1,5 +1,7 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { PrismaNeon } from '@prisma/adapter-neon'
 import { PrismaPg } from '@prisma/adapter-pg'
+import type { SqlDriverAdapterFactory } from '@prisma/client/runtime/client'
 import type { PrismaClient } from './generated/node/client.js'
 import { scopeToTenant, type TenantDb } from './tenant.js'
 
@@ -19,6 +21,12 @@ export interface CreateDbOptions {
   url: string
   /** Defaults to `neon` for `*.neon.tech` hosts and `pg` otherwise. */
   driver?: DbDriver
+  /**
+   * Share one Prisma client per isolate for this `url` and `driver` (the default). Each `TalaDb`
+   * still gets its own connection, opened on its first query and closed by `dispose()`. `false`
+   * builds a private client every time, as Tala did before 0.22: much slower to start.
+   */
+  reuse?: boolean
 }
 
 export interface TalaDb {
@@ -26,7 +34,13 @@ export interface TalaDb {
   readonly client: PrismaClient
   /** A client that can only see and write rows belonging to `tenantId`. */
   forTenant(tenantId: string): TenantDb
-  /** Close the underlying pool. In a Worker, pass to `ctx.waitUntil(db.dispose())`. */
+  /**
+   * Run `fn` with this database's connection as the current one, so interactive transactions
+   * started inside it use that connection too. Queries through `client` and `forTenant()` use it
+   * either way; outside `run`, a transaction opens a connection of its own.
+   */
+  run<T>(fn: () => T): T
+  /** Close this database's connection, if a query opened one. In a Worker, pass to `ctx.waitUntil(db.dispose())`. */
   dispose(): Promise<void>
 }
 
@@ -39,22 +53,169 @@ export function detectDriver(url: string): DbDriver {
 }
 
 export type PrismaClientConstructor = new (options: {
-  adapter: PrismaNeon | PrismaPg
+  adapter: SqlDriverAdapterFactory
 }) => PrismaClient
+
+type Adapter = Awaited<ReturnType<SqlDriverAdapterFactory['connect']>>
+type Transaction = Awaited<ReturnType<Adapter['startTransaction']>>
+
+function adapterFactory(driver: DbDriver, url: string): SqlDriverAdapterFactory {
+  return driver === 'neon'
+    ? new PrismaNeon({ connectionString: url })
+    : new PrismaPg({ connectionString: url })
+}
+
+/** One `TalaDb`'s connection: a driver pool, opened on the first query. */
+class Connection {
+  #adapter: Promise<Adapter> | undefined
+  constructor(private readonly factory: SqlDriverAdapterFactory) {}
+
+  get(): Promise<Adapter> {
+    this.#adapter ??= this.factory.connect()
+    return this.#adapter
+  }
+
+  async dispose(): Promise<void> {
+    const adapter = this.#adapter
+    this.#adapter = undefined
+    if (adapter) await (await adapter).dispose()
+  }
+}
+
+/**
+ * Building a Prisma client is the expensive part of a request on Workers: each new client parses
+ * the whole schema in Prisma's WebAssembly query compiler and starts with no compiled queries.
+ * So the client is built once per isolate and kept, with a driver adapter that owns no
+ * connection itself. Each query goes to the connection of the `TalaDb` it was made through,
+ * found with `AsyncLocalStorage`: Workers don't allow a socket opened by one request to be used
+ * by another, so connections stay per request.
+ */
+const current = new AsyncLocalStorage<Connection>()
+
+/** Opens a connection just for `fn`, for queries made outside any `TalaDb`. */
+async function withOwnConnection<T>(
+  factory: SqlDriverAdapterFactory,
+  fn: (adapter: Adapter) => Promise<T>,
+): Promise<T> {
+  const connection = new Connection(factory)
+  try {
+    return await fn(await connection.get())
+  } finally {
+    await connection.dispose()
+  }
+}
+
+/** A transaction on a connection opened for it, closed when it commits or rolls back. */
+async function ownTransaction(
+  factory: SqlDriverAdapterFactory,
+  isolationLevel: Parameters<Adapter['startTransaction']>[0],
+): Promise<Transaction> {
+  const connection = new Connection(factory)
+  let tx: Transaction
+  try {
+    tx = await (await connection.get()).startTransaction(isolationLevel)
+  } catch (error) {
+    await connection.dispose()
+    throw error
+  }
+  // commit() and rollback() are Prisma's "transaction is over" hooks (the SQL COMMIT or ROLLBACK
+  // has already run): release the driver's connection, then close the pool opened for it.
+  const end = (hook: () => Promise<void>) => async () => {
+    try {
+      await hook()
+    } finally {
+      await connection.dispose()
+    }
+  }
+  return {
+    provider: tx.provider,
+    adapterName: tx.adapterName,
+    options: tx.options,
+    queryRaw: (query) => tx.queryRaw(query),
+    executeRaw: (query) => tx.executeRaw(query),
+    commit: end(() => tx.commit()),
+    rollback: end(() => tx.rollback()),
+    ...(tx.createSavepoint && { createSavepoint: tx.createSavepoint.bind(tx) }),
+    ...(tx.rollbackToSavepoint && { rollbackToSavepoint: tx.rollbackToSavepoint.bind(tx) }),
+    ...(tx.releaseSavepoint && { releaseSavepoint: tx.releaseSavepoint.bind(tx) }),
+  } satisfies Transaction
+}
+
+function routingAdapter(factory: SqlDriverAdapterFactory): SqlDriverAdapterFactory {
+  const adapter: Adapter = {
+    provider: factory.provider,
+    adapterName: factory.adapterName,
+    queryRaw: async (query) => {
+      const connection = current.getStore()
+      if (connection) return (await connection.get()).queryRaw(query)
+      return withOwnConnection(factory, (a) => a.queryRaw(query))
+    },
+    executeRaw: async (query) => {
+      const connection = current.getStore()
+      if (connection) return (await connection.get()).executeRaw(query)
+      return withOwnConnection(factory, (a) => a.executeRaw(query))
+    },
+    executeScript: async (script) => {
+      const connection = current.getStore()
+      if (connection) return (await connection.get()).executeScript(script)
+      return withOwnConnection(factory, (a) => a.executeScript(script))
+    },
+    startTransaction: async (isolationLevel) => {
+      const connection = current.getStore()
+      if (connection) return (await connection.get()).startTransaction(isolationLevel)
+      return ownTransaction(factory, isolationLevel)
+    },
+    // What both drivers report when no schema option is given, without connecting to ask.
+    getConnectionInfo: () => ({ supportsRelationJoins: true }),
+    // The shared client holds no connection; each TalaDb closes its own.
+    dispose: async () => {},
+  }
+  return {
+    provider: factory.provider,
+    adapterName: factory.adapterName,
+    connect: async () => adapter,
+  }
+}
 
 /** Internal: binds createDb to the runtime-specific generated client. */
 export function makeCreateDb(Client: PrismaClientConstructor) {
+  const shared = new Map<string, PrismaClient>()
+
+  function sharedClient(driver: DbDriver, url: string): PrismaClient {
+    const key = `${driver}\n${url}`
+    let client = shared.get(key)
+    if (!client) {
+      client = new Client({ adapter: routingAdapter(adapterFactory(driver, url)) })
+      shared.set(key, client)
+    }
+    return client
+  }
+
   return function createDb(options: CreateDbOptions): TalaDb {
     const driver = options.driver ?? detectDriver(options.url)
-    const adapter =
-      driver === 'neon'
-        ? new PrismaNeon({ connectionString: options.url })
-        : new PrismaPg({ connectionString: options.url })
-    const client = new Client({ adapter })
+    if (options.reuse === false) {
+      const client = new Client({ adapter: adapterFactory(driver, options.url) })
+      return {
+        client,
+        forTenant: (tenantId) => scopeToTenant(client, tenantId),
+        run: (fn) => fn(),
+        dispose: () => client.$disconnect(),
+      }
+    }
+
+    const connection = new Connection(adapterFactory(driver, options.url))
+    const client = sharedClient(driver, options.url).$extends({
+      name: 'tala-connection',
+      query: {
+        // query() is lazy: await it inside the scope so the work starts there.
+        $allOperations: ({ args, query }) => current.run(connection, async () => await query(args)),
+      },
+    }) as unknown as PrismaClient
     return {
       client,
       forTenant: (tenantId) => scopeToTenant(client, tenantId),
-      dispose: () => client.$disconnect(),
+      run: (fn) => current.run(connection, fn),
+      dispose: () => connection.dispose(),
     }
   }
 }

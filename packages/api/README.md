@@ -19,6 +19,10 @@ const tala = createTalaApp<Env>({
 app.route('/tala', tala)   // OpenAPI document at /tala/openapi.json
 ```
 
+## CPU per request
+
+Cloudflare's free plan allows 10 ms of CPU per request. Tala shares one database client per isolate and opens a connection only when a request queries, so requests it turns away (no token, a bad shop key, an unknown route, a CORS preflight) cost about as much as a static file. The public shop menu is cached in memory for up to 15 s while the shop takes orders, and answers `If-None-Match` with `304`. Measured locally in `wrangler dev` (including about 1.4 ms of wrangler's own proxy): a 401 1.6 ms, a cached menu 1.6 ms, `GET /me` 1.7 ms, the orders list 8.8 ms. Production CPU is several times higher than on a laptop, so signed-in requests that query (lists, orders) may still go over 10 ms on the free plan. Details: [`docs/design/worker-cpu.md`](../../docs/design/worker-cpu.md).
+
 ## Auth
 
 Auth adapters are tried in order, and the first one that recognises a request decides who is calling.
