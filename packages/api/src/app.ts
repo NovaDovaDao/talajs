@@ -1,5 +1,6 @@
 import { OpenAPIHono } from '@hono/zod-openapi'
 import type { TalaDb } from '@talajs/db'
+import { createMiddleware } from 'hono/factory'
 import {
   type InvitationEmailData,
   type InvitationSettings,
@@ -11,6 +12,7 @@ import { errorResponse, HttpError, toHttpError } from './errors.js'
 import { type EventQueue, publishEvents } from './events/publish.js'
 import type { FiscalAdapter } from './fiscal.js'
 import type { ImageOptions } from './images.js'
+import { menuChanged } from './lib/menu-cache.js'
 import {
   authenticate,
   type CheckoutOptions,
@@ -198,6 +200,15 @@ export function createTalaApp<E = unknown>(options: TalaAppOptions<E>) {
     '/v1/tenants/:tenantId/*',
     tenantMiddleware<E>(paymentOptions, options.images, options.checkout),
   )
+  // Any change to a business may change its shop menu, which is cached for a few seconds.
+  const menuChanges = createMiddleware<TalaEnv<E>>(async (c, next) => {
+    await next()
+    if (c.req.method !== 'GET' && c.req.method !== 'HEAD' && c.res.status < 400) {
+      menuChanged(c.get('tenant').tenantId)
+    }
+  })
+  app.use('/v1/tenants/:tenantId', menuChanges)
+  app.use('/v1/tenants/:tenantId/*', menuChanges)
 
   registerTenancyRoutes(app, team)
   registerCatalogRoutes(app)

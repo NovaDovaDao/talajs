@@ -88,81 +88,88 @@ export function createTalaConsumer<E>(options: TalaConsumerOptions<E>) {
   return async (batch: QueueBatch, env: E): Promise<void> => {
     const db = options.db(env)
     try {
-      for (const message of batch.messages) {
-        const parsed = EventMessage.safeParse(message.body)
-        if (!parsed.success) {
-          console.error('tala: dropping malformed event message', message.body)
-          message.ack()
-          continue
-        }
-        const { eventId } = parsed.data
-        const row = await db.client.domainEvent.findUnique({ where: { id: eventId } })
-        if (!row || row.processedAt) {
-          message.ack()
-          continue
-        }
-        try {
-          const event: TalaEvent = {
-            id: row.id,
-            tenantId: row.tenantId,
-            type: row.type as TalaEvent['type'],
-            orderId: row.orderId,
-            payload: (row.payload ?? {}) as Record<string, unknown>,
-            createdAt: row.createdAt.toISOString(),
+      await db.run(async () => {
+        for (const message of batch.messages) {
+          const parsed = EventMessage.safeParse(message.body)
+          if (!parsed.success) {
+            console.error('tala: dropping malformed event message', message.body)
+            message.ack()
+            continue
           }
-          const services = {
-            fiscal: options.fiscal ? resolveConfig(options.fiscal, env) : null,
-            encryptionKey: options.encryptionKey ? resolveConfig(options.encryptionKey, env) : null,
+          const { eventId } = parsed.data
+          const row = await db.client.domainEvent.findUnique({ where: { id: eventId } })
+          if (!row || row.processedAt) {
+            message.ack()
+            continue
           }
-          if (services.fiscal && event.orderId) {
-            const tdb = db.forTenant(event.tenantId)
-            if (event.type === 'order.completed') {
-              // Hacienda-style authorities stamp it in seconds; the receipt then carries it.
-              await transmitOrder(tdb, services, event.orderId)
-            } else if (event.type === 'refund.succeeded') {
-              const ctx = checkoutContext(
+          try {
+            const event: TalaEvent = {
+              id: row.id,
+              tenantId: row.tenantId,
+              type: row.type as TalaEvent['type'],
+              orderId: row.orderId,
+              payload: (row.payload ?? {}) as Record<string, unknown>,
+              createdAt: row.createdAt.toISOString(),
+            }
+            const services = {
+              fiscal: options.fiscal ? resolveConfig(options.fiscal, env) : null,
+              encryptionKey: options.encryptionKey
+                ? resolveConfig(options.encryptionKey, env)
+                : null,
+            }
+            if (services.fiscal && event.orderId) {
+              const tdb = db.forTenant(event.tenantId)
+              if (event.type === 'order.completed') {
+                // Hacienda-style authorities stamp it in seconds; the receipt then carries it.
+                await transmitOrder(tdb, services, event.orderId)
+              } else if (event.type === 'refund.succeeded') {
+                const ctx = checkoutContext(
+                  db,
+                  event.tenantId,
+                  { payments: [], events: [], ...services },
+                  'system',
+                )
+                const refundId =
+                  typeof event.payload.refundId === 'string' ? event.payload.refundId : null
+                await invalidateIfRefunded(ctx, event.orderId, refundId).catch((error) =>
+                  console.error(
+                    `tala: invalidating order ${event.orderId}'s document failed`,
+                    error,
+                  ),
+                )
+              }
+            }
+            const kind = event.orderId ? ONLINE_EMAILS[event.type] : undefined
+            if (options.orders && kind && event.orderId) {
+              await sendOnlineEmail(
                 db,
+                env,
+                options.orders,
                 event.tenantId,
-                { payments: [], events: [], ...services },
-                'system',
-              )
-              const refundId =
-                typeof event.payload.refundId === 'string' ? event.payload.refundId : null
-              await invalidateIfRefunded(ctx, event.orderId, refundId).catch((error) =>
-                console.error(`tala: invalidating order ${event.orderId}'s document failed`, error),
+                event.orderId,
+                kind,
+                event,
               )
             }
+            if (options.receipts && event.type === 'order.completed' && event.orderId) {
+              await sendReceipt(db, env, options.receipts, event.tenantId, event.orderId, services)
+            }
+            await options.hooks?.onEvent?.(event, env)
+            await db.client.domainEvent.update({
+              where: { id: eventId },
+              data: { processedAt: new Date(), attempts: { increment: 1 }, lastError: null },
+            })
+            message.ack()
+          } catch (error) {
+            console.error(`tala: event ${eventId} (${row.type}) failed`, error)
+            await db.client.domainEvent.update({
+              where: { id: eventId },
+              data: { attempts: { increment: 1 }, lastError: String(error).slice(0, 1000) },
+            })
+            message.retry({ delaySeconds: backoff(message.attempts) })
           }
-          const kind = event.orderId ? ONLINE_EMAILS[event.type] : undefined
-          if (options.orders && kind && event.orderId) {
-            await sendOnlineEmail(
-              db,
-              env,
-              options.orders,
-              event.tenantId,
-              event.orderId,
-              kind,
-              event,
-            )
-          }
-          if (options.receipts && event.type === 'order.completed' && event.orderId) {
-            await sendReceipt(db, env, options.receipts, event.tenantId, event.orderId, services)
-          }
-          await options.hooks?.onEvent?.(event, env)
-          await db.client.domainEvent.update({
-            where: { id: eventId },
-            data: { processedAt: new Date(), attempts: { increment: 1 }, lastError: null },
-          })
-          message.ack()
-        } catch (error) {
-          console.error(`tala: event ${eventId} (${row.type}) failed`, error)
-          await db.client.domainEvent.update({
-            where: { id: eventId },
-            data: { attempts: { increment: 1 }, lastError: String(error).slice(0, 1000) },
-          })
-          message.retry({ delaySeconds: backoff(message.attempts) })
         }
-      }
+      })
     } finally {
       await db.dispose()
     }

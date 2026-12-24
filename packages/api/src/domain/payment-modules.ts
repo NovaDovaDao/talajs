@@ -95,7 +95,7 @@ async function checkStatus(
     )
     return known ? { state: known.state, stale: true } : { state: null, reason }
   } finally {
-    clearTimeout(timer)
+    if (timer !== undefined) clearTimeout(timer)
   }
 }
 

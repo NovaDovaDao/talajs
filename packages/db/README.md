@@ -44,6 +44,8 @@ try {
 
 `db.client` is unscoped. Reserve it for system work such as webhook ingestion and tenant provisioning. The tenant boundary is described in `src/tenant.ts`.
 
+`createDb()` is cheap to call per request: the Prisma client behind it is built once per isolate (per URL and driver) and shared, and each `TalaDb` opens its own connection on its first query, closed by `dispose()`. Run a request's work inside `db.run(() => …)` so interactive transactions use that connection too; outside it, a transaction opens one of its own. This needs `nodejs_compat`, which node-postgres needs anyway. `createDb({ url, reuse: false })` builds a private client every time, as before 0.22 (much slower to start). Why: [`docs/design/worker-cpu.md`](../../docs/design/worker-cpu.md).
+
 ## Changing the schema (Tala contributors)
 
 1. Edit `prisma/schema.prisma`.

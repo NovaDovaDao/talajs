@@ -161,12 +161,14 @@ export async function channelByKey(db: TalaDb, key: string) {
     where: { publishableKey: key },
     select: { id: true, tenantId: true, allItems: true, archivedAt: true, siteUrl: true },
   })
-  if (!channel || channel.archivedAt) {
-    throw new HttpError(
-      401,
-      'unauthenticated',
-      'This shop key is not valid. Ask the business for a new one.',
-    )
-  }
+  if (!channel || channel.archivedAt) throw invalidShopKey()
   return channel
+}
+
+export function invalidShopKey() {
+  return new HttpError(
+    401,
+    'unauthenticated',
+    'This shop key is not valid. Ask the business for a new one.',
+  )
 }

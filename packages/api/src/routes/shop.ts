@@ -19,7 +19,7 @@ import {
 import type { TalaDb } from '@talajs/db'
 import { cors } from 'hono/cors'
 import { z } from 'zod'
-import { channelByKey } from '../domain/channels.js'
+import { channelByKey, invalidShopKey } from '../domain/channels.js'
 import { checkoutContext } from '../domain/checkout.js'
 import {
   orderByToken,
@@ -47,6 +47,8 @@ import { HttpError, textError } from '../errors.js'
 import type { EventQueue } from '../events/publish.js'
 import { publishEvents } from '../events/publish.js'
 import type { ImageOptions } from '../images.js'
+import { toJson } from '../lib/json.js'
+import { cachedMenu, menuChanged, menuEntry, notModified } from '../lib/menu-cache.js'
 import { errorResponses, json, jsonBody, send, type TalaApp } from '../lib/openapi.js'
 import { clientIp, consumeRateLimit } from '../lib/rate-limit.js'
 import {
@@ -61,6 +63,8 @@ import { type Configurable, resolveConfig, type TalaContext } from '../types.js'
 
 const tags = ['Shop']
 const KEY_HEADER = 'x-tala-key'
+/** `newPublishableKey()`: `pk_` and 32 base64url characters. */
+const KEY_SHAPE = /^pk_[A-Za-z0-9_-]{32}$/
 const CUSTOMER_HEADER = 'x-tala-customer'
 const TokenParams = z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{32}$/) })
 const StoreParams = z.object({ store: z.string().min(1).max(100) })
@@ -168,6 +172,14 @@ export function registerShopRoutes<E>(app: TalaApp<E>, options: ShopRouteOptions
     }),
     dbMiddleware(options.db),
     publishEvents(options.queue),
+    async (c, next) => {
+      await next()
+      // An order placed or changed here moves stock: the menu is built again.
+      const tenant = c.get('tenant') as { tenantId?: string } | undefined
+      if (c.req.method !== 'GET' && c.res.status < 400 && tenant?.tenantId) {
+        menuChanged(tenant.tenantId)
+      }
+    },
   )
 
   if (options.openapi) {
@@ -194,12 +206,18 @@ export function registerShopRoutes<E>(app: TalaApp<E>, options: ShopRouteOptions
     return ctx
   }
 
-  const withKey = async (c: TalaContext<E>) => {
+  const keyOf = (c: TalaContext<E>) => {
     const key = c.req.header(KEY_HEADER) ?? c.req.query('key')
     if (!key) {
       throw new HttpError(401, 'unauthenticated', `Send the shop key in the ${KEY_HEADER} header.`)
     }
-    const channel = await channelByKey(c.get('db'), key)
+    // Not a key at all: no need to ask the database.
+    if (!KEY_SHAPE.test(key)) throw invalidShopKey()
+    return key
+  }
+
+  const withKey = async (c: TalaContext<E>) => {
+    const channel = await channelByKey(c.get('db'), keyOf(c))
     return { channel, ctx: context(c, channel.tenantId) }
   }
 
@@ -246,16 +264,38 @@ export function registerShopRoutes<E>(app: TalaApp<E>, options: ShopRouteOptions
         'The store (by id or slug), whether it takes orders now, the pickup times left today, the ways to pay, and the items this channel sells there.',
       security,
       request: { params: StoreParams, query: KeyQuery },
-      responses: { 200: json(ShopMenu, 'The menu'), ...errorResponses },
+      responses: {
+        200: json(ShopMenu, 'The menu'),
+        304: { description: 'Unchanged since the `ETag` sent in `If-None-Match`' },
+        ...errorResponses,
+      },
     }),
     async (c) => {
-      await limited(c, 'shop', 120)
-      const { channel, ctx } = await withKey(c)
-      return send(
-        c,
-        ShopMenu,
-        await shopMenu(ctx, channel, c.req.valid('param').store, { accounts: accountsOn(c) }),
-      )
+      // The same for every visitor: served from memory for a few seconds, without rate limiting
+      // or the database, and as a 304 to a client that already has it.
+      const accounts = accountsOn(c)
+      const url = new URL(c.req.url)
+      const cacheKey = `${url.origin}${url.pathname}\n${keyOf(c)}\n${accounts}`
+      let entry = cachedMenu(cacheKey)
+      if (!entry) {
+        await limited(c, 'shop', 120)
+        const { channel, ctx } = await withKey(c)
+        const menu = await shopMenu(ctx, channel, c.req.valid('param').store, { accounts })
+        // Only a menu taking orders is kept: a closed shop opens on the next request once it's
+        // fixed (a payment module set up or funded, which may not go through this API).
+        entry = await menuEntry(
+          cacheKey,
+          channel.tenantId,
+          JSON.stringify(ShopMenu.parse(toJson(menu))),
+          {
+            keep: menu.accepting,
+          },
+        )
+      }
+      c.header('etag', entry.etag)
+      c.header('cache-control', 'no-cache')
+      if (notModified(c.req.header('if-none-match'), entry.etag)) return c.body(null, 304)
+      return c.body(entry.body, 200, { 'content-type': 'application/json' })
     },
   )
 

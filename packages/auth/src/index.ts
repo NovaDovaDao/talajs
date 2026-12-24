@@ -278,29 +278,31 @@ export function createTalaAuth<E>(options: TalaAuthOptions<E>) {
     ): Promise<Response> {
       const db = options.db(env)
       try {
-        const instance = build(env, db)
-        const basePath = new URL(resolve(options.baseURL, env)).pathname.replace(/\/$/, '')
-        const path = new URL(request.url).pathname
-        if (path === `${basePath}/tala/oauth-business`) {
-          return await oauthBusiness(request, env, db, instance)
-        }
-        if (path === `${basePath}/tala/oauth-grants`) {
-          return await oauthGrants(request, env, db, instance)
-        }
-        if (path === `${basePath}/oauth2/consent` && request.method === 'POST') {
-          // Let the provider decide; then record an accepted connection in the business's log.
-          const body = (await request
-            .clone()
-            .json()
-            .catch(() => null)) as { accept?: unknown } | null
-          const response = await instance.handler(request)
-          if (response.ok && body?.accept === true) {
-            const session = await instance.api.getSession({ headers: request.headers })
-            if (session) await auditLatestConsent(db, session.user.id)
+        return await db.run(async () => {
+          const instance = build(env, db)
+          const basePath = new URL(resolve(options.baseURL, env)).pathname.replace(/\/$/, '')
+          const path = new URL(request.url).pathname
+          if (path === `${basePath}/tala/oauth-business`) {
+            return await oauthBusiness(request, env, db, instance)
           }
-          return response
-        }
-        return await instance.handler(request)
+          if (path === `${basePath}/tala/oauth-grants`) {
+            return await oauthGrants(request, env, db, instance)
+          }
+          if (path === `${basePath}/oauth2/consent` && request.method === 'POST') {
+            // Let the provider decide; then record an accepted connection in the business's log.
+            const body = (await request
+              .clone()
+              .json()
+              .catch(() => null)) as { accept?: unknown } | null
+            const response = await instance.handler(request)
+            if (response.ok && body?.accept === true) {
+              const session = await instance.api.getSession({ headers: request.headers })
+              if (session) await auditLatestConsent(db, session.user.id)
+            }
+            return response
+          }
+          return await instance.handler(request)
+        })
       } finally {
         const done = db.dispose()
         if (ctx) ctx.waitUntil(done)

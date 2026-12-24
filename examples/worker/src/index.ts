@@ -204,22 +204,30 @@ export default {
   // clients that registered but were never used.
   async scheduled(_controller, env, ctx) {
     const client = db(env)
+    // run(): the sweeps' transactions share the client's connection.
     ctx.waitUntil(
-      Promise.all([
-        redeliverEvents({ db: client, queue: env.TALA_EVENTS }),
-        cleanupOAuthClients(client),
-        // Asks the providers first, and closes their payment pages.
-        sweepCheckouts(client, { payments: payments(env), encryptionKey: env.TALA_ENCRYPTION_KEY }),
-        // Cancels online orders nobody paid for in time, putting their stock back.
-        sweepOnlineOrders(client, {
-          payments: payments(env),
-          encryptionKey: env.TALA_ENCRYPTION_KEY,
-        }),
-        // Scheduled price changes whose time has come.
-        sweepPriceChanges(client),
-        // Retries tax documents, and works through contingencies once Hacienda answers.
-        sweepFiscal(client, { fiscal: fiscal(env), encryptionKey: env.TALA_ENCRYPTION_KEY }),
-      ]).finally(() => client.dispose()),
+      client
+        .run(() =>
+          Promise.all([
+            redeliverEvents({ db: client, queue: env.TALA_EVENTS }),
+            cleanupOAuthClients(client),
+            // Asks the providers first, and closes their payment pages.
+            sweepCheckouts(client, {
+              payments: payments(env),
+              encryptionKey: env.TALA_ENCRYPTION_KEY,
+            }),
+            // Cancels online orders nobody paid for in time, putting their stock back.
+            sweepOnlineOrders(client, {
+              payments: payments(env),
+              encryptionKey: env.TALA_ENCRYPTION_KEY,
+            }),
+            // Scheduled price changes whose time has come.
+            sweepPriceChanges(client),
+            // Retries tax documents, and works through contingencies once Hacienda answers.
+            sweepFiscal(client, { fiscal: fiscal(env), encryptionKey: env.TALA_ENCRYPTION_KEY }),
+          ]),
+        )
+        .finally(() => client.dispose()),
     )
   },
 } satisfies ExportedHandler<AppEnv, EventMessage>
