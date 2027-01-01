@@ -657,6 +657,8 @@ async function record(
   tenantId: string,
   row: DocumentRow,
   t: Transmission,
+  /** What a person does about a rejection, for its review item. */
+  steps?: string,
 ) {
   const attempts = row.attempts + 1
   const orderId = isInvoiceKind(adapter, row.kind) ? row.orderId : null
@@ -693,7 +695,7 @@ async function record(
     })
     if (count === 0) return null
     await reviewOnce(tx, tenantId, row.id, {
-      message: `Tax document ${row.number ?? row.externalId} was rejected: ${t.message}`,
+      message: `Tax document ${row.number ?? row.externalId} was rejected: ${t.message}${steps ? `. ${steps}` : ''}`,
       reason: 'rejected',
       orderId: row.orderId,
       documentId: row.id,
@@ -1356,7 +1358,15 @@ async function invalidateReplaced(
   note: string | null,
 ) {
   try {
-    await invalidateRow(ctx, original, { reason: 'error', replacement, note }, { automatic: true })
+    await invalidateRow(
+      ctx,
+      original,
+      { reason: 'error', replacement, note },
+      {
+        automatic: true,
+        why: `Document replaced by ${replacement.number ?? replacement.externalId}`,
+      },
+    )
   } catch (error) {
     if (error instanceof InvalidationTaken) {
       // A refund's worker invalidates the original, or did. If it fails, the sweep goes on.
@@ -1489,12 +1499,15 @@ interface InvalidationOptions {
   lease?: Date
   /** Tala asks, not a person: don't when an invalidation waits to be sent by hand. */
   automatic?: boolean
+  /** Starts the review item about an unclear answer, e.g. "Order refunded in full". */
+  why?: string
 }
 
 /**
  * Hold a document before the authority is asked to invalidate it: by a refund, a reissue or a
- * person, one at a time, so it's never asked twice for the same document. Returns the lease, and
- * what was there before it. Throws `InvalidationTaken` when there's nothing to ask.
+ * person, one at a time. It can still be asked again after a refusal: e.g. a reissue names a
+ * replacement that a refund invalidates at that moment. Returns the lease, and what was there
+ * before it. Throws `InvalidationTaken` when there's nothing to ask.
  */
 async function holdDocument(
   ctx: FiscalContext,
@@ -1542,6 +1555,19 @@ const invalidationSteps = (name: string) =>
     `If it's already invalidated, set Sending to by hand, invalidate ${name} from its order, record the authority's stamp, then set Sending back.`,
   ].join(' ')
 
+/** The authority says that a document is invalidated already, and that doesn't prove it's `doc`. */
+const unclearText = (
+  doc: Pick<DocumentRow, 'number' | 'externalId'>,
+  replacement: Pick<DocumentRow, 'number' | 'externalId'> | null,
+  answer: string,
+) => {
+  const name = doc.number ?? doc.externalId
+  const which = replacement
+    ? `and that can be ${name} or ${replacement.number ?? replacement.externalId}`
+    : `but not clearly that it's ${name}`
+  return `Tala can't confirm that ${name} is invalidated. The tax authority says that a document is invalidated already, ${which}: ${answer}. ${invalidationSteps(name)}`
+}
+
 type InvalidateRequest = Omit<InvalidationRequest, 'at' | 'replacement'> & {
   replacement: DocumentRow | null
 }
@@ -1572,7 +1598,7 @@ async function invalidateRow(
       if (error instanceof HttpError) throw error
       throw new HttpError(422, 'fiscal_error', message(error))
     }
-    return await recordInvalidation(ctx, adapter, row, request, at, result)
+    return await recordInvalidation(ctx, adapter, row, request, at, result, options.why)
   } finally {
     // The caller clears its own lease. A changed value isn't ours: there's more to do.
     if (!options.lease) {
@@ -1596,6 +1622,7 @@ async function recordInvalidation(
   request: InvalidateRequest,
   at: Date,
   result: Awaited<ReturnType<FiscalAdapter['invalidate']>>,
+  why?: string,
 ) {
   const t = result.transmission
   if (t.status === 'UNREACHABLE') {
@@ -1649,6 +1676,22 @@ async function recordInvalidation(
       },
     })
     if (accepted) await originalInvalidated(tx, adapter, row, ctx.actor)
+    // Whoever asked, and also when nobody reads the answer: a person looks the document up.
+    if (already === 'unclear' && t.status === 'REJECTED' && original?.status === 'ACCEPTED') {
+      const text = unclearText(row, request.replacement, t.message)
+      await reviewOnce(
+        tx,
+        ctx.tenantId,
+        row.id,
+        {
+          message: why ? `${why}, but ${text}` : text,
+          reason: INVALIDATION_REJECTED,
+          orderId: row.orderId,
+          documentId: row.id,
+        },
+        { perReason: true },
+      )
+    }
     await audit(tx, ctx.tenantId, {
       actor: ctx.actor,
       action: 'fiscal_document.invalidated',
@@ -2149,7 +2192,7 @@ async function invalidateOnce(
       ),
     }
   }
-  const refusal = async (event: { id: string; lastError: string | null; meta: unknown }) => {
+  const refusal = async (event: { id: string; lastError: string | null }) => {
     const now = await ctx.db.fiscalDocument.findUnique({
       where: { id: doc.id },
       select: { status: true },
@@ -2161,17 +2204,12 @@ async function invalidateOnce(
       where: { kind: 'FISCAL', subjectType: 'fiscal_document', subjectId: event.id },
     })
     if (reviewed > 0) return
-    const unclear =
-      replacement &&
-      (event.meta as { alreadyInvalidated?: string } | null)?.alreadyInvalidated === 'unclear'
-    const reason = event.lastError ?? 'no reason given'
+    // (An unclear answer has its item already, from when it was recorded.)
     await reviewRefund(
       ctx.db,
       doc,
       INVALIDATION_REJECTED,
-      unclear
-        ? `${why}, but Tala can't confirm that ${name} is invalidated. The tax authority says that a document is invalidated already, and that can be ${name} or ${replacement.number ?? replacement.externalId}: ${reason}. ${invalidationSteps(name)}`
-        : `${why}, but the tax authority refused to invalidate ${name}: ${reason}. ${invalidationSteps(name)}`,
+      `${why}, but the tax authority refused to invalidate ${name}: ${event.lastError ?? 'no reason given'}. ${invalidationSteps(name)}`,
     )
   }
 
@@ -2182,7 +2220,7 @@ async function invalidateOnce(
     return true
   }
   try {
-    await invalidateRow(ctx, doc, request, { lease, automatic: true })
+    await invalidateRow(ctx, doc, request, { lease, automatic: true, why })
   } catch (error) {
     if (!(error instanceof HttpError)) throw error
     if (error.code === 'fiscal_unavailable') return false
@@ -2546,7 +2584,16 @@ export async function recordResult(
             },
           })
         ).count > 0
-      : await record(tx, adapter, ctx.tenantId, row, answer)
+      : await record(
+          tx,
+          adapter,
+          ctx.tenantId,
+          row,
+          answer,
+          related && !isSaleKind(adapter, row.kind)
+            ? invalidationSteps(related.number ?? related.externalId)
+            : undefined,
+        )
     if (!written) {
       throw new HttpError(
         409,

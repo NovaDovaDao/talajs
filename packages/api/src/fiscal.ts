@@ -314,9 +314,9 @@ export type Transmission =
       response: unknown
       /**
        * For an invalidation that the authority refuses because a document is invalidated already,
-       * e.g. by an earlier request whose answer was lost. `this`: the answer can only be about the
-       * document to invalidate, so Tala records it as invalidated. `unclear`: it can also be about
-       * the replacement, so a person looks it up.
+       * e.g. by an earlier request whose answer was lost. `this`: the answer proves it for the
+       * document to invalidate, so Tala records it as invalidated. `unclear`: it says so, but it
+       * can be about another document or contradicts itself, so a person looks it up.
        */
       alreadyInvalidated?: 'this' | 'unclear'
     }

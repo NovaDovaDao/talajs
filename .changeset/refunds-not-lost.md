@@ -2,17 +2,19 @@
 "@talajs/api": patch
 "@talajs/dte-sv": patch
 ---
-Tax documents now always follow a refund.
+Tax documents now follow every refund.
 
-- **A refund made before the tax authority accepted the invoice** is no longer forgotten. Once the invoice is accepted, the next `sweepFiscal` invalidates it (full refund) or issues its credit note (partial refund).
-- **If the authority doesn't answer during a full refund,** `sweepFiscal` tries the invalidation again every 10 minutes. If the authority refuses it, a review item says why.
-- **After a partial refund, a rejected invoice can be sent again and an accepted one reissued.** The document shows the full sale; before, it stopped with "Payments don't add up to the total". An invoice that already has a credit note for a refund can't be reissued until you invalidate that note.
-- **A refund never gets two credit notes,** even when two workers process it at the same moment.
-- **The authority is asked one time to invalidate a document,** also when a refund, a reissue and a person do it at the same moment. If Tala is already at it, **Invalidate** answers that you must wait two minutes.
-- **An invalidation whose answer was lost** is found again. When the authority says that the document is already invalidated, Tala marks it as invalidated, without a stamp. If the answer can also be about the replacement, a review item says what to do. Adapters report this with the new optional `alreadyInvalidated` of a rejected `Transmission`; `@talajs/dte-sv` does.
-- **Partial refunds that need a person** get one review item each. It closes when the rest of the sale is refunded and the document is invalidated.
-- **Production sales refunded while the account is in test** are corrected by the next sweep after you change back to production, and their review items close.
+- **A refund made before the tax authority accepted the invoice** is no longer forgotten. Once the invoice is accepted, Tala invalidates it (full refund) or issues its credit note (partial refund).
+- **If the authority doesn't answer during a full refund,** Tala tries again about every 10 minutes. If the authority refuses, a review item gives the reason and the next step.
+- **After a partial refund, you can send a rejected invoice again or reissue an accepted one.** The document shows the full sale. Before, it stopped with "Payments don't add up to the total". If the invoice already has a credit note for a refund, invalidate that note first.
+- **A refund never gets two credit notes.**
+- **Two people, or a person and Tala, don't invalidate the same document at the same time.** If Tala is already working on it, **Invalidate** asks you to wait two minutes.
+- **If you reissue an invoice while its sale is refunded in full,** the reissue can show an error that tells you to look up the original. This happens when the authority refuses the first request because the new invoice was just invalidated. Tala asks again by itself a few minutes later, and both invoices end up invalidated. Any review item about it closes then.
+- **If the authority's answer to an invalidation was lost,** Tala asks again. When the authority clearly answers that this document is already invalidated, Tala marks it as invalidated, without a stamp. When the answer isn't clear, Tala leaves the document as valid, and a review item tells you how to check it.
+- **A partial refund that needs a person** gets its own review item. It closes when the rest of the sale is refunded and the document is invalidated.
+- **If you refund a production sale while your account is in test,** Tala corrects its document after you change back to production, and closes the review item.
 
-**Refunds that an earlier version lost stay lost.** This version can't find them. Look for orders that are refunded in full and whose tax document is still accepted, and choose **Invalidate** on each of these orders.
+**After you upgrade, check two things:**
 
-Keep `sweepFiscal` in your Cron Trigger: it does the work that couldn't be done right after the refund.
+- **Refunds that an earlier version missed.** Tala can't find them. Look for orders that are refunded in full and whose tax document is still accepted, and choose **Invalidate** on each one.
+- **Old review items.** Items from before the upgrade can stay open, even when their document is already invalidated. Check the document, then close the item yourself.

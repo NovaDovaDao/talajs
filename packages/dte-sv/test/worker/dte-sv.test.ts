@@ -20,8 +20,17 @@ let down = false
 const hacienda = mockHacienda({ password: 'api-pw', down: () => down })
 /** Hacienda gets the next invalidation and does it, but its answer never arrives. */
 let loseAnswer = false
+/** Hacienda does nothing with an invalidation, and refuses it with these words. */
+let refuseWith: null | Record<string, unknown> = null
 const adapter = dteSv({
   fetch: async (input, init) => {
+    if (refuseWith && String(input).endsWith('/fesv/anulardte')) {
+      const jws = JSON.parse(String(init?.body)).documento as string
+      const event = JSON.parse(
+        atob((jws.split('.')[1] ?? '').replace(/-/g, '+').replace(/_/g, '/')),
+      )
+      return Response.json(refusal(event.identificacion.codigoGeneracion, refuseWith))
+    }
     const res = await hacienda.fetch(input, init)
     if (loseAnswer && String(input).endsWith('/fesv/anulardte')) {
       loseAnswer = false
@@ -29,6 +38,16 @@ const adapter = dteSv({
     }
     return res
   },
+})
+const refusal = (codigoGeneracion: string, fields: Record<string, unknown>) => ({
+  version: 2,
+  estado: 'RECHAZADO',
+  codigoGeneracion,
+  selloRecibido: null,
+  codigoMsg: '015',
+  descripcionMsg: 'DOCUMENTO SE ENCUENTRA INVALIDADO',
+  observaciones: [],
+  ...fields,
 })
 const db = (e: Cloudflare.Env) => createDb({ url: e.HYPERDRIVE.connectionString, driver: 'pg' })
 const app = createTalaApp<Cloudflare.Env>({
@@ -337,6 +356,72 @@ describe('an invalidation whose answer was lost', () => {
     expect(recorded.body).toMatchObject({ status: 'ACCEPTED', stamp: null })
     expect((await get(c, order.fiscal.id)).status).toBe('VOIDED')
     expect(await openItems(c)).toEqual([])
+  })
+})
+
+type Sale = Awaited<ReturnType<typeof sale>>
+
+describe('a refusal that does not prove that the document is invalidated', () => {
+  // `test/unit/already-invalidated.test.ts` has every form.
+  const other = {
+    descripcionMsg: `[documento.codigoGeneracion] ${crypto.randomUUID()} DOCUMENTO SE ENCUENTRA INVALIDADO`,
+  }
+  const state = async (c: Awaited<ReturnType<typeof cafe>>, id: string) => ({
+    status: (await call('GET', `${c.base}/fiscal-documents/${id}`)).body.status,
+    items: (await call('GET', `${c.base}/review-items?status=OPEN`)).body.data.map(
+      (i: { details: { reason: string; message: string } }) => i.details,
+    ),
+  })
+  const toLookUp = (reason: string, number: string) => [
+    expect.objectContaining({
+      reason,
+      message: expect.stringContaining(`Look up ${number} at the tax authority`),
+    }),
+  ]
+
+  it('R12 a refund, a reissue and a person: the document stays valid, with a review item', async () => {
+    const refund = async (c: Awaited<ReturnType<typeof cafe>>, order: Sale) => {
+      await call('POST', `${c.base}/orders/${order.id}/refunds`, {
+        paymentId: order.payments[0].id,
+        amountMinor: order.payments[0].amountMinor,
+        reason: 'x',
+      })
+      await processEvents(order.id)
+    }
+    const ask = (action: string) => async (c: Awaited<ReturnType<typeof cafe>>, order: Sale) => {
+      const res = await call('POST', `${c.base}/fiscal-documents/${order.fiscal.id}/${action}`, {})
+      expect(res.status).toBe(422)
+      expect(res.body.error.message).toContain('Look up')
+    }
+    for (const act of [refund, ask('reissue'), ask('invalidate')]) {
+      const c = await cafe()
+      const order = await sale(c)
+      await processEvents(order.id)
+      refuseWith = other
+      await act(c, order)
+      await call('POST', `${c.base}/fiscal/sweep`)
+      refuseWith = null
+      const { status, items } = await state(c, order.fiscal.id)
+      expect(status).toBe('ACCEPTED')
+      expect(items).toEqual(toLookUp('invalidation_rejected', order.fiscal.number))
+      expect(items[0].message).toContain("Tala can't confirm")
+    }
+  })
+
+  it('R12 pasted by a person: the document stays valid, with a review item', async () => {
+    const c = await cafe()
+    const order = await sale(c)
+    await processEvents(order.id)
+    await call('PUT', `${c.base}/fiscal`, { issuer, responsible, transmission: 'manual' })
+    await call('POST', `${c.base}/fiscal-documents/${order.fiscal.id}/invalidate`, {})
+    const [event] = (await call('GET', `${c.base}/fiscal-documents?kind=sv:invalidation`)).body.data
+    const recorded = await call('POST', `${c.base}/fiscal-documents/${event.id}/result`, {
+      response: refusal(event.externalId, other),
+    })
+    expect(recorded.body.status).toBe('REJECTED')
+    const { status, items } = await state(c, order.fiscal.id)
+    expect(status).toBe('ACCEPTED')
+    expect(items).toEqual(toLookUp('rejected', order.fiscal.number))
   })
 })
 

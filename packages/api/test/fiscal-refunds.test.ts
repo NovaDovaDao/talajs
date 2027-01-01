@@ -38,6 +38,8 @@ const authority = {
   requests: [] as string[],
   /** What it says about a second invalidation of the same document. */
   repeated: 'this' as 'this' | 'unclear',
+  /** Refuses an invalidation that names a replacement which is invalidated. */
+  checksReplacement: false,
   batches: new Map<string, string[]>(),
   /** Runs while a note is being issued, inside its transaction. */
   onAdjust: null as null | (() => Promise<void>),
@@ -124,6 +126,19 @@ const adapter: FiscalAdapter = {
           signed: 'sig',
           response: {},
           alreadyInvalidated: authority.repeated,
+        },
+      }
+    }
+    const other = request.replacement?.externalId
+    if (authority.checksReplacement && authority.invalidated.some((i) => i.of === other)) {
+      return {
+        event: issued,
+        transmission: {
+          status: 'REJECTED',
+          message: 'The replacement is invalidated',
+          signed: 'sig',
+          response: {},
+          alreadyInvalidated: 'unclear',
         },
       }
     }
@@ -258,6 +273,7 @@ async function connected(settings: Record<string, unknown> = {}) {
     asked: 0,
     requests: [],
     repeated: 'this',
+    checksReplacement: false,
     onAdjust: null,
     onTransmit: null,
     onInvalidate: null,
@@ -546,10 +562,16 @@ describe('the tax work of a refund is never lost', () => {
         message: expect.stringContaining('Out of time'),
       }),
     ])
+    // It tells the person what to do.
+    const doc = await invoice(ctx, order)
+    const text = String((await reviews(ctx))[0]?.details.message)
+    expect(text).toContain('Order refunded in full')
+    expect(text).toContain(`Look up ${doc.number} at the tax authority`)
+    expect(text).toContain('correct the cause and invalidate it from its order')
+    expect(text).toContain('set Sending to by hand')
 
     // A manager can still try again by hand, and that closes the item.
     authority.invalidations = 'up'
-    const doc = await invoice(ctx, order)
     await ctx.api.post(`/fiscal-documents/${doc.id}/invalidate`, {})
     expect((await invoice(ctx, order)).status).toBe('VOIDED')
     expect(await reviews(ctx)).toEqual([])
@@ -934,6 +956,27 @@ describe('a full refund during a reissue', () => {
     await settled(ctx, order)
   })
 
+  it('R9 the replacement is invalidated while the reissue asks: refused, and the sweep asks again', async () => {
+    const { ctx, order, original, full } = await refunded()
+    authority.checksReplacement = true
+    authority.onInvalidate = async (of) => {
+      if (of !== original.externalId) return
+      authority.onInvalidate = null
+      await full()
+      await processEvents(order.id)
+    }
+    const reissued = await ctx.api.post(`/fiscal-documents/${original.id}/reissue`, {})
+    expect(reissued.status).toBe(422)
+    expect(reissued.body.error.message).toContain(`Look up ${original.number}`)
+    await leasesEnd(order.id)
+    await ctx.api.post('/fiscal/sweep')
+    expect((await invoices(ctx, order)).map((d) => d.status)).toEqual(['VOIDED', 'VOIDED'])
+    expect(timesInvalidated(original)).toBe(1)
+    expect(authority.requests.filter((of) => of === original.externalId)).toHaveLength(2)
+    // Nothing is left for a person.
+    expect(await reviews(ctx)).toEqual([])
+  })
+
   it('R9 the refund gets no answer: the sweep invalidates the replaced original', async () => {
     const { ctx, order, original, full } = await refunded()
     await full()
@@ -1108,7 +1151,7 @@ describe('a worker that is killed while it asks for an invalidation', () => {
     ])
   })
 
-  it('R10 during a reissue, and the answer is not clear: the review item says what to do', async () => {
+  it('R12 during a reissue, and the answer is not clear: the review item says what to do', async () => {
     const ctx = await connected()
     const order = await sale(ctx)
     await processEvents(order.id)
@@ -1311,6 +1354,29 @@ describe('review items that are not true any more', () => {
     authority.invalidations = 'up'
     await ctx.api.post('/fiscal/sweep')
     expect((await invoice(ctx, order)).status).toBe('VOIDED')
+    expect(await reviews(ctx)).toEqual([])
+  })
+
+  it('R11 the rest is refunded after a reissue: the item on the original is closed too', async () => {
+    const ctx = await connected()
+    const order = await sale(ctx)
+    await processEvents(order.id)
+    authority.notes = false
+    await refund(ctx, order, 200)
+    await processEvents(order.id)
+    const original = await invoice(ctx, order)
+    const reissued = await ctx.api.post(`/fiscal-documents/${original.id}/reissue`, {})
+    expect(reissued.status).toBe(200)
+    await ctx.api.post('/fiscal/sweep')
+    // A refund of the sale is still not reported, on either invoice.
+    const open = (await reviews(ctx)).map((r) => [r.details.reason, r.details.documentId])
+    expect(open).toHaveLength(2)
+    expect(open).toContainEqual(['partial_refund', original.id])
+    expect(open).toContainEqual(['partial_refund', reissued.body.id])
+
+    await refund(ctx, order, 500)
+    await processEvents(order.id)
+    expect((await invoices(ctx, order)).map((d) => d.status)).toEqual(['VOIDED', 'VOIDED'])
     expect(await reviews(ctx)).toEqual([])
   })
 

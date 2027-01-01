@@ -1,61 +1,193 @@
+import type { StoredDocument } from '@talajs/api'
 import { describe, expect, it } from 'vitest'
+import { dteSv } from '../../src/adapter.js'
 import { alreadyInvalidated, reception } from '../../src/client.js'
 
 // Hacienda refuses to invalidate a document that is invalidated already, e.g. by a request whose
-// answer was lost: code 15, "[campo] DOCUMENTO SE ENCUENTRA INVALIDADO".
+// answer was lost: code 15, "[campo] DOCUMENTO SE ENCUENTRA INVALIDADO". Taking any other answer for
+// that hides a valid document, so every other form must be left to a person.
 
 const CODE = 'CF89B21E-4268-4711-832D-8A54866B1763'
-const event = (replacement: string | null = null) => ({
+const REPLACEMENT = '0B7C7F0E-93C5-4D0B-8C0A-6C7B0E0B1F11'
+const OTHER = '5E2D0C52-1B36-4E0F-9D52-0A4D5B6F7C88'
+const TEXT = 'DOCUMENTO SE ENCUENTRA INVALIDADO'
+const OWN = `[documento.codigoGeneracion] ${TEXT}`
+const LATE = 'FECHA FUERA DE PLAZO PERMITIDO'
+
+const event = (replacement: string | null) => ({
   identificacion: { codigoGeneracion: CODE },
   documento: { codigoGeneracionR: replacement },
 })
-const refusal = (fields: Record<string, unknown> = {}) =>
-  reception({
-    estado: 'RECHAZADO',
-    codigoGeneracion: CODE,
-    selloRecibido: null,
-    codigoMsg: '015',
-    descripcionMsg: 'DOCUMENTO SE ENCUENTRA INVALIDADO',
-    observaciones: [],
-    ...fields,
-  })
+type Verdict = 'this' | 'unclear' | null
+/** What differs from the manual's answer; without a replacement; with one. */
+type Row = [name: string, fields: Record<string, unknown>, alone: Verdict, replaced: Verdict]
+
+const proof: Row[] = [
+  ["the manual's text", {}, 'this', 'unclear'],
+  ['code 15 without the zero', { codigoMsg: '15' }, 'this', 'unclear'],
+  ['no observations', { observaciones: null }, 'this', 'unclear'],
+  ['names the document', { descripcionMsg: OWN }, 'this', 'this'],
+  ['names it without brackets', { descripcionMsg: OWN.replace(/[[\]]/g, '') }, 'this', 'this'],
+  ['names its stamp', { descripcionMsg: `[selloRecibido] ${TEXT}` }, 'this', 'this'],
+  ['names it in an observation', { observaciones: [OWN] }, 'this', 'this'],
+]
+
+const attacks: Row[] = [
+  ['about another event', { codigoGeneracion: OTHER, descripcionMsg: OWN }, 'unclear', 'unclear'],
+  ['no event code', { codigoGeneracion: null, descripcionMsg: OWN }, 'unclear', 'unclear'],
+  [
+    'no event code, another document in the text',
+    { codigoGeneracion: null, descripcionMsg: `[documento.codigoGeneracion] ${OTHER} ${TEXT}` },
+    'unclear',
+    'unclear',
+  ],
+  [
+    'another document in the text',
+    { descripcionMsg: `[documento.codigoGeneracion] ${OTHER} ${TEXT}` },
+    'unclear',
+    'unclear',
+  ],
+  ['another document after the text', { descripcionMsg: `${OWN}: ${OTHER}` }, 'unclear', 'unclear'],
+  [
+    'another document in an observation, code 96',
+    { codigoMsg: '096', descripcionMsg: 'NO CUMPLE', observaciones: [`${OWN}: ${OTHER}`] },
+    'unclear',
+    'unclear',
+  ],
+  [
+    'another document in an observation, code 15',
+    { descripcionMsg: OWN, observaciones: [OTHER] },
+    'unclear',
+    'unclear',
+  ],
+  [
+    'the code of the replacement',
+    { descripcionMsg: `[codigoGeneracion] ${REPLACEMENT} ${TEXT}` },
+    'unclear',
+    'unclear',
+  ],
+  [
+    'names codigoGeneracionR',
+    { descripcionMsg: `[documento.codigoGeneracionR] ${TEXT}` },
+    'unclear',
+    'unclear',
+  ],
+  [
+    'names codigoGeneracionR in lower case',
+    { descripcionMsg: `[documento.codigogeneracionr] ${TEXT}` },
+    'unclear',
+    'unclear',
+  ],
+  [
+    'names the document and codigoGeneracionR',
+    { descripcionMsg: OWN, observaciones: [`[documento.codigoGeneracionR] ${TEXT}`] },
+    'unclear',
+    'unclear',
+  ],
+  [
+    "names the event's own code",
+    { descripcionMsg: `[identificacion.codigoGeneracion] ${TEXT}` },
+    'unclear',
+    'unclear',
+  ],
+  ['code 15, another reason', { descripcionMsg: LATE }, 'unclear', 'unclear'],
+  ['code 15, another reason too', { descripcionMsg: `${OWN}. ${LATE}` }, 'unclear', 'unclear'],
+  [
+    'code 15, another reason in an observation',
+    { descripcionMsg: OWN, observaciones: [LATE] },
+    'unclear',
+    'unclear',
+  ],
+  ['code 15, no text', { descripcionMsg: null }, 'unclear', 'unclear'],
+  [
+    'code 15, it is NOT',
+    { descripcionMsg: `DOCUMENTO NO ${TEXT.slice(10)}` },
+    'unclear',
+    'unclear',
+  ],
+  [
+    'only code 15',
+    { estado: undefined, codigoGeneracion: undefined, descripcionMsg: undefined },
+    'unclear',
+    'unclear',
+  ],
+  ['the text with another code', { codigoMsg: '018', descripcionMsg: OWN }, 'unclear', 'unclear'],
+  ['the text without a code', { codigoMsg: null, descripcionMsg: OWN }, 'unclear', 'unclear'],
+  ['no estado', { estado: undefined, descripcionMsg: OWN }, 'unclear', 'unclear'],
+  [
+    'processed, without a stamp',
+    { estado: 'PROCESADO', descripcionMsg: OWN },
+    'unclear',
+    'unclear',
+  ],
+  ['refused, with a stamp', { selloRecibido: 'S', descripcionMsg: OWN }, 'unclear', 'unclear'],
+  [
+    'observations that are not text',
+    { descripcionMsg: OWN, observaciones: [{ documento: OTHER }] },
+    'unclear',
+    'unclear',
+  ],
+  [
+    'observations that are not a list',
+    { descripcionMsg: OWN, observaciones: OTHER },
+    'unclear',
+    'unclear',
+  ],
+  ['a text that is not text', { descripcionMsg: { documento: OTHER } }, 'unclear', 'unclear'],
+  ['code 18, late', { codigoMsg: '018', descripcionMsg: LATE }, null, null],
+  [
+    "code 14, it doesn't exist",
+    { codigoMsg: '014', descripcionMsg: 'NO EXISTE UN REGISTRO CON ESTE DATO' },
+    null,
+    null,
+  ],
+  [
+    'another code, it is NOT',
+    { codigoMsg: '099', descripcionMsg: `DOCUMENTO NO ${TEXT.slice(10)}` },
+    null,
+    null,
+  ],
+  ['no code, no text', { codigoMsg: null, descripcionMsg: null }, null, null],
+  ['accepted', { estado: 'PROCESADO', selloRecibido: 'S' }, null, null],
+]
+
+const answer = (fields: Record<string, unknown>) => ({
+  version: 2,
+  estado: 'RECHAZADO',
+  codigoGeneracion: CODE,
+  selloRecibido: null,
+  codigoMsg: '015',
+  descripcionMsg: TEXT,
+  observaciones: [],
+  ...fields,
+})
+
+/** The same answer, pasted by a person; null when it's refused or says something else. */
+const pasted = (fields: Record<string, unknown>, replacement: string | null): Verdict => {
+  const stored = {
+    kind: 'sv:invalidation',
+    externalId: CODE,
+    signed: 'sig',
+    document: event(replacement),
+  } as unknown as StoredDocument
+  const t = dteSv().parseResponse?.(answer(fields), stored)
+  return t?.status === 'REJECTED' ? (t.alreadyInvalidated ?? null) : null
+}
 
 describe('a refused invalidation', () => {
-  it('without a replacement, it can only be about the document', () => {
-    expect(alreadyInvalidated(refusal(), event())).toBe('this')
-    expect(alreadyInvalidated(refusal({ codigoMsg: '15' }), event())).toBe('this')
-    expect(alreadyInvalidated(refusal({ codigoGeneracion: null }), event())).toBe('this')
-    const inObservations = refusal({
-      codigoMsg: '096',
-      descripcionMsg: 'DOCUMENTO NO CUMPLE CON NORMATIVA DE CUMPLIMIENTO',
-      observaciones: ['[documento.codigoGeneracion] DOCUMENTO SE ENCUENTRA INVALIDADO'],
-    })
-    expect(alreadyInvalidated(inObservations, event())).toBe('this')
-  })
-
-  it('with a replacement, only when it names a field of the document', () => {
-    const replaced = event(crypto.randomUUID())
-    const naming = (field: string) =>
-      refusal({ descripcionMsg: `[${field}] DOCUMENTO SE ENCUENTRA INVALIDADO` })
-    expect(alreadyInvalidated(refusal(), replaced)).toBe('unclear')
-    expect(alreadyInvalidated(naming('documento.codigoGeneracion'), replaced)).toBe('this')
-    expect(alreadyInvalidated(naming('documento.codigoGeneracionR'), replaced)).toBe('unclear')
-  })
-
-  it('an answer about another event proves nothing', () => {
-    const other = refusal({ codigoGeneracion: crypto.randomUUID().toUpperCase() })
-    expect(alreadyInvalidated(other, event())).toBe('unclear')
-  })
-
-  it('other reasons, and accepted ones, are not this', () => {
-    const late = refusal({ codigoMsg: '018', descripcionMsg: 'FECHA FUERA DE PLAZO PERMITIDO' })
-    expect(alreadyInvalidated(late, event())).toBeNull()
-    const unknown = refusal({
-      codigoMsg: '014',
-      descripcionMsg: 'NO EXISTE UN REGISTRO CON ESTE DATO',
-    })
-    expect(alreadyInvalidated(unknown, event())).toBeNull()
-    const accepted = refusal({ estado: 'PROCESADO', selloRecibido: 'S' })
-    expect(alreadyInvalidated(accepted, event())).toBeNull()
+  it.each([...proof, ...attacks])('%s', (_name, fields, alone, replaced) => {
+    for (const [replacement, expected] of [
+      [null, alone],
+      [REPLACEMENT, replaced],
+    ] as const) {
+      expect(alreadyInvalidated(reception(answer(fields)), event(replacement))).toBe(expected)
+      // Refused when it's pasted: about another event, or no answer from Hacienda.
+      const about = answer(fields)
+      if (about.estado && about.codigoGeneracion !== OTHER) {
+        expect(pasted(fields, replacement)).toBe(expected)
+      } else if (about.codigoGeneracion === OTHER) {
+        expect(() => pasted(fields, replacement)).toThrow('another document')
+      }
+    }
   })
 })
