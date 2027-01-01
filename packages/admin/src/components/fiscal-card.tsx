@@ -215,7 +215,7 @@ export function FiscalCard({ order }: { order: Order }) {
   )
 }
 
-/** For a document that was replaced but is still valid: the order's card acts on the replacement. */
+/** For a replaced document without a confirmed invalidation: the order's card acts on the replacement. */
 function InvalidateOriginal({ doc }: { doc: FiscalDocument }) {
   const invalidate = useAction(
     (note: string, { api, tenant }) =>
@@ -231,7 +231,7 @@ function InvalidateOriginal({ doc }: { doc: FiscalDocument }) {
         </Button>
       }
       title={`Invalidate ${name}?`}
-      description="It was replaced, but it's still valid at the tax authority. The replacement stays valid. This can't be reversed."
+      description="It was replaced, but Tala has no confirmation that it was invalidated. The replacement stays as it is. This can't be reversed."
       confirmLabel="Invalidate"
       destructive
       reason="Why"
