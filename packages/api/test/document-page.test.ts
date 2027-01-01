@@ -3,6 +3,8 @@ import { uuidv7 } from '@talajs/contracts'
 import type { TalaDb } from '@talajs/db'
 import { Hono } from 'hono'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { checkoutContext } from '../src/domain/checkout.js'
+import { getOrder } from '../src/domain/orders.js'
 import type { FiscalAccountContext, FiscalAdapter, StoredDocument } from '../src/index.js'
 import { cafe } from './fixtures.js'
 import { call, createTestApp, type TestApp, testDb } from './helpers.js'
@@ -992,6 +994,22 @@ describe('the page protects personal data', () => {
     tokens.push(tokenOf(replaced))
     expect(Object.keys(replaced)).not.toContain('documentToken')
     expect(JSON.stringify({ ...replaced, documentPage: null })).not.toContain(tokens[1])
+
+    // The answers drop what the contract doesn't name; the row's own field stops before that.
+    const inside = await getOrder(
+      {
+        ...checkoutContext(db, ctx.t.tenantId, {
+          payments: [],
+          encryptionKey: KEY,
+          events: [],
+          fiscal: adapter,
+        }),
+        documentBase: 'https://pos.example.test/documents',
+      },
+      order.id,
+    )
+    expect(inside).not.toHaveProperty('documentToken')
+    expect(inside.documentPage?.url).toBe(`https://pos.example.test/documents/${tokens[1]}`)
 
     const list = await ctx.api.get('/orders')
     expect(list.body.data[0].id).toBe(order.id)
