@@ -5,7 +5,7 @@ Build on BAD-63. Write the test of each scenario before its code. Test titles st
 
 ## 1. Base
 
-- [ ] 1.1 Compare the names in design, "Risks", with the merged code of BAD-63: `authorityFor`, `stored`,
+- [x] 1.1 Compare the names in design, "Risks", with the merged code of BAD-63: `authorityFor`, `stored`,
   `accountContext`, `CLOSED`, and the last migration number.
 
 ## 2. Database and contracts

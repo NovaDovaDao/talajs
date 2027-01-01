@@ -1,6 +1,7 @@
 # Design: a page where customers download their tax document
 
-Line numbers are those of `feat/BAD-63-tala` at commit `699fc81`. This change builds on that branch.
+Line numbers are those of `main` at commit `71b718d`, the merge of BAD-63. The names that this plan takes
+from BAD-63 were compared with that commit: see Risks.
 
 ## Context
 
@@ -85,7 +86,7 @@ Nullable, unique.
 - **Stored as text, not as a hash:** the register and the admin must show the code again. A hash protects
   little here, because a person who can read this column can also read the documents.
 
-`issueForOrder` (`domain/fiscal.ts:512`) sets the token after it creates the document, in the same
+`issueForOrder` (`domain/fiscal.ts:514`) sets the token after it creates the document, in the same
 transaction, where `document_token` is null. It makes no network call, so the sale path does not change.
 For an offline sale the savepoint in `sync.ts` also covers it.
 
@@ -254,7 +255,8 @@ total of the sale, was rejected: N 11 wants easy access, and the amount is on th
   transmisión", with the words of the PDF. The email and the admin card get them too. An adapter must not
   put customer data in these lines; the interface says so.
 - **The stamp:** at the time of the sale it is not there, because Tala sends the document in the
-  background. The receipt says "Pendiente" and the page shows the stamp. See Open questions.
+  background. The receipt says "Pendiente" and the page shows the stamp later. The owner decided this: see
+  Decisions of the owner.
 
 ### 9. Data and release
 
@@ -361,16 +363,18 @@ The VM needs the network only to install. It needs no secret.
 - **A host that changes breaks printed receipts.** The README says so.
 - **Each file request makes the PDF again,** also for the JSON. This is the same work as for an email. The
   limit controls it.
-- **BAD-63 can change before its merge.** If `authorityFor`, `stored`, `CLOSED` or the number 0027 change,
-  change this plan first.
+- **BAD-63 could change before its merge.** It is merged now (`71b718d`). `authorityFor` and `stored`
+  (`domain/fiscal-environment.ts`), `accountContext` (`domain/fiscal.ts`, private), the status `CLOSED`, and
+  `0027_fiscal_environments.sql` as the last migration are as this plan says. Only the line number of
+  `issueForOrder` was different.
 
-## Open questions
+## Decisions of the owner
 
-None blocks the build.
+1. **2026-12-31, the stamp on the receipt:** "yes, it can say pendiente". N annex I rule 4 lists the stamp in
+   the data that the customer gets with the link. The receipt says "Pendiente" for the stamp at the sale, and
+   the page behind the code shows the stamp later. The register does not wait for Hacienda.
 
-1. **Owner or accountant:** N annex I rule 4 lists the stamp in the data that the customer gets with the
-   link. The receipt shows "Pendiente", and the page behind the code shows the stamp some seconds later.
-   Is this sufficient? If not, the register must wait for Hacienda, which is against a rule of this project.
+There are no open questions.
 
 ## Follow-up (not in this change)
 
