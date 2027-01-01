@@ -46,6 +46,19 @@ try {
 
 `createDb()` is cheap to call per request: the Prisma client behind it is built once per isolate (per URL and driver) and shared, and each `TalaDb` opens its own connection on its first query, closed by `dispose()`. Run a request's work inside `db.run(() => …)` so interactive transactions use that connection too; outside it, a transaction opens one of its own. This needs `nodejs_compat`, which node-postgres needs anyway. `createDb({ url, reuse: false })` builds a private client every time, as before 0.22 (much slower to start). Why: [`docs/design/worker-cpu.md`](../../docs/design/worker-cpu.md).
 
+The Prisma client is shared, but its batch loader is not: each `TalaDb` has its own, so requests at the same time never send each other's queries. This uses private parts of Prisma, so `@talajs/db` needs its exact version of `@prisma/client`. Do not override that version: `createDb()` stops with an error if the parts are absent.
+
+## Updating Prisma (Tala contributors)
+
+Give `@prisma/client`, `@prisma/adapter-pg`, `@prisma/adapter-neon` and `prisma` the same exact version (`pnpm lint` checks this). Then run these from the root of the repository. The build also runs `prisma generate`; without it, the test can't start in a new clone.
+
+```sh
+pnpm --filter '@talajs/db...' build
+pnpm --filter @talajs/db exec vitest run src/batch-loader.test.ts
+```
+
+The test needs no database, and it fails if Prisma no longer uses the private parts in the same way.
+
 ## Changing the schema (Tala contributors)
 
 1. Edit `prisma/schema.prisma`.
