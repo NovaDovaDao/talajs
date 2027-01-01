@@ -40,6 +40,7 @@ import { FormDialog } from '@/components/form-dialog'
 import { DownloadButton, RecordResultDialog, useDownload } from '@/components/manual-send'
 import { PageBody, PageHeader } from '@/components/page'
 import { EmptyState, ErrorState, Loading, LoadMore } from '@/components/states'
+import { canChange, exportsText, savedText, showsTest, switchText } from '@/lib/fiscal-environment'
 import { when } from '@/lib/format'
 import { useAction, useAll, useList, useResource } from '@/lib/queries'
 import { useTenant } from '@/lib/session'
@@ -54,6 +55,7 @@ export const FISCAL_STATUS: Record<
   CONTINGENCY: { label: 'Contingency', variant: 'outline' },
   MANUAL: { label: 'To send', variant: 'secondary' },
   VOIDED: { label: 'Invalidated', variant: 'outline' },
+  CLOSED: { label: 'Closed', variant: 'outline' },
 }
 
 /** The account form, prefilled with the saved settings (never secrets). */
@@ -61,9 +63,11 @@ function AccountDialog({ account }: { account: FiscalAccount }) {
   const connected = account.status !== 'NOT_SET_UP'
   const initial = (): DynamicValue => ({ ...account.config, production: account.production })
   const [value, setValue] = useState<DynamicValue>(initial)
-  const save = useAction((_: void, { api, tenant }) => api.put(tenant.path('/fiscal'), value), {
-    success: 'Saved',
-  })
+  const save = useAction(
+    (_: void, { api, tenant }) => api.put<FiscalAccount>(tenant.path('/fiscal'), value),
+    { success: (after) => savedText(account, after) },
+  )
+  const closing = switchText(account, value.production)
   const missing = missingFields(account.forms.account, value, !connected)
   return (
     <FormDialog
@@ -92,6 +96,11 @@ function AccountDialog({ account }: { account: FiscalAccount }) {
       }}
     >
       <DynamicFields fields={account.forms.account} value={value} onChange={setValue} />
+      {closing && (
+        <p role="alert" className="rounded-md bg-muted p-3 text-sm" data-closing>
+          {closing}
+        </p>
+      )}
     </FormDialog>
   )
 }
@@ -236,7 +245,7 @@ function Exports({ account }: { account: FiscalAccount }) {
         <CardTitle>Exports</CardTitle>
         <CardDescription>
           For your tax returns: files to upload with the month's declaration, in the authority's
-          format. Check them against your orders report before uploading.
+          format. Check them against your orders report before uploading. {exportsText(account)}
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-wrap items-center gap-2">
@@ -260,8 +269,10 @@ function Exports({ account }: { account: FiscalAccount }) {
   )
 }
 
-function Documents({ manual }: { manual: boolean }) {
-  const [status, setStatus] = useState<'ALL' | FiscalDocument['status']>(manual ? 'MANUAL' : 'ALL')
+function Documents({ account }: { account: FiscalAccount }) {
+  const [status, setStatus] = useState<'ALL' | FiscalDocument['status']>(
+    account.transmission === 'manual' ? 'MANUAL' : 'ALL',
+  )
   const download = useDownload()
   const docs = useList<FiscalDocument>('/fiscal-documents', status === 'ALL' ? {} : { status })
   return (
@@ -280,7 +291,7 @@ function Documents({ manual }: { manual: boolean }) {
             <TabsTrigger value="REJECTED">Rejected</TabsTrigger>
           </TabsList>
         </Tabs>
-        {status === 'MANUAL' && docs.items.length > 0 && (
+        {status === 'MANUAL' && docs.items.some((d) => canChange(account, d)) && (
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" onClick={() => void download('/fiscal-documents/download')}>
               <Download /> Download all to send
@@ -323,12 +334,15 @@ function Documents({ manual }: { manual: boolean }) {
                     <TableCell className="font-mono text-xs">{d.number ?? d.externalId}</TableCell>
                     <TableCell className="text-sm">{when(d.issuedAt)}</TableCell>
                     <TableCell>
-                      <Badge variant={FISCAL_STATUS[d.status].variant}>
-                        {FISCAL_STATUS[d.status].label}
-                      </Badge>
+                      <span className="inline-flex flex-wrap gap-1">
+                        <Badge variant={FISCAL_STATUS[d.status].variant}>
+                          {FISCAL_STATUS[d.status].label}
+                        </Badge>
+                        {showsTest(account, d) && <Badge variant="outline">Test</Badge>}
+                      </span>
                     </TableCell>
                     <TableCell className="text-right">
-                      {d.status === 'MANUAL' && (
+                      {d.status === 'MANUAL' && canChange(account, d) && (
                         <span className="inline-flex gap-2">
                           <DownloadButton doc={d} />
                           <RecordResultDialog doc={d} />
@@ -353,8 +367,8 @@ function Sending({ account }: { account: FiscalAccount }) {
   const save = useAction(
     (transmission: 'automatic' | 'manual', { api, tenant }) =>
       api.put(tenant.path('/fiscal'), {
+        // Without `production`: the account keeps the environment it's in, whatever this page shows.
         ...account.config,
-        production: account.production,
         transmission,
       }),
     { success: 'Saved' },
@@ -529,7 +543,7 @@ export function TaxDocuments() {
           <>
             <Sending account={a} />
             <Settings account={a} />
-            <Documents manual={a.transmission === 'manual'} />
+            <Documents account={a} />
             <Exports account={a} />
           </>
         )}
