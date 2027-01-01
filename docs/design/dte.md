@@ -62,7 +62,8 @@ Tala already had it: a store's `pricesIncludeTax` makes prices gross, and `price
 | `order_id`, `store_id`, `terminal_id` | Null for events that aren't about one order. |
 | `kind` | `sv:01`, `sv:03`, `sv:invalidation`, `sv:contingency`. |
 | `number`, `external_id` | Control number, `codigoGeneracion`. |
-| `status` | `PENDING` → `ACCEPTED` or `REJECTED`; `CONTINGENCY` (issued, waiting for the event and batch); `VOIDED` (invalidation accepted). |
+| `status` | `PENDING` → `ACCEPTED` or `REJECTED`; `CONTINGENCY` (issued, waiting for the event and batch); `VOIDED` (invalidation accepted); `MANUAL` (signed, to send by hand); `CLOSED` (a test document that still waited at the change to production: final, never sent; see "Test and production"). |
+| `production` | The environment it was issued in. Set when the row is created, never changed, and without a default. |
 | `stamp` | `selloRecibido`. |
 | `document`, `signed` | The JSON and the JWS, the legal record. |
 | `response` | Hacienda's last answer. |
@@ -70,7 +71,7 @@ Tala already had it: a store's `pricesIncludeTax` makes prices gross, and `price
 | `issued_at`, `accepted_at`, `attempts`, `next_attempt_at`, `qr_url` | |
 | `customer_tax_profile_id` | For `03`. |
 
-**`fiscal_sequence`:** per tenant, store, point of sale and type, incremented under a row lock; never resets (numbers can't repeat in a year).
+**`fiscal_sequence`:** per tenant, environment, store, point of sale and type, incremented under a row lock; never resets (numbers can't repeat in a year). Production uses the adapter's key (`01:M001P001`), test the same key behind `@test/`.
 
 **Customers' tax details:** `customer_tax_profile` (tax ID, registration number, legal and trade names, activity, address, email, phone; `extra` JSON validated by the adapter). A customer can have several.
 
@@ -83,6 +84,16 @@ Tala already had it: a store's `pricesIncludeTax` makes prices gross, and `price
 4. **Rejected:** a `FISCAL` review item with Hacienda's reasons. A manager fixes the cause (usually a customer's tax details) and **resends**, which rebuilds the document.
 5. **Fix an accepted document** (wrong customer details): **Reissue** issues a replacement, then invalidates the original (reason `1`).
 6. **Voided order or full refund:** invalidation with reason `2`, within the deadline; the admin shows the deadline on the order. Partial refunds on a `03` need a credit note (`05`), which comes later; until then they warn.
+
+### Test and production
+
+An account is in one environment at a time. A document belongs for good to the one it was issued in (`fiscal_document.production`). **Tala sends, changes, counts and exports a document only when the two are the same.** The rule lives in one module, `packages/api/src/domain/fiscal-environment.ts`: queries select with `inEnvironment`, and a stored document reaches the adapter only through `authorityFor`, which checks it again. New code that sends or changes a document uses both.
+
+- **The change to production** closes the test documents that still wait (`PENDING`, `MANUAL`, `CONTINGENCY`): status `CLOSED`, everything else kept. Open review items of test documents are resolved. The admin says how many before, and the audit log after. The sweep does the same for accounts that changed before 0.23.
+- **The change back to test** needs `production: false` in the request, and is refused while production documents wait: they have legal deadlines.
+- **Refunds in the other environment:** a test sale refunded in production needs nothing. A production sale refunded in test makes a review item (`other_environment`), because the invalidation or credit note is still due.
+- **Numbers:** each environment has its own counters. Before 0.23 they shared one. A test counter continues from it, and the first change to production without a production document moves it to test, so production starts at 1. When a production document exists, the counter stays with production: a production number never repeats.
+- **At the same time:** each transaction that creates or changes a document locks the account row first (`FOR SHARE`), and `PUT /fiscal` takes it `FOR UPDATE`. An answer is written only on a document that still has the status it was sent with, so a late answer never reopens a closed one.
 
 **At checkout:** a **Business invoice** choice on the payment screen picks or adds a customer's tax details; without it, the sale gets a consumer invoice with no buyer details. An email, if the customer offers one, gets the PDF and JSON.
 
