@@ -67,5 +67,5 @@ Build on BAD-63. Write the test of each scenario before its code. Test titles st
   `documents.url`, and examine the log settings.
 - [x] 7.4 A changeset, **minor**, for users: run `tala-db migrate` before the deploy, the new page, the new
   receipt lines, and the note for operators with their own adapter.
-- [ ] 7.5 `pnpm build`, `pnpm format`, `pnpm check`, and
+- [x] 7.5 `pnpm build`, `pnpm format`, `pnpm check`, and
   `openspec validate customer-document-page --strict`.
