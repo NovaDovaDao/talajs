@@ -68,7 +68,7 @@ Tala already had it: a store's `pricesIncludeTax` makes prices gross, and `price
 | `document`, `signed` | The JSON and the JWS, the legal record. |
 | `response` | Hacienda's last answer. |
 | `replaces_id`, `voided_by_id` | Reissues and invalidations. |
-| `issued_at`, `accepted_at`, `attempts`, `next_attempt_at`, `qr_url` | |
+| `issued_at`, `accepted_at`, `attempts`, `next_attempt_at`, `qr_url` | `next_attempt_at` on a `PENDING` document is when to send it. On an `ACCEPTED` invoice it means that its refunds have tax work to do (step 7 below). |
 | `customer_tax_profile_id` | For `03`. |
 
 **`fiscal_sequence`:** per tenant, environment, store, point of sale and type, incremented under a row lock; never resets (numbers can't repeat in a year). Production uses the adapter's key (`01:M001P001`), test the same key behind `@test/`.
@@ -84,6 +84,7 @@ Tala already had it: a store's `pricesIncludeTax` makes prices gross, and `price
 4. **Rejected:** a `FISCAL` review item with Hacienda's reasons. A manager fixes the cause (usually a customer's tax details) and **resends**, which rebuilds the document.
 5. **Fix an accepted document** (wrong customer details): **Reissue** issues a replacement, then invalidates the original (reason `1`).
 6. **Voided order or full refund:** invalidation with reason `2`, within the deadline; the admin shows the deadline on the order. Partial refunds on a `03` need a credit note (`05`), which comes later; until then they warn.
+7. **Refunds wait for their turn.** A refund sets `next_attempt_at` on the order's invoice; so does the authority's answer about an invoice that was refunded while it waited. `settleRefunds` then invalidates the invoice (full refund) or issues one note for each partial refund, and clears it. If the authority doesn't answer, the sweep tries again 10 minutes later. If it refuses, or the document takes no notes, a review item tells a person. Locks on the order's documents keep two workers from making two notes for one refund. An invoice always shows the full sale: only refunds from before the sale completed are taken off its payments. An invoice with a live note for a refund can't be reissued until the note is invalidated.
 
 ### Test and production
 
@@ -91,7 +92,7 @@ An account is in one environment at a time. A document belongs for good to the o
 
 - **The change to production** closes the test documents that still wait (`PENDING`, `MANUAL`, `CONTINGENCY`): status `CLOSED`, everything else kept. Open review items of test documents are resolved. The admin says how many before, and the audit log after. The sweep does the same for accounts that changed before 0.23.
 - **The change back to test** needs `production: false` in the request, and is refused while production documents wait: they have legal deadlines.
-- **Refunds in the other environment:** a test sale refunded in production needs nothing. A production sale refunded in test makes a review item (`other_environment`), because the invalidation or credit note is still due.
+- **Refunds in the other environment:** a test sale refunded in production needs nothing. A production sale refunded in test makes a review item (`other_environment`), because the invalidation or credit note is still due. The change back to production makes that work due, the next sweep does it, and the item closes.
 - **A reissue interrupted by the change to test:** the replacement was accepted, and Tala has no confirmation that the original was invalidated, so the sale can count twice. The change makes one review item (`original_still_valid`) for each such original under the same lock, with a constant number of queries, and the reissue answers with its text. This includes an original whose replacement was itself replaced: the item names the newest valid document. Back in production, **Invalidate** in the order's history voids the original, and that closes the item. If Hacienda already invalidated it and only the answer was lost, do it with **Sending** set to *by hand* and record the stamp.
 - **Invalidating by hand:** a document with an accepted replacement in the same environment gets reason `1`, naming the newest one, as from a reissue. Any other document gets reason `2`.
 - **Numbers:** each environment has its own counters. Before 0.23 they shared one. A test counter continues from it, and the first change to production without a production document moves it to test, so production starts at 1. When a production document exists, the counter stays with production: a production number never repeats.

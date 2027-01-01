@@ -1,12 +1,12 @@
 import { EventMessage, type ShopLocalePack, type TalaEvent } from '@talajs/contracts'
 import type { TalaDb } from '@talajs/db'
-import { checkoutContext } from '../domain/checkout.js'
 import { allocate, storedDiscountSelect } from '../domain/discounts.js'
 import {
   type FiscalServices,
-  invalidateIfRefunded,
+  markRefundsDue,
   orderDocument,
   receiptAttachments,
+  settleRefunds,
   transmitOrder,
 } from '../domain/fiscal.js'
 import { type OnlineEmailData, type OnlineEmailKind, renderOnlineEmail } from '../email/online.js'
@@ -123,20 +123,18 @@ export function createTalaConsumer<E>(options: TalaConsumerOptions<E>) {
                 // Hacienda-style authorities stamp it in seconds; the receipt then carries it.
                 await transmitOrder(tdb, services, event.orderId)
               } else if (event.type === 'refund.succeeded') {
-                const ctx = checkoutContext(
-                  db,
-                  event.tenantId,
-                  { payments: [], events: [], ...services },
-                  'system',
-                )
-                const refundId =
-                  typeof event.payload.refundId === 'string' ? event.payload.refundId : null
-                await invalidateIfRefunded(ctx, event.orderId, refundId).catch((error) =>
-                  console.error(
-                    `tala: invalidating order ${event.orderId}'s document failed`,
-                    error,
-                  ),
-                )
+                const ctx = { tenantId: event.tenantId, db: tdb, actor: 'system', ...services }
+                // If this can't be written, the event is tried again. Once it is, the sweep
+                // carries on with whatever can't be done now.
+                const documentId = await markRefundsDue(ctx, event.orderId)
+                if (documentId) {
+                  await settleRefunds(ctx, documentId).catch((error) =>
+                    console.error(
+                      `tala: updating order ${event.orderId}'s tax document failed`,
+                      error,
+                    ),
+                  )
+                }
               }
             }
             const kind = event.orderId ? ONLINE_EMAILS[event.type] : undefined
