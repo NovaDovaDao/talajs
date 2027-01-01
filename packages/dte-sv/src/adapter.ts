@@ -916,7 +916,9 @@ export function dteSv(options: DteSvOptions = {}): FiscalAdapter {
             ? 'Pendiente (contingencia)'
             : doc.status === 'REJECTED'
               ? 'Rechazado'
-              : 'Pendiente'
+              : doc.status === 'CLOSED'
+                ? 'Cerrado (prueba)'
+                : 'Pendiente'
       return {
         lines: [
           { label: 'Número de control', value: id.numeroControl },

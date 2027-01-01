@@ -1,7 +1,11 @@
+import { HACIENDA_URLS } from './client.js'
+import type { Ambiente } from './documents.js'
+
 /**
  * A stand-in for Hacienda's API, as a `fetch`: for tests, local work and the example. It checks
- * that documents are signed JWS with a document inside, stamps them, and answers like Hacienda
- * (statuses, batches, events). Never in production.
+ * that documents are signed JWS with a document inside, made for the environment they're sent to
+ * (by the address: test or production), stamps them, and answers like Hacienda (statuses, batches,
+ * events). Never in production.
  */
 
 export interface MockHaciendaOptions {
@@ -31,6 +35,17 @@ function payload(jws: unknown): Record<string, unknown> | null {
   }
 }
 
+/** Which of Hacienda's environments an address belongs to; null for any other address. */
+const environmentAt = (url: URL): Ambiente | null =>
+  url.origin === HACIENDA_URLS['00'] ? '00' : url.origin === HACIENDA_URLS['01'] ? '01' : null
+
+/** Why a document or event can't be taken at this address, or null when it can. */
+function wrongEnvironment(doc: Record<string, unknown> | null, at: Ambiente | null) {
+  if (!doc || at === null) return null
+  const ambiente = (doc.identificacion as Record<string, unknown> | undefined)?.ambiente
+  return ambiente === at ? null : `El ambiente ${String(ambiente)} no corresponde a ${at}`
+}
+
 const stamp = () =>
   `${new Date().getUTCFullYear()}${crypto.randomUUID().replace(/-/g, '')}${crypto.randomUUID().replace(/-/g, '')}`
     .toUpperCase()
@@ -43,16 +58,19 @@ const now = () => {
 export function mockHacienda(options: MockHaciendaOptions = {}) {
   const documents = new Map<string, { stamp: string; tipoDte: string; invalidated: boolean }>()
   const batches = new Map<string, unknown[]>()
-  const requests: { path: string; body: unknown }[] = []
+  const requests: { path: string; body: unknown; ambiente: Ambiente | null }[] = []
 
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 
-  function receive(jws: unknown, ambiente: unknown) {
+  function receive(jws: unknown, ambiente: unknown, at: Ambiente | null) {
     const doc = payload(jws)
     const id = doc?.identificacion as Record<string, unknown> | undefined
     const code = typeof id?.codigoGeneracion === 'string' ? id.codigoGeneracion : null
-    const rejected = !doc || !code ? 'Documento no es un JWS válido' : options.reject?.(doc)
+    const rejected =
+      !doc || !code
+        ? 'Documento no es un JWS válido'
+        : (wrongEnvironment(doc, at) ?? options.reject?.(doc))
     if (rejected || !code) {
       return {
         status: 400,
@@ -99,7 +117,8 @@ export function mockHacienda(options: MockHaciendaOptions = {}) {
     let body: Record<string, unknown> = {}
     if (path === '/seguridad/auth') body = Object.fromEntries(new URLSearchParams(raw))
     else if (raw) body = JSON.parse(raw)
-    requests.push({ path, body })
+    const at = environmentAt(url)
+    requests.push({ path, body, ambiente: at })
     if (options.down?.()) throw new TypeError('fetch failed: Hacienda is down (mock)')
 
     if (path === '/seguridad/auth') {
@@ -115,7 +134,7 @@ export function mockHacienda(options: MockHaciendaOptions = {}) {
     if (!auth?.startsWith('Bearer ')) return json({ status: 'ERROR', message: 'Token' }, 401)
 
     if (path === '/fesv/recepciondte') {
-      const r = receive(body.documento, body.ambiente)
+      const r = receive(body.documento, body.ambiente, at)
       return json(r.body, r.status)
     }
     if (path === '/fesv/recepcion/consultadte') {
@@ -135,7 +154,7 @@ export function mockHacienda(options: MockHaciendaOptions = {}) {
     if (path === '/fesv/recepcionlote') {
       const code = crypto.randomUUID().toUpperCase()
       const results = (body.documentos as unknown[]).map((d, index) => ({
-        ...receive(d, body.ambiente).body,
+        ...receive(d, body.ambiente, at).body,
         index,
       }))
       batches.set(code, results)
@@ -159,12 +178,13 @@ export function mockHacienda(options: MockHaciendaOptions = {}) {
     }
     if (path === '/fesv/contingencia') {
       const doc = payload(body.documento)
-      if (!doc)
+      const wrong = wrongEnvironment(doc, at)
+      if (!doc || wrong)
         return json({
           estado: 'RECHAZADO',
           mensaje: 'Validaciones no superadas',
           selloRecibido: null,
-          observaciones: ['JWS'],
+          observaciones: [wrong ?? 'JWS'],
         })
       return json({
         estado: 'RECIBIDO',
@@ -179,7 +199,8 @@ export function mockHacienda(options: MockHaciendaOptions = {}) {
       const target = (doc?.documento as Record<string, unknown> | undefined)?.codigoGeneracion
       const original = documents.get(String(target))
       const id = (doc?.identificacion as Record<string, unknown> | undefined)?.codigoGeneracion
-      if (!doc || !original || original.invalidated) {
+      const wrong = wrongEnvironment(doc, at)
+      if (!doc || wrong || !original || original.invalidated) {
         return json(
           {
             version: 2,
@@ -187,9 +208,11 @@ export function mockHacienda(options: MockHaciendaOptions = {}) {
             codigoGeneracion: id ?? null,
             selloRecibido: null,
             codigoMsg: '014',
-            descripcionMsg: original
-              ? 'DOCUMENTO SE ENCUENTRA INVALIDADO'
-              : 'NO EXISTE UN REGISTRO CON ESTE DATO',
+            descripcionMsg:
+              wrong ??
+              (original
+                ? 'DOCUMENTO SE ENCUENTRA INVALIDADO'
+                : 'NO EXISTE UN REGISTRO CON ESTE DATO'),
             observaciones: [],
           },
           400,
@@ -212,7 +235,7 @@ export function mockHacienda(options: MockHaciendaOptions = {}) {
 
   return {
     fetch: fetchImpl as typeof fetch,
-    /** Every request made, for assertions. */
+    /** Every request made, with the environment of its address, for assertions. */
     requests,
     /** What Hacienda has stamped, by generation code. */
     documents,
