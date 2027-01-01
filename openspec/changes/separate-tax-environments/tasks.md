@@ -4,75 +4,75 @@ Write the test of each scenario before its code. Test titles start with the iden
 
 ## 1. Contracts
 
-- [ ] 1.1 In `packages/contracts/src/api/fiscal.ts`, add `CLOSED` to `FiscalDocumentStatus`, and
+- [x] 1.1 In `packages/contracts/src/api/fiscal.ts`, add `CLOSED` to `FiscalDocumentStatus`, and
   `production` to `FiscalDocument`.
-- [ ] 1.2 Add `waitingTestDocuments` (integer) and `closedTestDocuments` (integer, optional, only in
+- [x] 1.2 Add `waitingTestDocuments` (integer) and `closedTestDocuments` (integer, optional, only in
   the answer of `PUT /fiscal`) to `FiscalAccount`. Write a comment for each.
-- [ ] 1.3 Add `production` to the document in `packages/register/test/fake-data.ts`.
+- [x] 1.3 Add `production` to the document in `packages/register/test/fake-data.ts`.
 
 ## 2. Database
 
-- [ ] 2.1 In `schema.prisma`, add `CLOSED` to `FiscalStatus` and remove the default of
+- [x] 2.1 In `schema.prisma`, add `CLOSED` to `FiscalStatus` and remove the default of
   `FiscalDocument.production`.
-- [ ] 2.2 Generate `packages/db/migrations/0027_fiscal_environments.sql` with `migration:diff` from a
+- [x] 2.2 Generate `packages/db/migrations/0027_fiscal_environments.sql` with `migration:diff` from a
   scratch database. Do not edit a released migration.
-- [ ] 2.3 Add by hand the `CHECK` and the correction of `sv:%` documents (design, decision 8).
-- [ ] 2.4 Write `packages/db/src/fiscal-environments.test.ts`: A2, A3, D6. For A2, migrate to 0026 with
+- [x] 2.3 Add by hand the `CHECK` and the correction of `sv:%` documents (design, decision 8).
+- [x] 2.4 Write `packages/db/src/fiscal-environments.test.ts`: A2, A3, D6. For A2, migrate to 0026 with
   a copy of the folder, insert rows, then migrate to 0027.
 
 ## 3. The rule
 
-- [ ] 3.1 Write `packages/api/src/domain/fiscal-environment.ts` with the exports of decision 2. Bind
+- [x] 3.1 Write `packages/api/src/domain/fiscal-environment.ts` with the exports of decision 2. Bind
   `tenant_id` in the SQL of `lockAccount`.
-- [ ] 3.2 Send each adapter call with a stored document through `authorityFor`. The `grep` command in
+- [x] 3.2 Send each adapter call with a stored document through `authorityFor`. The `grep` command in
   the design prints nothing.
-- [ ] 3.3 In each transaction that creates or changes a tax document, call `lockAccount` before any
+- [x] 3.3 In each transaction that creates or changes a tax document, call `lockAccount` before any
   other fiscal row, and use the account that it returns.
-- [ ] 3.4 Write each result with the expected status, and stop when no row changes.
-- [ ] 3.5 Write `session.set` with the check of the environment.
+- [x] 3.4 Write each result with the expected status, and stop when no row changes.
+- [x] 3.5 Write `session.set` with the check of the environment.
 
 ## 4. Paths
 
-- [ ] 4.1 Apply `inEnvironment` or the guard to each row of the table in decision 3.
-- [ ] 4.2 `setupFiscalAccount`: keep the environment when it is not given, refuse the change to test,
+- [x] 4.1 Apply `inEnvironment` or the guard to each row of the table in decision 3.
+- [x] 4.2 `setupFiscalAccount`: keep the environment when it is not given, refuse the change to test,
   close, move the counter, resolve review items, audit, and return `closedTestDocuments`.
-- [ ] 4.3 `nextInSequence`: use `sequenceKey`, and start the test counter from the old counter.
-- [ ] 4.4 `sweepFiscal` and `sweepNow`: close stragglers of production accounts first. Find the
+- [x] 4.3 `nextInSequence`: use `sequenceKey`, and start the test counter from the old counter.
+- [x] 4.4 `sweepFiscal` and `sweepNow`: close stragglers of production accounts first. Find the
   businesses through the account, so that the limit of 100 businesses does not hide them and manual
   test accounts do not fill it.
-- [ ] 4.5 `invalidateIfRefunded`: decision 3, row 4, and decision 7. Without an account, the behavior
+- [x] 4.5 `invalidateIfRefunded`: decision 3, row 4, and decision 7. Without an account, the behavior
   does not change.
-- [ ] 4.6 Update the comments of `FiscalAdapter` in `packages/api/src/fiscal.ts`: the documents that an
+- [x] 4.6 Update the comments of `FiscalAdapter` in `packages/api/src/fiscal.ts`: the documents that an
   adapter gets are always in the environment of the account, and `sequence` has one counter for each
   environment.
-- [ ] 4.7 Write `packages/api/test/fiscal-environment.test.ts`: A1, B3, C1 to C5, D1 to D5, E1 to E4,
+- [x] 4.7 Write `packages/api/test/fiscal-environment.test.ts`: A1, B3, C1 to C5, D1 to D5, E1 to E4,
   F1 to F5, G1 to G4. Keep the tests in `fiscal.test.ts` without changes to their expectations.
 
 ## 5. `@talajs/dte-sv`
 
-- [ ] 5.1 Mock: find the environment from the address, record it in `requests`, and reject a document,
+- [x] 5.1 Mock: find the environment from the address, record it in `requests`, and reject a document,
   batch, contingency event or invalidation with a different `ambiente`. Do no check for an address that
   is not one of `HACIENDA_URLS`.
-- [ ] 5.2 Receipt text "Cerrado (prueba)" for `CLOSED`.
-- [ ] 5.3 Write `packages/dte-sv/test/worker/environments.test.ts`: B1, B2, C6, G1.
+- [x] 5.2 Receipt text "Cerrado (prueba)" for `CLOSED`.
+- [x] 5.3 Write `packages/dte-sv/test/worker/environments.test.ts`: B1, B2, C6, G1.
 
 ## 6. Admin
 
-- [ ] 6.1 Write `packages/admin/src/lib/fiscal-environment.ts` and its test: the text of the dialog, the
+- [x] 6.1 Write `packages/admin/src/lib/fiscal-environment.ts` and its test: the text of the dialog, the
   text after the save, and "can this document change".
-- [ ] 6.2 Use it in the account dialog, the list and the order card (decision 9).
-- [ ] 6.3 Examine the dialog, the list and an order with the `run-tala-admin` skill, with
+- [x] 6.2 Use it in the account dialog, the list and the order card (decision 9).
+- [x] 6.3 Examine the dialog, the list and an order with the `run-tala-admin` skill, with
   `DTE_MOCK=true`, and made-up data. Keep the pictures out of the repository.
 
 ## 7. Documents and release
 
-- [ ] 7.1 `docs/design/dte.md`: the status list, the counters, and a short section on the two
+- [x] 7.1 `docs/design/dte.md`: the status list, the counters, and a short section on the two
   environments.
-- [ ] 7.2 `packages/dte-sv/README.md`: "Going live" says what the change does, and that a change back
+- [x] 7.2 `packages/dte-sv/README.md`: "Going live" says what the change does, and that a change back
   to test is refused while production documents wait.
-- [ ] 7.3 `docs/PLAN.md` §7: a short entry. §8: run `tala-db migrate` (0027), deploy, and then change
+- [x] 7.3 `docs/PLAN.md` §7: a short entry. §8: run `tala-db migrate` (0027), deploy, and then change
   an account to production.
-- [ ] 7.4 A changeset, **minor**, for users: run `tala-db migrate`, the new status, the note about a
+- [x] 7.4 A changeset, **minor**, for users: run `tala-db migrate`, the new status, the note about a
   rollback, and the note for operators with their own adapter.
-- [ ] 7.5 `pnpm build`, `pnpm format`, `pnpm check`, and
+- [x] 7.5 `pnpm build`, `pnpm format`, `pnpm check`, and
   `openspec validate separate-tax-environments --strict`.
