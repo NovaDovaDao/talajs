@@ -202,8 +202,9 @@ async function testProgress(ctx: TenantContext, adapter: FiscalAdapter) {
 
 /**
  * Connect the account or change its settings. A change to production closes the test documents
- * that still wait; a change back to test is refused while production documents wait. Without
- * `production` in the settings, the account keeps its environment.
+ * that still wait; a change back to test is refused while production documents wait, and makes a
+ * review item for each replaced document that is still valid. Without `production` in the
+ * settings, the account keeps its environment.
  */
 export async function setupFiscalAccount(ctx: TenantContext, settings: Record<string, unknown>) {
   const adapter = requireAdapter(ctx)
@@ -256,6 +257,7 @@ export async function setupFiscalAccount(ctx: TenantContext, settings: Record<st
         )
       }
     }
+    if (locked?.production && !production) await reviewReplacedOriginals(tx, adapter, ctx.tenantId)
     const closedTests = locked && production ? await closeWaitingTests(tx, ctx.actor) : 0
     if (locked && !locked.production && production) await startProductionNumbers(tx, ctx.tenantId)
     const data = {
@@ -1142,16 +1144,121 @@ async function lockAccountFor(ctx: TenantContext, tx: TenantTx, doc: Environment
   return { row, account: accountContext(tx, row, ctx.encryptionKey) }
 }
 
-async function resolveReviews(db: Db, documentId: string, actor: string, note: string) {
+async function resolveReviews(
+  db: Db,
+  documentId: string,
+  actor: string,
+  note: string,
+  /** Only the items with this reason. */
+  reason?: string,
+) {
   await db.reviewItem.updateMany({
     where: {
       kind: 'FISCAL',
       subjectType: 'fiscal_document',
       subjectId: documentId,
       status: 'OPEN',
+      ...(reason ? { details: { path: ['reason'], equals: reason } } : {}),
     },
     data: { status: 'RESOLVED', resolvedAt: new Date(), resolvedBy: actor, resolution: { note } },
   })
+}
+
+// ── a replaced original that is still valid ──────────────────────────────────
+
+/** The reason of the review item for a replaced document that the authority still holds valid. */
+const ORIGINAL_VALID = 'original_still_valid'
+
+type Named = Pick<DocumentRow, 'number' | 'externalId'>
+
+/** For the review item and for the answer to whoever asked for the replacement. */
+function originalValidText(original: Named, replacement: Named) {
+  const old = original.number ?? original.externalId
+  return `Tax document ${replacement.number ?? replacement.externalId} replaced ${old} and was accepted, but ${old} is still valid at the tax authority, so the sale counts twice. Someone must invalidate ${old} in production: switch tax documents to production if they are in test, then invalidate ${old} from its order.`
+}
+
+/**
+ * The account changes to test: a replacement that was accepted while its original is still valid
+ * can't be finished there, and nothing else would say so. Make one review item for each original.
+ * Call it under the account's exclusive lock: then no change falls between the two steps of a
+ * reissue without being seen. If the invalidation is already on its way and the authority accepts
+ * it, `originalInvalidated` closes the item.
+ */
+async function reviewReplacedOriginals(tx: TenantTx, adapter: FiscalAdapter, tenantId: string) {
+  const valid = {
+    ...inEnvironment({ production: true }),
+    status: 'ACCEPTED' as const,
+    kind: { in: Object.keys(adapter.kinds) },
+  }
+  const replacements = await tx.fiscalDocument.findMany({
+    where: { ...valid, relatedId: { not: null } },
+    orderBy: { issuedAt: 'asc' },
+    select: { relatedId: true, id: true, number: true, externalId: true },
+  })
+  const replacedBy = new Map(replacements.map((r) => [r.relatedId, r]))
+  const originals = await tx.fiscalDocument.findMany({
+    where: { ...valid, id: { in: [...replacedBy.keys()].filter((id) => id !== null) } },
+    select: { id: true, number: true, externalId: true, orderId: true },
+  })
+  for (const original of originals) {
+    const replacement = replacedBy.get(original.id)
+    if (!replacement) continue
+    await reviewOnce(
+      tx,
+      tenantId,
+      original.id,
+      {
+        message: originalValidText(original, replacement),
+        reason: ORIGINAL_VALID,
+        orderId: original.orderId,
+        documentId: original.id,
+        replacementId: replacement.id,
+      },
+      { perReason: true },
+    )
+  }
+}
+
+/** The authority accepted a document's invalidation: it's void, and nobody has to do it any more. */
+async function originalInvalidated(tx: TenantTx, id: string, actor: string) {
+  await tx.fiscalDocument.updateMany({
+    where: { id, status: 'ACCEPTED' },
+    data: { status: 'VOIDED' },
+  })
+  await resolveReviews(tx, id, actor, 'The original was invalidated', ORIGINAL_VALID)
+}
+
+/**
+ * The second step of a reissue. When it fails because the account changed to test, or after such a
+ * change, the answer says what the review item says: the original is still valid.
+ */
+async function invalidateReplaced(
+  ctx: TenantContext,
+  original: DocumentRow,
+  replacement: DocumentRow,
+  note: string | null,
+) {
+  try {
+    await invalidateRow(ctx, original, { reason: 'error', replacement, note })
+  } catch (error) {
+    if (!(error instanceof HttpError)) throw error
+    const open = await ctx.db.reviewItem.count({
+      where: {
+        kind: 'FISCAL',
+        subjectType: 'fiscal_document',
+        subjectId: original.id,
+        status: 'OPEN',
+        details: { path: ['reason'], equals: ORIGINAL_VALID },
+      },
+    })
+    if (open === 0) throw error
+    const text = originalValidText(original, replacement)
+    throw new HttpError(
+      error.status,
+      error.code,
+      error.code === 'invalid_state' ? text : `${error.message.replace(/\.$/, '')}. ${text}`,
+    )
+  }
 }
 
 /**
@@ -1283,12 +1390,7 @@ async function invalidateRow(
         lastError: t.status === 'REJECTED' ? t.message : null,
       },
     })
-    if (t.status === 'ACCEPTED') {
-      await tx.fiscalDocument.updateMany({
-        where: { id: row.id, status: 'ACCEPTED' },
-        data: { status: 'VOIDED' },
-      })
-    }
+    if (t.status === 'ACCEPTED') await originalInvalidated(tx, row.id, ctx.actor)
     await audit(tx, ctx.tenantId, {
       actor: ctx.actor,
       action: 'fiscal_document.invalidated',
@@ -1389,11 +1491,7 @@ export async function reissueDocument(
     where: { id: newId },
     select: DOCUMENT_SELECT,
   })
-  await invalidateRow(ctx, row, {
-    reason: 'error',
-    replacement,
-    note: input.note ?? null,
-  })
+  await invalidateReplaced(ctx, row, replacement, input.note ?? null)
   return getFiscalDocument(ctx, newId)
 }
 
@@ -1767,10 +1865,7 @@ export async function recordResult(
       : null
     if (related && !isSaleKind(adapter, row.kind)) {
       // An event about a document (an invalidation): it's now invalidated.
-      await tx.fiscalDocument.updateMany({
-        where: { id: related.id, status: 'ACCEPTED' },
-        data: { status: 'VOIDED' },
-      })
+      await originalInvalidated(tx, related.id, ctx.actor)
     } else if (related && related.status === 'ACCEPTED' && isInvoiceKind(adapter, row.kind)) {
       return related
     }
@@ -1782,7 +1877,7 @@ export async function recordResult(
       where: { id },
       select: DOCUMENT_SELECT,
     })
-    await invalidateRow(ctx, original, { reason: 'error', replacement, note: null })
+    await invalidateReplaced(ctx, original, replacement, null)
   }
   return getFiscalDocument(ctx, id)
 }

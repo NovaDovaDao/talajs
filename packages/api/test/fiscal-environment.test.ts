@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers'
 import { uuidv7 } from '@talajs/contracts'
-import type { Prisma } from '@talajs/db'
+import type { Prisma, TalaDb } from '@talajs/db'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { authorityFor, type StoredRow } from '../src/domain/fiscal-environment.js'
 import { HttpError } from '../src/errors.js'
@@ -43,7 +43,7 @@ function gate() {
 type Gate = ReturnType<typeof gate>
 
 type Answer = 'accept' | 'reject' | 'silent' | 'throw'
-type Held = 'issue' | 'transmit' | 'report' | 'results'
+type Held = 'issue' | 'transmit' | 'invalidate' | 'report' | 'results'
 
 const authority = {
   answer: 'accept' as Answer,
@@ -154,6 +154,7 @@ const adapter: FiscalAdapter = {
   async invalidate(doc, request, account) {
     seen('invalidate', account, doc, ...(request.replacement ? [request.replacement] : []))
     const voided = event('env:invalidation', account)
+    await hold('invalidate')
     return request.send === false
       ? { event: voided, transmission: { status: 'NOT_SENT', signed: 'sig' } }
       : { event: voided, transmission: answer() }
@@ -212,7 +213,39 @@ const adapter: FiscalAdapter = {
   },
 }
 
-const target = createTestApp({ fiscal: adapter, encryptionKey: KEY })
+/**
+ * The database, with a gate where a reissue reads its accepted replacement: after the first step
+ * (the replacement is accepted), before the second (the original is invalidated).
+ */
+const between: { steps: Gate | null } = { steps: null }
+function gatedDb(e: Cloudflare.Env): TalaDb {
+  const real = testDb(e)
+  const forTenant: TalaDb['forTenant'] = (id) => {
+    const tenant = real.forTenant(id)
+    const documents = new Proxy(tenant.fiscalDocument, {
+      get(target, name) {
+        const value = Reflect.get(target, name)
+        if (name !== 'findUniqueOrThrow') return value
+        return async (args: never) => {
+          const g = between.steps
+          between.steps = null
+          g?.arrived()
+          await g?.opened
+          return value.call(target, args)
+        }
+      },
+    })
+    return new Proxy(tenant, {
+      get: (target, name) =>
+        name === 'fiscalDocument' ? documents : Reflect.get(target, name, target),
+    })
+  }
+  return new Proxy(real, {
+    get: (target, name) => (name === 'forTenant' ? forTenant : Reflect.get(target, name, target)),
+  })
+}
+
+const target = createTestApp({ db: gatedDb, fiscal: adapter, encryptionKey: KEY })
 const services = { fiscal: adapter, encryptionKey: KEY }
 const sent: EmailMessage[] = []
 const consumer = createTalaConsumer<Cloudflare.Env>({
@@ -234,6 +267,7 @@ beforeEach(() => {
   authority.calls = []
   authority.held = {}
   authority.signIn = false
+  between.steps = null
   sent.length = 0
 })
 
@@ -1001,6 +1035,206 @@ describe('a change back to test', () => {
     await refund(ctx, partial, 200)
     expect(authority.calls).toEqual([])
     expect(await snapshot(ctx)).toEqual(before)
+    expect(await reviews(ctx)).toEqual([])
+  })
+})
+
+describe('a replaced production document that is still valid', () => {
+  const reissue = (ctx: Cafe, id: string) =>
+    ctx.api.post(`/fiscal-documents/${id}/reissue`, { taxProfileId: null })
+  const sales = async (ctx: Cafe) =>
+    (await ctx.api.raw(`/fiscal/exports/sales?month=${MONTH}`)).split('\n').filter(Boolean)
+  const replacementOf = (id: string) =>
+    db.client.fiscalDocument.findFirstOrThrow({
+      where: { relatedId: id, kind: 'env:invoice' },
+      orderBy: { id: 'desc' },
+    })
+
+  /** One open item, which says what happened and what to do, and the same text in the answer. */
+  async function expectItem(ctx: Cafe, originalId: string, answerText?: string) {
+    const original = await row(originalId)
+    const replacement = await replacementOf(originalId)
+    expect([original.status, replacement.status]).toEqual(['ACCEPTED', 'ACCEPTED'])
+    const open = await reviews(ctx)
+    expect(open.map((r) => [r.subjectId, r.details.reason])).toEqual([
+      [originalId, 'original_still_valid'],
+    ])
+    expect(open[0]?.details).toMatchObject({
+      orderId: original.orderId,
+      documentId: originalId,
+      replacementId: replacement.id,
+    })
+    const text = open[0]?.details.message ?? ''
+    expect(text).toContain(`${replacement.number} replaced ${original.number} and was accepted`)
+    expect(text).toContain(`${original.number} is still valid at the tax authority`)
+    expect(text).toContain(`Someone must invalidate ${original.number} in production`)
+    if (answerText !== undefined) expect(answerText).toContain(text)
+  }
+
+  /** The account changes to test after the replacement is accepted, before the next step. */
+  async function changedBetweenSteps(ctx: Cafe, sending: 'automatic' | 'manual') {
+    const order = await sold(ctx)
+    const id: string = order.fiscal.id
+    let second: () => Promise<any> = () => reissue(ctx, id)
+    if (sending === 'manual') {
+      await put(ctx, { transmission: 'manual' })
+      const waits = await reissue(ctx, id)
+      expect(waits.body.status).toBe('MANUAL')
+      second = () => ctx.api.post(`/fiscal-documents/${waits.body.id}/result`, { stamp: 'BY HAND' })
+    }
+    const g = gate()
+    between.steps = g
+    const working = second()
+    await g.reached
+    const changed = await put(ctx, { production: false })
+    g.open()
+    expect(changed.status, JSON.stringify(changed.body)).toBe(200)
+    return { id, answer: await working }
+  }
+
+  for (const sending of ['automatic', 'manual'] as const) {
+    it(`F6 the account changes between the two steps of a reissue (${sending})`, async () => {
+      const ctx = await connected({ production: true })
+      const { id, answer } = await changedBetweenSteps(ctx, sending)
+      expect([answer.status, answer.body.error?.code]).toEqual([409, 'invalid_state'])
+      await expectItem(ctx, id, answer.body.error.message)
+      expect(authority.calls.filter((c) => c.call === 'invalidate')).toEqual([])
+
+      // A second try and a sweep change nothing, take no number, and add no item.
+      const before = await snapshot(ctx)
+      expect((await reissue(ctx, id)).status).toBe(409)
+      expect((await ctx.api.post(`/fiscal-documents/${id}/invalidate`, {})).status).toBe(409)
+      await sweepFiscal(db, services)
+      await ctx.api.post('/fiscal/sweep')
+      expect(await snapshot(ctx)).toEqual(before)
+      await expectItem(ctx, id)
+    })
+  }
+
+  const answers: [string, Answer, number][] = [
+    ['refused', 'reject', 422],
+    ['not answered', 'silent', 503],
+  ]
+  for (const [name, outcome, code] of answers) {
+    it(`F7 the account changes during an invalidation that is then ${name}`, async () => {
+      const ctx = await connected({ production: true })
+      const order = await sold(ctx)
+      const g = gate()
+      authority.held.invalidate = g
+      const working = reissue(ctx, order.fiscal.id)
+      await g.reached
+      expect((await put(ctx, { production: false })).status).toBe(200)
+      authority.answer = outcome
+      g.open()
+      const answer = await working
+      expect(answer.status).toBe(code)
+      expect(answer.body.error.message).toContain(
+        outcome === 'reject' ? 'Buyer unknown' : 'timeout',
+      )
+      await expectItem(ctx, order.fiscal.id, answer.body.error.message)
+    })
+  }
+
+  it('F7 the account changes during an invalidation that is then accepted', async () => {
+    const ctx = await connected({ production: true })
+    const order = await sold(ctx)
+    const g = gate()
+    authority.held.invalidate = g
+    const working = reissue(ctx, order.fiscal.id)
+    await g.reached
+    expect((await put(ctx, { production: false })).status).toBe(200)
+    await expectItem(ctx, order.fiscal.id)
+    g.open()
+    expect((await working).status).toBe(200)
+    expect(await status(order.fiscal.id)).toBe('VOIDED')
+    expect(await reviews(ctx)).toEqual([])
+  })
+
+  it('F7 the account changes while an invalidation to send by hand is signed', async () => {
+    const ctx = await connected({ production: true })
+    const order = await sold(ctx)
+    await put(ctx, { transmission: 'manual' })
+    const waits = await reissue(ctx, order.fiscal.id)
+    const g = gate()
+    authority.held.invalidate = g
+    const working = ctx.api.post(`/fiscal-documents/${waits.body.id}/result`, { stamp: 'S' })
+    await g.reached
+    expect((await put(ctx, { production: false })).status).toBe(200)
+    g.open()
+    const answer = await working
+    expect(answer.status).toBe(409)
+    await expectItem(ctx, order.fiscal.id, answer.body.error.message)
+  })
+
+  it('F7 a replacement accepted after a contingency: the change finds the original', async () => {
+    const ctx = await connected({ production: true })
+    const order = await sold(ctx)
+    authority.answer = 'silent'
+    expect((await reissue(ctx, order.fiscal.id)).body.status).toBe('CONTINGENCY')
+    expect((await put(ctx, { production: false })).status).toBe(409)
+    authority.answer = 'accept'
+    await sweepFiscal(db, services)
+    await put(ctx, { production: false })
+    await expectItem(ctx, order.fiscal.id)
+  })
+
+  for (const sending of ['automatic', 'manual'] as const) {
+    it(`F8 the item closes when the original is invalidated in production (${sending})`, async () => {
+      const ctx = await connected({ production: true })
+      const { id } = await changedBetweenSteps(ctx, sending)
+      // The changes themselves don't close it, and don't add another.
+      await put(ctx, { production: true })
+      await put(ctx, { production: false })
+      await put(ctx, { production: true })
+      await sweepFiscal(db, services)
+      await expectItem(ctx, id)
+      expect(await sales(ctx)).toHaveLength(2)
+
+      expect((await ctx.api.post(`/fiscal-documents/${id}/invalidate`, {})).status).toBe(200)
+      if (sending === 'manual') {
+        // Only signed: it's open until the authority's answer is recorded.
+        await expectItem(ctx, id)
+        const event = await db.client.fiscalDocument.findFirstOrThrow({
+          where: { relatedId: id, kind: 'env:invalidation' },
+        })
+        const recorded = await ctx.api.post(`/fiscal-documents/${event.id}/result`, { stamp: 'S' })
+        expect(recorded.status).toBe(200)
+      }
+      expect(await status(id)).toBe('VOIDED')
+      expect(await reviews(ctx)).toEqual([])
+      const closed = await reviews(ctx, 'RESOLVED')
+      expect(closed.map((r) => r.subjectId)).toEqual([id])
+      expect(await sales(ctx)).toEqual([(await replacementOf(id)).number])
+    })
+  }
+
+  it('F8 closes only its own item', async () => {
+    const ctx = await connected({ production: true })
+    const { id } = await changedBetweenSteps(ctx, 'automatic')
+    await put(ctx, { production: true })
+    await db.client.reviewItem.create({
+      data: {
+        id: uuidv7(),
+        tenantId: ctx.t.tenantId,
+        kind: 'FISCAL',
+        subjectType: 'fiscal_document',
+        subjectId: id,
+        details: { reason: 'partial_refund', message: 'x' },
+      },
+    })
+    await ctx.api.post(`/fiscal-documents/${id}/invalidate`, {})
+    expect((await reviews(ctx)).map((r) => r.details.reason)).toEqual(['partial_refund'])
+  })
+
+  it('F9 no item for a finished reissue, a credit note or a refused change', async () => {
+    const ctx = await connected({ production: true })
+    const replaced = await sold(ctx)
+    expect((await reissue(ctx, replaced.fiscal.id)).status).toBe(200)
+    await refund(ctx, await sold(ctx), 200)
+    const unsent = await sell(ctx)
+    expect((await put(ctx, { production: false })).status).toBe(409)
+    await processEvents(unsent.id)
+    expect((await put(ctx, { production: false })).status).toBe(200)
     expect(await reviews(ctx)).toEqual([])
   })
 })
