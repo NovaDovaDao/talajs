@@ -7,8 +7,8 @@ Write each test before the correction, and see it fail. Test titles start with t
 - [x] 1.1 Write `packages/db/src/batch-loader.test.ts` (design, decision 2): A1, A2, A3, C1 for both
   drivers, with 2 and 3 requests for A1 to A3; A4 for both drivers; D1. Put a time limit of 1 s on B in C1.
   Prisma sends `COMMIT` through `executeRaw` of the driver: check who sent it, but count it apart.
-- [ ] 1.2 Run `pnpm --filter @talajs/db exec vitest run src/batch-loader.test.ts` on the old code. A1, A2,
-  A3 and C1 fail. A4 and D1 pass.
+- [x] 1.2 Run `pnpm --filter @talajs/db exec vitest run src/batch-loader.test.ts` on the old code. A1, A2,
+  A3, A4 and C1 fail. Only D1 passes.
 
 ## 2. Test in workerd
 
@@ -50,11 +50,11 @@ Seed one fault at a time, and put the code back after each one.
 | Fault | Must fail |
 |---|---|
 | S1 Prisma: `_requestHandler` gets a different name | A1 to A4, C1 and D1, with the error of E2 |
-| S2 Prisma: the field stays, but Prisma uses a different one | A1, A2, A3, C1 |
-| S3 Prisma: one batch loader for all handlers | A1, A2, A3, C1 |
-| S4 Tala: `createDb()` does not call `ownLoader` | A1, A2, A3, C1, and B3 |
-| S5 Tala: all `TalaDb`s of one client get the same own loader | A1, A2, A3, C1 |
-| S6 Tala: `ownLoader` does not replace `_originalClient` | A1, A2, A3, C1 |
+| S2 Prisma: the field stays, but Prisma uses a different one | A1, A2, A3, A4, C1 |
+| S3 Prisma: one batch loader for all handlers | A1, A2, A3, A4, C1 |
+| S4 Tala: `createDb()` does not call `ownLoader` | A1, A2, A3, A4, C1, and B3 |
+| S5 Tala: all `TalaDb`s of one client get the same own loader | A1, A2, A3, A4, C1 |
+| S6 Tala: `ownLoader` does not replace `_originalClient` | A1, A2, A3, A4, C1 |
 | S7 Tala: `createDb()` constructs a Prisma client each time | D1 |
 | S8 `^7.10.1` for `@prisma/client` in `packages/db/package.json` | `pnpm lint` |
 

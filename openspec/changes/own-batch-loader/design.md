@@ -39,6 +39,9 @@ the CPU cost of 0.22.
 The values are local measurements, and each correction had 0 faults. The values of the pool come from an
 equivalent change in an application, which gave each request that runs its own client.
 
+The final check measured old and new code together, for order lists and order changes with both drivers:
+8.8 to 12.6 ms of CPU for each request. The new code used 0.98 to 1.03 times the CPU of the old code.
+
 The pool is the best correction with only public functions. It is not selected:
 
 - The first use of each extra client passes the limit of 10 ms of the Workers Free plan. This occurs
@@ -69,8 +72,9 @@ function ownLoader(shared: PrismaClient): PrismaClient {
 ```
 
 A prototype of this function passed the test of decision 2 and the type check. The earlier experiment
-also replaced `_appliedParent`. Only `$parent` reads that field, and Tala does not use `$parent`, so
-this design does not replace it.
+also replaced `_appliedParent`. Prisma reads that field for `$parent`, which Tala does not use, and refers
+to it in `_createItxClient`, which makes the client of a transaction. The final check saw no effect on
+transactions, so this design does not replace it.
 
 `reuse: false` does not change. Its client is private and has its own loader.
 

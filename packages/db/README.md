@@ -50,7 +50,14 @@ The Prisma client is shared, but its batch loader is not: each `TalaDb` has its 
 
 ## Updating Prisma (Tala contributors)
 
-Give `@prisma/client`, `@prisma/adapter-pg`, `@prisma/adapter-neon` and `prisma` the same exact version (`pnpm lint` checks this). Then run `pnpm exec vitest run src/batch-loader.test.ts`. It needs no database, and it fails if Prisma no longer uses the private parts in the same way.
+Give `@prisma/client`, `@prisma/adapter-pg`, `@prisma/adapter-neon` and `prisma` the same exact version (`pnpm lint` checks this). Then run these from the root of the repository. The build also runs `prisma generate`; without it, the test can't start in a new clone.
+
+```sh
+pnpm --filter '@talajs/db...' build
+pnpm --filter @talajs/db exec vitest run src/batch-loader.test.ts
+```
+
+The test needs no database, and it fails if Prisma no longer uses the private parts in the same way.
 
 ## Changing the schema (Tala contributors)
 
