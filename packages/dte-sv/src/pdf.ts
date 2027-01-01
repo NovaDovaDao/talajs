@@ -66,6 +66,11 @@ const NAMES: Record<string, string> = {
   '06': 'NOTA DE DÉBITO',
 }
 
+/** `tipoModelo` and `tipoOperacion` in words, on the PDF and on the receipt. */
+export const modelName = (tipoModelo: number) => (tipoModelo === 2 ? 'Diferido' : 'Previo')
+export const transmissionName = (tipoOperacion: number) =>
+  tipoOperacion === 2 ? 'Contingencia' : 'Normal'
+
 const money = (n: number) =>
   `$${(Math.round(n * 100) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 
@@ -144,8 +149,8 @@ export async function representation(
   field('Código de generación', id.codigoGeneracion)
   field('Número de control', id.numeroControl)
   field('Sello de recepción', options.stamp ?? 'Pendiente')
-  field('Modelo de facturación', id.tipoModelo === 2 ? 'Diferido' : 'Previo')
-  field('Tipo de transmisión', id.tipoOperacion === 2 ? 'Contingencia' : 'Normal')
+  field('Modelo de facturación', modelName(id.tipoModelo))
+  field('Tipo de transmisión', transmissionName(id.tipoOperacion))
   field('Fecha y hora de generación', `${id.fecEmi} ${id.horEmi}`)
   if (id.ambiente !== '01') field('Ambiente', 'PRUEBAS (sin validez fiscal)')
   y -= 8
