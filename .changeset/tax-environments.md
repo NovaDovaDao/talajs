@@ -14,6 +14,7 @@ Test and production tax documents stay apart. A document belongs to the environm
 - **Changing back to test** is refused while production documents wait, and only happens when the request says `production: false`. A `PUT /fiscal` without `production` now keeps the account's environment; before, it put the account back in test.
 - **Numbers:** each environment has its own. Production numbers continue where they are. A business that has only tested starts production at 1. If an account changed to production before this release and has no production document yet, its first number continues after the test numbers; to start at 1, change it to test and back.
 - **Refunding a production sale while the account is in test** makes a review item instead of sending anything.
+- **Changing to test in the middle of a reissue**, when the replacement is accepted but the original is still valid, makes a review item (reason `original_still_valid`), and the reissue's error says the same. Invalidate the original once the account is back in production: the order's history in the admin has the button. That closes the item.
 - **API additions:** `production` on tax documents; `waitingTestDocuments` and, in the answer of `PUT /fiscal`, `closedTestDocuments` on the account; and a new document status, `CLOSED`. If your client has a closed list of statuses, add it.
 - The mock of Hacienda in `@talajs/dte-sv` now rejects documents made for the other environment, as Hacienda does.
 

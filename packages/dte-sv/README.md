@@ -70,7 +70,7 @@ To change a sale's buyer afterwards (or turn a *factura* into a *comprobante*), 
 - **The F-07 exports contain only production documents.** In test, they contain only test ones.
 - The password and the certificate stay as they are: enter the production ones in the same dialog.
 
-**Back to test:** possible, but refused while production documents wait to be sent. Send them or record their results first. If a production sale is refunded while the account is in test, its invoice isn't invalidated: a review item says so, and you correct it after switching back to production.
+**Back to test:** possible, but refused while production documents wait to be sent. Send them or record their results first. If a production sale is refunded while the account is in test, its invoice isn't invalidated: a review item says so, and you correct it after switching back to production. The same if the switch interrupts a reissue, with the replacement accepted and the original still valid: a review item names the original. After switching back to production, choose **Invalidate** next to it in the order's history. Until then the sale is in the F-07 export twice.
 
 **Notes:**
 - **Tax rates:** lines must be IVA 13% or exempt (0%). Set the store's prices to include tax.
