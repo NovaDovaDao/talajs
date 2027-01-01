@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { checkoutContext } from '../src/domain/checkout.js'
 import { getOrder } from '../src/domain/orders.js'
 import type { FiscalAccountContext, FiscalAdapter, StoredDocument } from '../src/index.js'
+import { clientIp } from '../src/lib/rate-limit.js'
 import { cafe } from './fixtures.js'
 import { call, createTestApp, type TestApp, testDb } from './helpers.js'
 
@@ -276,6 +277,25 @@ describe('each sale with an invoice has a private link', () => {
       expect((await get(ctx, order.id)).documentPage).toEqual(order.documentPage)
     }
     expect(new Set(sales.map(tokenOf)).size).toBe(2)
+  })
+
+  it('L1 makes each link from 16 bytes of the secure random source', async () => {
+    const ctx = await connected()
+    const made: string[] = []
+    const real = crypto.getRandomValues.bind(crypto)
+    vi.spyOn(crypto, 'getRandomValues').mockImplementation((array) => {
+      const filled = real(array)
+      if (filled instanceof Uint8Array && filled.length === 16) {
+        made.push(Array.from(filled, (b) => b.toString(16).padStart(2, '0')).join(''))
+      }
+      return filled
+    })
+    const order = await sell(ctx)
+    expect(made).toContain(tokenOf(order))
+    const replaced = await newLink(ctx, order.id)
+    expect(replaced.status).toBe(200)
+    expect(tokenOf(replaced.body)).not.toBe(tokenOf(order))
+    expect(made).toContain(tokenOf(replaced.body))
   })
 
   it('L1 works under any mount path', async () => {
@@ -594,6 +614,26 @@ describe('an unknown link tells nothing', () => {
     }
   })
 
+  it('U1 compares every digit of the link', async () => {
+    const ctx = await connected()
+    const order = await accepted(ctx)
+    const token = tokenOf(order)
+    const unknown = await visit(`${PAGE}/${'0'.repeat(32)}`)
+    for (const file of ['', '/pdf', '/json']) {
+      expect((await visit(`${PAGE}/${token}${file}`)).status).toBe(200)
+      const answers = await Promise.all(
+        Array.from(token, (digit, i) => {
+          const wrong = token.slice(0, i) + (digit === '0' ? '1' : '0') + token.slice(i + 1)
+          return visit(`${PAGE}/${wrong}${file}`)
+        }),
+      )
+      expect(answers).toHaveLength(32)
+      for (const [i, answer] of answers.entries()) {
+        expect([answer.status, answer.text], `digit ${i + 1}${file}`).toEqual([404, unknown.text])
+      }
+    }
+  })
+
   it('U2 does no database work for a malformed token', async () => {
     let opened = 0
     const app = createTestApp({
@@ -900,6 +940,29 @@ describe('the page protects personal data', () => {
     }
   })
 
+  it('V1 shows nothing about the customer in any state', async () => {
+    const ctx = await connected()
+    const { id, documentPage } = await accepted(ctx, await withBuyer(ctx))
+    for (const status of [
+      'PENDING',
+      'MANUAL',
+      'CONTINGENCY',
+      'REJECTED',
+      'ACCEPTED',
+      'VOIDED',
+      'CLOSED',
+    ] as const) {
+      await setDocument(id, { status })
+      for (const lang of ['es', 'en']) {
+        const page = await visit(`${documentPage.url}?lang=${lang}`)
+        expect(page.status).toBe(200)
+        for (const secret of [...Object.values(BUYER), ITEM, '543.21', '543,21', String(PRICE)]) {
+          expect(page.text, `${status} ${lang}`).not.toContain(secret)
+        }
+      }
+    }
+  })
+
   it('V2 protects each answer: page, files, 404, 429 and 500', async () => {
     const ctx = await connected()
     const order = await accepted(ctx)
@@ -1104,6 +1167,25 @@ describe('the page protects personal data', () => {
     expect((await visit(`${documentPage.url}/json`, { from })).status).toBe(429)
     const keys = await db.client.$queryRaw<{ key: string }[]>`SELECT key FROM tala_auth.rate_limit`
     expect(keys.filter((k) => k.key.includes(tokenOf({ documentPage })))).toEqual([])
+  })
+
+  it('V8 takes the address only from Cloudflare, not from a header that anyone can send', async () => {
+    const ctx = await connected()
+    const url = `${(await accepted(ctx)).documentPage.url}/json`
+    const forged = (address: string) => ({
+      'x-forwarded-for': address,
+      'x-real-ip': address,
+      'true-client-ip': address,
+      forwarded: `for="[${address}]"`,
+    })
+    const from = ip()
+    for (let i = 0; i < 30; i++) {
+      expect((await visit(url, { from, headers: forged(ip()) })).status).toBe(200)
+    }
+    expect((await visit(url, { from, headers: forged(ip()) })).status).toBe(429)
+    // And nobody can use up the limit of a different address.
+    expect((await visit(url, { headers: forged(from) })).status).toBe(200)
+    expect(clientIp(new Headers(forged(ip())))).toBe('unknown')
   })
 
   it('V8 counts exactly when requests come at once', async () => {

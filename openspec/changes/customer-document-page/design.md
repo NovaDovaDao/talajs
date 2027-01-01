@@ -335,9 +335,13 @@ Seed one fault, run the tests, and remove it. At least one named test must fail.
 | 22. Remove a limit | V8 |
 | 23. Put the two codes side by side, or exchange them | R1, R2 |
 | 24. Remove the NIT of the issuer from the receipt lines | R4 |
+| 25. Make the token with `Math.random` | L1 |
+| 26. Compare only the first 16 digits of the token | U1 |
+| 27. Take the address for the limit from `x-forwarded-for` | V8 |
+| 28. Show the name of the buyer on the page of an invalidated document | V1 |
 
-No test can find a token that comes from a weak random source (`Math.random`). The validator reads
-`newDocumentToken` and confirms `crypto.getRandomValues` with 16 bytes.
+The validation added faults 25 to 28. For fault 25, the test records what `crypto.getRandomValues` gives
+and looks for the token in it.
 
 ### What a build VM needs
 
