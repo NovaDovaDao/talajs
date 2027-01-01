@@ -94,3 +94,13 @@ Write the test of each scenario before its code. Test titles start with the iden
 - [x] 9.2 Tests F10 and F11 in `api`, and in `dte-sv` with the document that the mock receives. Seed
   fault 22.
 - [x] 9.3 `docs/design/dte.md`, `packages/dte-sv/README.md` and the changeset.
+
+## 10. Chains, many originals, and the text of the item
+
+- [x] 10.1 `reviewReplacedOriginals`: also find an original whose replacement was replaced or
+  invalidated later, and name the newest valid one in the chain (design, decision 7).
+- [x] 10.2 Use a constant number of queries.
+- [x] 10.3 The text says only what Tala knows, and gives the steps for the two cases. The admin dialog
+  says the same.
+- [x] 10.4 Tests F12 and F13. Seed faults 23 and 24.
+- [x] 10.5 `docs/design/dte.md`, `packages/dte-sv/README.md` and the changeset.

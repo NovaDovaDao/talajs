@@ -175,11 +175,11 @@ the environment of an account when the settings do not contain `production`.
   created
 
 ### Requirement: A replaced production document that is still valid is not forgotten
-When an account changes to test and a production document that was replaced is still valid, Tala SHALL
-make one open review item for it. The item SHALL say that the replacement is accepted, that the
-original is still valid at the authority, and that a person must invalidate the original in
-production. If the reissue then fails, its answer SHALL contain the same text. Tala SHALL close the
-item only when the authority accepts the invalidation of the original.
+When an account changes to test, Tala SHALL make one open review item for each production document that
+has the status `ACCEPTED` and a replacement that was accepted at some time. The number of statements
+SHALL NOT increase with the number of documents. If the reissue then fails, its answer SHALL contain
+the text of the item. Tala SHALL close the item only when the authority accepts the invalidation of
+the original.
 
 #### Scenario: F6 The change occurs between the two steps
 - **WHEN** the authority accepted the replacement, by automatic sending or with a result recorded by
@@ -210,6 +210,24 @@ item only when the authority accepts the invalidation of the original.
 - **WHEN** the account changes to test after a complete reissue or after a credit note, or the change
   is refused
 - **THEN** no review item is created
+
+#### Scenario: F13 Many originals
+- **WHEN** the account changes to test with 3 and with 50 such originals
+- **THEN** the change uses the same number of statements, and each original has one open item
+- **AND** a later change, or two changes at the same time, make no second item
+
+### Requirement: The review item says only what Tala knows
+The item SHALL say that Tala has no confirmation that the original was invalidated, and tell the
+person to examine it at the authority first. It SHALL give the steps for an original that is valid and
+for one that is already invalidated. It SHALL name the newest valid replacement in the chain, or the
+newest one if none is valid.
+
+#### Scenario: F12 The replacement was replaced too
+- **WHEN** B replaced A and A is not invalidated, C replaced B, and the account changes to test
+- **THEN** one review item is open for A, and it names C
+- **AND** if no replacement in the chain is valid, the item names the newest one and says that it was
+  invalidated later
+- **AND** an original whose replacements were never accepted gets no item
 
 ### Requirement: An invalidation by hand names the accepted replacement
 When a person invalidates a document that has an accepted replacement in the same environment, Tala

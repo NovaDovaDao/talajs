@@ -175,13 +175,26 @@ signed (manual) is refused when the account changed in the meantime.
   correct, and it must not lock the account.
 - **Refund of a production sale during test:** one review item, reason `other_environment`. The
   invalidation is a legal duty, so it must not disappear.
-- **A reissue that is not complete:** the replacement is accepted, and the original is still valid.
-  No document waits, so the change is permitted. One review item for the original, reason
-  `original_still_valid`.
+- **A reissue that is not complete:** the replacement was accepted, and Tala has no confirmation that
+  the original was invalidated. No document waits, so the change is permitted. One review item for the
+  original, reason `original_still_valid`.
+  - **Which originals:** status `ACCEPTED`, with a replacement that is `ACCEPTED`, or `VOIDED` with a
+    stamp. Without the second part, a chain is not found: B replaced A, then C replaced B.
+  - **Which replacement the item names:** the newest valid one in the chain, by `issuedAt`. If none is
+    valid, the newest one, and the text says that it was invalidated later. Then the original is
+    possibly the only valid document, so the text says to invalidate it only if the sale was undone.
+  - **What the text says:** only what Tala knows. The authority can have accepted an invalidation
+    whose answer was lost, and then a second one is refused. Thus the person examines the original at
+    the authority first. If it is already invalidated, they send by hand, invalidate, and record the
+    stamp.
+  - **Constant number of queries:** the replacements, the originals, the open items, and one
+    `createMany`. Sales wait for the lock, and the transaction has a limit of 5 s. With queries for
+    each original, 500 originals and a network delay of 2 ms were sufficient to stop the change.
   - **Who makes it:** `PUT /fiscal`, under its `FOR UPDATE` lock. Each answer of the authority is
     written under the `FOR SHARE` lock, so the change sees each replacement that is accepted, and no
     moment stays between the two steps. It also works when the request of the reissue stops. Only
-    the change writes this item, one at a time, so two items for one document cannot occur.
+    the change writes this item, one at a time, so two items for one document cannot occur. It reads
+    the open items under the lock and makes only those that are missing.
   - **Who closes it:** `originalInvalidated`, in the transaction that sets the original to `VOIDED`
     (`invalidateRow`, or `recordResult` for an invalidation sent by hand). It uses `resolveReviews`,
     as a resend and a recorded result do. An invalidation that was on its way thus closes the item.
@@ -220,7 +233,7 @@ those records before they export.
   `closedTestDocuments`, because sales can occur while the dialog is open.
 - **List and order card:** a "Test" label on test documents when the account is in production, the
   label "Closed", and no action for a document of the other environment.
-- **History of an order:** "Invalidate" for a document that was replaced and is still valid. The card
+- **History of an order:** "Invalidate" for a document that was replaced and is not invalidated. The card
   of the order acts on the replacement, so without this action a person who follows the review item
   would invalidate the wrong document.
 - **Exports card:** one sentence that says which environment the files contain.
@@ -236,8 +249,8 @@ original this was not correct: the sale is still valid, and a different document
   rejected, invalidated or in the other environment, does not count. A credit or debit note is not a
   replacement.
 - **More than one accepted replacement:** the newest, by `issuedAt`. This occurs after a second
-  reissue of the same original. The review item (decision 7) names the same one, and a refund also
-  acts on the newest document.
+  reissue of the same original. The review item (decision 7) names the same one, if no replacement
+  was replaced itself. A refund also acts on the newest document.
 - **How:** one query in `invalidateDocument`, with `inEnvironment`. `invalidateRow`, the adapter
   interface and `dte-sv` do not change. A full refund and the reissue send what they sent before.
 - **Rejected:** a reason in the request. A person could select one that does not agree with the
@@ -252,7 +265,7 @@ Test titles start with the identifier of the scenario, so that one command runs 
 
 | Scenarios | Command |
 |---|---|
-| A1, B3, C1 to C5, D1 to D5, E1 to E4, F1 to F11, G1 to G4 | `pnpm --filter @talajs/api exec vitest run test/fiscal-environment.test.ts -t "<id> "` |
+| A1, B3, C1 to C5, D1 to D5, E1 to E4, F1 to F13, G1 to G4 | `pnpm --filter @talajs/api exec vitest run test/fiscal-environment.test.ts -t "<id> "` |
 | A2, A3, D6 | `pnpm --filter @talajs/db exec vitest run src/fiscal-environments.test.ts -t "<id> "` |
 | B1, B2, C6, F8 with the amounts of the export, F10 and F11 with the document that the mock receives, and G1 with control numbers | `pnpm --filter @talajs/dte-sv exec vitest run test/worker/environments.test.ts -t "<id> "` |
 | D1 (text of the dialog), F8 (action in the history) | `pnpm --filter @talajs/admin exec vitest run --project node src/lib/fiscal-environment.test.ts` |
@@ -297,6 +310,8 @@ Seed one fault, run the tests, and remove it. At least one named test must fail.
 | 20. Do not close the item in `originalInvalidated` | F7, F8 |
 | 21. Call `invalidateRow` and not `invalidateReplaced` in `reissueDocument` and `recordResult` | F6, F7 |
 | 22. Always send `rescinded` and no replacement in `invalidateDocument` | F10 |
+| 23. Accept only replacements with the status `ACCEPTED` in `reviewReplacedOriginals` | F12 |
+| 24. Use `reviewOnce` for each original in `reviewReplacedOriginals` | F13 |
 
 ### What a build VM needs
 
@@ -339,12 +354,19 @@ These gaps are not caused by the environments. They exist in release 0.22 also:
   two replacements are valid.
 - **A refund of such a sale** invalidates only the newest document.
 - **A replacement that was itself replaced** is invalidated, so it is not an accepted replacement. If
-  the first original is still valid then, an invalidation by hand sends `rescinded` for it.
+  the first original is still valid then, an invalidation by hand sends `rescinded` for it, although
+  the review item (decision 7) names the newest valid document.
+- **An original that the authority already invalidated** (the answer was lost) cannot be recorded
+  directly. The owner must change to manual sending and back, and sales in that time wait also.
 - **The review item of a refund in the other environment (F4)** is closed by a person in the queue,
   not by the invalidation.
 
 Other work:
 
+- **An open review item keeps its text.** If the replacement that it names is replaced or invalidated
+  later, the item still names it. The next change does not correct the item.
+- **An answer that comes before the change** does not contain the text of the item: the reissue failed
+  while no item existed.
 - Ask for a new password and certificate at the change. Now the account keeps the test password until
   the owner types a new one, and the reverse on a change back.
 - `runExport`, `downloadDocuments` and a `storeId` filter: for a manager with a store limit, the limit
