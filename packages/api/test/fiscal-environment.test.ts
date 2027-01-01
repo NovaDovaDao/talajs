@@ -1,7 +1,8 @@
 import { env } from 'cloudflare:workers'
 import { uuidv7 } from '@talajs/contracts'
 import type { Prisma, TalaDb } from '@talajs/db'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import pg from 'pg'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authorityFor, type StoredRow } from '../src/domain/fiscal-environment.js'
 import { HttpError } from '../src/errors.js'
 import {
@@ -392,14 +393,14 @@ const reviews = async (ctx: Cafe, open: 'OPEN' | 'RESOLVED' = 'OPEN') =>
 const numberOf = (order: { fiscal: { number: string } }) =>
   Number(order.fiscal.number.split('-')[1])
 
-/** Waits until a statement waits for the account's lock. Not a fixed wait: it asks Postgres. */
-async function someoneWaitsForTheAccount() {
+/** Waits until `n` statements wait for the account's lock. Not a fixed wait: it asks Postgres. */
+async function someoneWaitsForTheAccount(n = 1) {
   for (;;) {
     const [found] = await db.client.$queryRaw<{ n: bigint }[]>`
       SELECT count(*) AS n FROM pg_stat_activity
       WHERE wait_event_type = 'Lock' AND query LIKE '%tala.fiscal_account%FOR UPDATE%'
         AND pid <> pg_backend_pid()`
-    if (found && found.n > 0n) return 'waiting' as const
+    if (found && found.n >= BigInt(n)) return 'waiting' as const
   }
 }
 
@@ -1074,8 +1075,10 @@ describe('a replaced production document that is still valid', () => {
     })
     const text = open[0]?.details.message ?? ''
     expect(text).toContain(`${replacement.number} replaced ${original.number} and was accepted`)
-    expect(text).toContain(`${original.number} is still valid at the tax authority`)
-    expect(text).toContain(`Someone must invalidate ${original.number} in production`)
+    expect(text).toContain(`Tala has no confirmation that ${original.number} was invalidated`)
+    expect(text).toContain(`First look up ${original.number} at the tax authority`)
+    expect(text).toContain(`If ${original.number} is valid, invalidate it from its order`)
+    expect(text).toContain(`If ${original.number} is already invalidated, set Sending to by hand`)
     if (answerText !== undefined) expect(answerText).toContain(text)
   }
 
@@ -1270,6 +1273,146 @@ describe('a replaced production document that is still valid', () => {
     expect(authority.invalidations.map((i) => i.id)).toEqual([(await row(id)).externalId])
     return authority.invalidations.map(({ reason, replacement }) => [reason, replacement])[0]
   }
+
+  /** The open items: the document, the replacement that each one names, and its text. */
+  const items = async (ctx: Cafe) =>
+    (await reviews(ctx)).map(({ subjectId, details }) => ({
+      subjectId,
+      replacementId: (details as { replacementId?: string }).replacementId,
+      text: details.message,
+    }))
+
+  it('F12 the replacement was replaced too: the item names the newest valid one', async () => {
+    const ctx = await connected({ production: true })
+    const a = (await sold(ctx)).fiscal
+    const b = await unfinished(ctx, a.id)
+    expect((await reissue(ctx, b.id)).status).toBe(200)
+    const c = await replacementOf(b.id)
+    expect([await status(a.id), await status(b.id), c.status]).toEqual([
+      'ACCEPTED',
+      'VOIDED',
+      'ACCEPTED',
+    ])
+    expect(await sales(ctx)).toHaveLength(2)
+    expect((await put(ctx, { production: false })).status).toBe(200)
+    const open = await items(ctx)
+    expect(open).toMatchObject([{ subjectId: a.id, replacementId: c.id }])
+    expect(open[0]?.text).toContain(`${c.number} replaced ${a.number} and was accepted`)
+
+    // Back in production, the item leads to the end: the sale counts one time.
+    await put(ctx, { production: true })
+    expect((await ctx.api.post(`/fiscal-documents/${a.id}/invalidate`, {})).status).toBe(200)
+    expect(await sales(ctx)).toEqual([c.number])
+    expect(await reviews(ctx)).toEqual([])
+  })
+
+  it('F12 each valid original of a chain gets an item that names the newest valid one', async () => {
+    const ctx = await connected({ production: true })
+    const a = (await sold(ctx)).fiscal
+    const b = await unfinished(ctx, a.id)
+    const c = await unfinished(ctx, b.id)
+    // The last one was replaced and invalidated later: it's the newest, but not valid.
+    expect((await reissue(ctx, c.id)).status).toBe(200)
+    const d = await replacementOf(c.id)
+    expect((await ctx.api.post(`/fiscal-documents/${d.id}/invalidate`, {})).status).toBe(200)
+    await put(ctx, { production: false })
+    const open = await items(ctx)
+    const named = new Map(open.map((i) => [i.subjectId, i.replacementId]))
+    expect(open).toHaveLength(2)
+    // After B, no replacement is valid: the newest is named, and the text doesn't count the sale.
+    expect(named).toEqual(
+      new Map([
+        [a.id, b.id],
+        [b.id, d.id],
+      ]),
+    )
+    const text = open.find((i) => i.subjectId === b.id)?.text
+    expect(text).toContain(`${d.number} was invalidated later`)
+    expect(text).toContain(`If ${b.number} is valid and the sale was undone, invalidate it`)
+    expect(text).not.toContain('counts more than once')
+  })
+
+  it('F12 a replacement that was never accepted makes no item', async () => {
+    const ctx = await connected({ production: true })
+    const rejected = (await sold(ctx)).fiscal
+    authority.answer = 'reject'
+    expect((await reissue(ctx, rejected.id)).body.status).toBe('REJECTED')
+    authority.answer = 'accept'
+    // Voided before it was accepted: it has no stamp.
+    const voided = (await sold(ctx)).fiscal
+    await change((await unfinished(ctx, voided.id)).id, { status: 'VOIDED', stamp: null })
+    expect((await put(ctx, { production: false })).status).toBe(200)
+    expect((await reviews(ctx)).map((r) => r.details.reason)).toEqual(['rejected'])
+  })
+
+  /** A business with `n` originals whose invalidation isn't confirmed: copies of a real one. */
+  async function withOriginals(n: number) {
+    const ctx = await connected({ production: true })
+    const { fiscal } = await sold(ctx)
+    const replacement = await unfinished(ctx, fiscal.id)
+    const original = await row(fiscal.id)
+    const copy = (doc: typeof original, id: string, relatedId: string | null) =>
+      ({
+        ...doc,
+        id,
+        relatedId,
+        number: `COPY-${id}`,
+        externalId: id,
+      }) as Prisma.FiscalDocumentCreateManyInput
+    const pairs = Array.from({ length: n - 1 }, () => [uuidv7(), uuidv7()] as const)
+    await db.client.fiscalDocument.createMany({
+      data: pairs.flatMap(([a, b]) => [copy(original, a, null), copy(replacement, b, a)]),
+    })
+    return { ctx, originals: [fiscal.id as string, ...pairs.map(([a]) => a)].sort() }
+  }
+  const openFor = async (ctx: Cafe) =>
+    (
+      await db.client.reviewItem.findMany({
+        where: { tenantId: ctx.t.tenantId, status: 'OPEN' },
+        select: { subjectId: true },
+      })
+    )
+      .map((r) => r.subjectId)
+      .sort()
+
+  it('F13 the change uses as many statements for 50 originals as for 3', async () => {
+    /** The statements that the driver sends while the account changes to test. */
+    async function statements(ctx: Cafe) {
+      const query = vi.spyOn(pg.Client.prototype, 'query')
+      try {
+        expect((await put(ctx, { production: false })).status).toBe(200)
+        return query.mock.calls.length
+      } finally {
+        query.mockRestore()
+      }
+    }
+    const counts: number[][] = []
+    for (const n of [3, 50]) {
+      const { ctx, originals } = await withOriginals(n)
+      const first = await statements(ctx)
+      expect(await openFor(ctx)).toEqual(originals)
+      // The next change finds the items, and makes no second one.
+      await put(ctx, { production: true })
+      const next = await statements(ctx)
+      expect(await openFor(ctx)).toEqual(originals)
+      counts.push([first, next])
+    }
+    // Not zero: the driver is really watched.
+    expect(counts[0]?.every((count) => count > 5)).toBe(true)
+    expect(counts[1]).toEqual(counts[0])
+  })
+
+  it('F13 two changes at the same time make one item for each original', async () => {
+    const { ctx, originals } = await withOriginals(5)
+    const changes = await db.client.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM tala.fiscal_account WHERE tenant_id = ${ctx.t.tenantId}::uuid FOR SHARE`
+      const both = [put(ctx, { production: false }), put(ctx, { production: false })]
+      await someoneWaitsForTheAccount(2)
+      return both
+    })
+    expect((await Promise.all(changes)).map((r) => r.status)).toEqual([200, 200])
+    expect(await openFor(ctx)).toEqual(originals)
+  })
 
   for (const production of [true, false]) {
     const environment = production ? 'production' : 'test'

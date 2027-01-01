@@ -235,7 +235,9 @@ describe('a reissue that the change to test interrupts', () => {
       taxProfileId: null,
     })
     expect(answer.status).toBe(503)
-    expect(answer.body.error.message).toContain(`${fiscal.number} is still valid`)
+    expect(answer.body.error.message).toContain(
+      `Tala has no confirmation that ${fiscal.number} was invalidated`,
+    )
     const open = async () =>
       (await call('GET', `${c.base}/review-items?status=OPEN`)).body.data.map((r: any) => [
         r.subjectId,

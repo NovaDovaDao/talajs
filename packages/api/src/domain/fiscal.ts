@@ -203,8 +203,8 @@ async function testProgress(ctx: TenantContext, adapter: FiscalAdapter) {
 /**
  * Connect the account or change its settings. A change to production closes the test documents
  * that still wait; a change back to test is refused while production documents wait, and makes a
- * review item for each replaced document that is still valid. Without `production` in the
- * settings, the account keeps its environment.
+ * review item for each replaced document whose invalidation isn't confirmed. Without `production`
+ * in the settings, the account keeps its environment.
  */
 export async function setupFiscalAccount(ctx: TenantContext, settings: Record<string, unknown>) {
   const adapter = requireAdapter(ctx)
@@ -1164,59 +1164,98 @@ async function resolveReviews(
   })
 }
 
-// ── a replaced original that is still valid ──────────────────────────────────
+// ── a replaced original without a confirmed invalidation ─────────────────────
 
-/** The reason of the review item for a replaced document that the authority still holds valid. */
+/** The reason of the review item for a replaced document that Tala can't say is invalidated. */
 const ORIGINAL_VALID = 'original_still_valid'
 
 type Named = Pick<DocumentRow, 'number' | 'externalId'>
 
-/** For the review item and for the answer to whoever asked for the replacement. */
-function originalValidText(original: Named, replacement: Named) {
+/**
+ * For the review item and for the answer to whoever asked for the replacement. It says only what
+ * Tala knows: the authority can have accepted an invalidation whose answer was lost.
+ */
+function originalValidText(original: Named, replacement: Named & Pick<DocumentRow, 'status'>) {
   const old = original.number ?? original.externalId
-  return `Tax document ${replacement.number ?? replacement.externalId} replaced ${old} and was accepted, but ${old} is still valid at the tax authority, so the sale counts twice. Someone must invalidate ${old} in production: switch tax documents to production if they are in test, then invalidate ${old} from its order.`
+  const by = replacement.number ?? replacement.externalId
+  const stands = replacement.status === 'ACCEPTED'
+  return [
+    `Tax document ${by} replaced ${old} and was accepted, but Tala has no confirmation that ${old} was invalidated.`,
+    stands
+      ? `If ${old} is still valid, the sale counts more than once.`
+      : `${by} was invalidated later.`,
+    `First look up ${old} at the tax authority. Then switch tax documents to production.`,
+    `If ${old} is valid${stands ? '' : ' and the sale was undone'}, invalidate it from its order.`,
+    `If ${old} is already invalidated, set Sending to by hand, invalidate ${old} from its order, record the authority's stamp, then set Sending back.`,
+  ].join(' ')
 }
 
 /**
- * The account changes to test: a replacement that was accepted while its original is still valid
- * can't be finished there, and nothing else would say so. Make one review item for each original.
- * Call it under the account's exclusive lock: then no change falls between the two steps of a
- * reissue without being seen. If the invalidation is already on its way and the authority accepts
- * it, `originalInvalidated` closes the item.
+ * The account changes to test: a replaced document whose invalidation isn't confirmed can't be
+ * finished there, and nothing else would say so. Make one review item for each. Call it under the
+ * account's exclusive lock: then no change falls between the two steps of a reissue without being
+ * seen, and no other change makes the same items. Sales wait for that lock, so the number of
+ * queries doesn't depend on the number of documents. If the invalidation is already on its way and
+ * the authority accepts it, `originalInvalidated` closes the item.
  */
 async function reviewReplacedOriginals(tx: TenantTx, adapter: FiscalAdapter, tenantId: string) {
-  const valid = {
+  const sales = {
     ...inEnvironment({ production: true }),
-    status: 'ACCEPTED' as const,
     kind: { in: Object.keys(adapter.kinds) },
   }
   const replacements = await tx.fiscalDocument.findMany({
-    where: { ...valid, relatedId: { not: null } },
+    where: {
+      ...sales,
+      relatedId: { not: null },
+      // Invalidated replacements were accepted first; they count.
+      OR: [{ status: 'ACCEPTED' }, { status: 'VOIDED', stamp: { not: null } }],
+    },
     orderBy: { issuedAt: 'asc' },
-    select: { relatedId: true, id: true, number: true, externalId: true },
+    select: { relatedId: true, id: true, number: true, externalId: true, status: true },
   })
-  const replacedBy = new Map(replacements.map((r) => [r.relatedId, r]))
+  // A replacement can be replaced too. For each document, the one to name is the newest valid one
+  // after it in the chain, or the newest if none is valid: later ones overwrite earlier ones.
+  const replaces = new Map(replacements.map((r) => [r.id, r.relatedId]))
+  const replacedBy = new Map<string, (typeof replacements)[number]>()
+  for (const status of ['VOIDED', 'ACCEPTED'] as const) {
+    for (const r of replacements.filter((r) => r.status === status)) {
+      for (let id = r.relatedId; id; id = replaces.get(id) ?? null) replacedBy.set(id, r)
+    }
+  }
   const originals = await tx.fiscalDocument.findMany({
-    where: { ...valid, id: { in: [...replacedBy.keys()].filter((id) => id !== null) } },
+    where: { ...sales, status: 'ACCEPTED', id: { in: [...replacedBy.keys()] } },
     select: { id: true, number: true, externalId: true, orderId: true },
   })
-  for (const original of originals) {
-    const replacement = replacedBy.get(original.id)
-    if (!replacement) continue
-    await reviewOnce(
-      tx,
-      tenantId,
-      original.id,
-      {
-        message: originalValidText(original, replacement),
-        reason: ORIGINAL_VALID,
-        orderId: original.orderId,
-        documentId: original.id,
-        replacementId: replacement.id,
-      },
-      { perReason: true },
-    )
-  }
+  const open = await tx.reviewItem.findMany({
+    where: {
+      kind: 'FISCAL',
+      subjectType: 'fiscal_document',
+      status: 'OPEN',
+      details: { path: ['reason'], equals: ORIGINAL_VALID },
+    },
+    select: { subjectId: true },
+  })
+  const known = new Set(open.map((item) => item.subjectId))
+  await tx.reviewItem.createMany({
+    data: originals.flatMap((original) => {
+      const replacement = replacedBy.get(original.id)
+      if (!replacement || known.has(original.id)) return []
+      return {
+        id: uuidv7(),
+        tenantId,
+        kind: 'FISCAL' as const,
+        subjectType: 'fiscal_document',
+        subjectId: original.id,
+        details: {
+          message: originalValidText(original, replacement),
+          reason: ORIGINAL_VALID,
+          orderId: original.orderId,
+          documentId: original.id,
+          replacementId: replacement.id,
+        },
+      }
+    }),
+  })
 }
 
 /** The authority accepted a document's invalidation: it's void, and nobody has to do it any more. */
@@ -1230,7 +1269,7 @@ async function originalInvalidated(tx: TenantTx, id: string, actor: string) {
 
 /**
  * The second step of a reissue. When it fails because the account changed to test, or after such a
- * change, the answer says what the review item says: the original is still valid.
+ * change, the answer says what the review item says: what to do about the original.
  */
 async function invalidateReplaced(
   ctx: TenantContext,
