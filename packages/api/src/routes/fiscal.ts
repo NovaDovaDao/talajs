@@ -87,7 +87,7 @@ export function registerFiscalRoutes<E>(app: TalaApp<E>) {
       tags,
       summary: 'Connect or update the tax-document account',
       description:
-        "Owners. The adapter's settings, secrets included (passwords, certificate): they are stored encrypted and never returned. From then on, every completed sale gets a document.",
+        "Owners. The adapter's settings, secrets included (passwords, certificate): they are stored encrypted and never returned. From then on, every completed sale gets a document. Changing to production (`production: true`) closes the test documents that still wait, and `closedTestDocuments` says how many; changing back to test (`production: false`) is refused while production documents wait. Without `production`, the account keeps its environment.",
       request: { params: TenantParams, ...jsonBody(SetupFiscalAccount) },
       responses: { 200: json(FiscalAccount, 'The account'), ...errorResponses },
     }),
