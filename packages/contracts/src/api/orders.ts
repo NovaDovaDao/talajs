@@ -266,6 +266,13 @@ export const Order = z
     discounts: z.array(OrderDiscount),
     /** The sale's current tax document, when the business issues them. */
     fiscal: FiscalDocument.nullable(),
+    /**
+     * The page where the customer downloads the sale's tax document, with no sign-in: show `url` as
+     * a QR code or give it as a link. Whoever has it has the document, so don't log it. `language`
+     * (BCP 47) is the document's own. Null without a tax document, and for sales from before the page
+     * (`POST /orders/{id}/document-link` makes their link).
+     */
+    documentPage: z.object({ url: z.url(), language: z.string() }).nullable(),
     customer: OrderCustomer.nullable(),
     /**
      * Loyalty points on this order, once it has any: `earned` (net of refunds, welcome bonus

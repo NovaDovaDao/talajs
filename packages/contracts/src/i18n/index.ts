@@ -12,6 +12,7 @@ import { en, type MessageFormatters } from './en.js'
  * doesn't have falls back to the next pack, then to English.
  */
 
+export * from './document.js'
 export { en, type MessageFormatters }
 
 export type ShopMessageKey = keyof typeof en

@@ -319,6 +319,7 @@ export const AuditAction = z.enum([
   'order.lines_moved',
   'order.merged',
   'order.handed_off',
+  'order.document_link_replaced',
 ])
 export type AuditAction = z.infer<typeof AuditAction>
 
