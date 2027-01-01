@@ -66,6 +66,8 @@ The index on `(tenant_id, status, next_attempt_at)` exists, so there is no migra
 - **Work:** `settleRefunds(ctx, orderId)` replaces `invalidateIfRefunded`. It takes the lease in the
   same way as `claim`, does the steps below, and then sets null. It sets null only if the value is
   still its own lease, so a refund that arrives in the meantime is not lost.
+- **Full refund while a different worker has the lease:** the consumer sets the due time to just after
+  that lease and does not start. Thus two workers do not ask for the same invalidation.
 - **Not finished** (no answer, or a document that waits): due again after 10 minutes.
 - **Order of locks:** the account, then the order if the transaction changes it, then the documents of
   the order, by id.

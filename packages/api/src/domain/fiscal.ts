@@ -1661,7 +1661,7 @@ async function currentInvoice(db: Db, adapter: FiscalAdapter, orderId: string) {
       status: { notIn: ['VOIDED', 'CLOSED'] },
     },
     orderBy: [{ issuedAt: 'desc' }, { id: 'desc' }],
-    select: { id: true, status: true, production: true },
+    select: { id: true, status: true, production: true, nextAttemptAt: true },
   })
   return invoices.find((doc) => doc.status !== 'REJECTED') ?? invoices[0] ?? null
 }
@@ -1702,13 +1702,36 @@ export async function markRefundsDue(ctx: FiscalContext, orderId: string): Promi
       await inOtherEnvironment(tx, ctx.tenantId, invoice.id)
       return null
     }
+    const now = Date.now()
+    const held = invoice.nextAttemptAt?.getTime() ?? 0
+    // The sale is undone and another worker holds the invoice: it can be asking the authority to
+    // invalidate it, and two requests for one document are one too many. The sweep looks again
+    // after that worker's lease. (The changed value also tells that worker to leave it due.)
+    const busy = held > now && held <= now + LEASE_MS && leftOfSale(await paidFor(tx, orderId)) <= 0
     await tx.fiscalDocument.update({
       where: { id: invoice.id },
-      data: { nextAttemptAt: new Date() },
+      data: { nextAttemptAt: new Date(busy ? held + 1 : now) },
     })
-    return invoice.id
+    return busy ? null : invoice.id
   })
 }
+
+/** An order's successful payments, with their successful refunds. */
+const paidFor = (db: Db, orderId: string) =>
+  db.payment.findMany({
+    where: { orderId, status: 'SUCCESS' },
+    select: {
+      amountMinor: true,
+      refunds: {
+        where: { status: 'SUCCESS' },
+        select: { id: true, amountMinor: true, updatedAt: true },
+      },
+    },
+  })
+
+/** What the business keeps of a sale; 0 when it's refunded in full. */
+const leftOfSale = (payments: Awaited<ReturnType<typeof paidFor>>) =>
+  payments.reduce((s, p) => s + p.amountMinor - p.refunds.reduce((r, x) => r + x.amountMinor, 0), 0)
 
 /**
  * A refunded sale whose document isn't in the account's environment: nothing is sent. A test
@@ -1821,29 +1844,16 @@ async function refundWork(ctx: FiscalContext, adapter: FiscalAdapter, id: string
   if (await elsewhere()) return false
 
   const since = await documentedAt(ctx.db, orderId)
-  const payments = await ctx.db.payment.findMany({
-    where: { orderId, status: 'SUCCESS' },
-    select: {
-      amountMinor: true,
-      refunds: {
-        where: { status: 'SUCCESS' },
-        select: { id: true, amountMinor: true, updatedAt: true },
-      },
-    },
-  })
+  const payments = await paidFor(ctx.db, orderId)
   const refunds = payments
     .flatMap((p) => p.refunds)
     .filter((r) => !since || r.updatedAt >= since)
     .sort((a, b) => a.updatedAt.getTime() - b.updatedAt.getTime() || a.id.localeCompare(b.id))
   const last = refunds[refunds.length - 1]
   if (!last) return true
-  const left = payments.reduce(
-    (s, p) => s + p.amountMinor - p.refunds.reduce((r, x) => r + x.amountMinor, 0),
-    0,
-  )
   try {
     const done =
-      left <= 0
+      leftOfSale(payments) <= 0
         ? await undoSale(ctx, adapter, doc, last.updatedAt)
         : await adjustForRefunds(ctx, doc, refunds)
     if (done) {

@@ -437,6 +437,29 @@ describe('the tax work of a refund is never lost', () => {
     expect((await invoice(ctx, order)).status).toBe('ACCEPTED')
   })
 
+  it('R3 two refunds that undo the sale, processed at the same moment, ask the authority once', async () => {
+    const ctx = await connected()
+    const order = await sale(ctx)
+    await processEvents(order.id)
+    await refund(ctx, order, 300)
+    await refund(ctx, order, 400)
+    const [first, second] = await unprocessed(order.id)
+    const asking = gate()
+    const release = gate()
+    authority.onInvalidate = async () => {
+      asking.open()
+      if (authority.asked === 1) await release.opened
+    }
+    const delivery = deliver([first ?? ''])
+    await asking.opened
+    expect(await deliver([second ?? ''])).toBe(0)
+    release.open()
+    await delivery
+    expect(authority.asked).toBe(1)
+    expect((await invoice(ctx, order)).status).toBe('VOIDED')
+    expect(await reviews(ctx)).toEqual([])
+  })
+
   it('R8 the authority refuses: one review item with the reason, and no more tries', async () => {
     const ctx = await connected()
     const order = await sale(ctx)
