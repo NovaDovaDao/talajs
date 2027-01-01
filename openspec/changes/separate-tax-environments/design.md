@@ -92,7 +92,7 @@ Line numbers are those of the domain file at commit `4bf75b0`.
 | 8 | `POST …/{id}/resend` | `resendDocument` (1030) | Locks, compares, then builds. |
 | 9 | `POST …/{id}/reissue` | `reissueDocument` (1183) | Locks, compares the original, then issues. |
 | 10 | `POST …/{id}/adjust` | `adjustRow` (1315) | Locks, compares the original, then issues. |
-| 11 | `POST …/{id}/invalidate` | `invalidateRow` (1092) | Compares before the request. The event gets the environment of the document. |
+| 11 | `POST …/{id}/invalidate` | `invalidateRow` (1092) | Compares before the request. The event gets the environment of the document. An accepted replacement in the same environment gives the reason (decision 10). |
 | 12 | `POST …/{id}/result` | `recordResult` (1503) | Compares before it records. This also protects the invalidation of a replaced original. |
 | 13 | `GET /fiscal-documents/download` | `downloadDocuments` (1456) | `inEnvironment`. |
 | 14 | `GET …/{id}/download` | `downloadDocument` (1435) | No filter: it reads the history. The file contains the environment of the document. |
@@ -225,6 +225,24 @@ those records before they export.
   would invalidate the wrong document.
 - **Exports card:** one sentence that says which environment the files contain.
 
+### 10. The reason of an invalidation by hand
+
+`POST …/{id}/invalidate` always sent the reason `rescinded` and no replacement. For a replaced
+original this was not correct: the sale is still valid, and a different document stands for it. Now:
+
+- **With an accepted replacement in the same environment:** the reason `error`, and the replacement.
+  The authority receives the same as from the second step of a reissue.
+- **Without one:** `rescinded` and no replacement, as before. A replacement that waits, or that is
+  rejected, invalidated or in the other environment, does not count. A credit or debit note is not a
+  replacement.
+- **More than one accepted replacement:** the newest, by `issuedAt`. This occurs after a second
+  reissue of the same original. The review item (decision 7) names the same one, and a refund also
+  acts on the newest document.
+- **How:** one query in `invalidateDocument`, with `inEnvironment`. `invalidateRow`, the adapter
+  interface and `dte-sv` do not change. A full refund and the reissue send what they sent before.
+- **Rejected:** a reason in the request. A person could select one that does not agree with the
+  documents, and each client would need the new field.
+
 ## Validation
 
 All tests use the mock of Hacienda or an adapter in memory. No test contacts Hacienda, sends mail, or
@@ -234,9 +252,9 @@ Test titles start with the identifier of the scenario, so that one command runs 
 
 | Scenarios | Command |
 |---|---|
-| A1, B3, C1 to C5, D1 to D5, E1 to E4, F1 to F9, G1 to G4 | `pnpm --filter @talajs/api exec vitest run test/fiscal-environment.test.ts -t "<id> "` |
+| A1, B3, C1 to C5, D1 to D5, E1 to E4, F1 to F11, G1 to G4 | `pnpm --filter @talajs/api exec vitest run test/fiscal-environment.test.ts -t "<id> "` |
 | A2, A3, D6 | `pnpm --filter @talajs/db exec vitest run src/fiscal-environments.test.ts -t "<id> "` |
-| B1, B2, C6, F8 with the amounts of the export, and G1 with control numbers | `pnpm --filter @talajs/dte-sv exec vitest run test/worker/environments.test.ts -t "<id> "` |
+| B1, B2, C6, F8 with the amounts of the export, F10 and F11 with the document that the mock receives, and G1 with control numbers | `pnpm --filter @talajs/dte-sv exec vitest run test/worker/environments.test.ts -t "<id> "` |
 | D1 (text of the dialog), F8 (action in the history) | `pnpm --filter @talajs/admin exec vitest run --project node src/lib/fiscal-environment.test.ts` |
 | All | `pnpm check`, and `openspec validate separate-tax-environments --strict` |
 
@@ -278,6 +296,7 @@ Seed one fault, run the tests, and remove it. At least one named test must fail.
 | 19. Do not call `reviewReplacedOriginals` in `PUT /fiscal` | F6, F7, F8 |
 | 20. Do not close the item in `originalInvalidated` | F7, F8 |
 | 21. Call `invalidateRow` and not `invalidateReplaced` in `reissueDocument` and `recordResult` | F6, F7 |
+| 22. Always send `rescinded` and no replacement in `invalidateDocument` | F10 |
 
 ### What a build VM needs
 
@@ -319,9 +338,8 @@ These gaps are not caused by the environments. They exist in release 0.22 also:
 - **A second reissue of the same original** is permitted while its first replacement is valid. Then
   two replacements are valid.
 - **A refund of such a sale** invalidates only the newest document.
-- **`POST …/{id}/invalidate` always uses the reason "rescinded"** and names no replacement. For a
-  replaced original, "error" with the replacement is more correct. A change of what the authority
-  receives needs a decision.
+- **A replacement that was itself replaced** is invalidated, so it is not an accepted replacement. If
+  the first original is still valid then, an invalidation by hand sends `rescinded` for it.
 - **The review item of a refund in the other environment (F4)** is closed by a person in the queue,
   not by the invalidation.
 

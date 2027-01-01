@@ -211,6 +211,27 @@ item only when the authority accepts the invalidation of the original.
   is refused
 - **THEN** no review item is created
 
+### Requirement: An invalidation by hand names the accepted replacement
+When a person invalidates a document that has an accepted replacement in the same environment, Tala
+SHALL send the reason `error` and name that replacement, as the second step of a reissue does. If
+there is more than one, Tala SHALL name the newest. For a document without such a replacement, Tala
+SHALL send the reason `rescinded` and name no replacement.
+
+#### Scenario: F10 The document has an accepted replacement
+- **WHEN** the replacement is accepted, the original is still valid, and a person invalidates the
+  original
+- **THEN** the authority receives the reason `error` and the identity of the replacement, the same as
+  from the second step of a reissue. For El Salvador, this is `tipoAnulacion` 1 and the code of the
+  replacement in `codigoGeneracionR`
+- **AND** the replacement stays valid
+- **AND** with two accepted replacements, the authority receives the identity of the newest
+
+#### Scenario: F11 The document has no accepted replacement in its environment
+- **WHEN** a person invalidates a document that has no replacement, a replacement that is not
+  accepted, a replacement in the other environment, or only a credit note
+- **THEN** the authority receives the reason `rescinded` and no replacement. For El Salvador, this is
+  `tipoAnulacion` 2 and `codigoGeneracionR` null
+
 ### Requirement: Each environment has its own numbers
 Test documents SHALL NOT take or change a production number. In each environment, Tala SHALL NOT use a
 number two times, and production numbers that exist SHALL NOT change.

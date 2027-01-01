@@ -25,6 +25,8 @@ to production. Tala records the environment of each document, but almost no code
 - **Numbers:** each environment has its own counters. Production numbers that exist do not change.
 - **Data:** the migration corrects the environment of old `dte-sv` documents from the document
   itself.
+- **Invalidation by hand:** for a document with an accepted replacement, the authority receives the
+  reason `error` and the replacement, as from a reissue.
 - **API additions:** `production` on a tax document, `waitingTestDocuments` and
   `closedTestDocuments` on the account, and `CLOSED` in the document status.
 - **Mock authority:** it refuses a document that is sent to the wrong environment, as the real

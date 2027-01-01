@@ -86,3 +86,11 @@ Write the test of each scenario before its code. Test titles start with the iden
 - [x] 8.4 Tests F6 to F9, with a gate between the two steps, and F8 with the export of `dte-sv`. Seed
   faults 19 to 21.
 - [x] 8.5 `docs/design/dte.md`, `packages/dte-sv/README.md` and the changeset.
+
+## 9. The reason of an invalidation by hand
+
+- [x] 9.1 `invalidateDocument`: with an accepted replacement in the same environment, send `error` and
+  name the newest (design, decision 10).
+- [x] 9.2 Tests F10 and F11 in `api`, and in `dte-sv` with the document that the mock receives. Seed
+  fault 22.
+- [x] 9.3 `docs/design/dte.md`, `packages/dte-sv/README.md` and the changeset.
