@@ -255,6 +255,90 @@ describe('a reissue that the change to test interrupts', () => {
   })
 })
 
+describe('the reason of an invalidation by hand', () => {
+  /** What Hacienda received for a document: the last invalidation, as it was signed. */
+  function received(original: string) {
+    const events = hacienda.requests
+      .filter((r) => r.path === '/fesv/anulardte')
+      .map((r) => {
+        const [, body = ''] = (r.body as { documento: string }).documento.split('.')
+        const bytes = atob(body.replace(/-/g, '+').replace(/_/g, '/'))
+        return JSON.parse(
+          new TextDecoder().decode(Uint8Array.from(bytes, (ch) => ch.charCodeAt(0))),
+        )
+      })
+      .filter((e) => e.documento.codigoGeneracion === original)
+    expect(events).toHaveLength(1)
+    return {
+      ambiente: events[0].identificacion.ambiente,
+      tipoAnulacion: events[0].motivo.tipoAnulacion,
+      codigoGeneracionR: events[0].documento.codigoGeneracionR,
+    }
+  }
+  const reissue = (c: Cafe, id: string) =>
+    call('POST', `${c.base}/fiscal-documents/${id}/reissue`, { taxProfileId: null })
+  async function invalidate(c: Cafe, id: string) {
+    const done = await call('POST', `${c.base}/fiscal-documents/${id}/invalidate`, {})
+    expect([done.status, done.body.status], JSON.stringify(done.body)).toEqual([200, 'VOIDED'])
+  }
+
+  /** A sale whose reissue stopped before Hacienda got the invalidation: both are valid. */
+  async function replaced(c: Cafe) {
+    const { fiscal } = await sale(c)
+    invalidating.before = async () => {
+      throw new TypeError('fetch failed: no answer')
+    }
+    expect((await reissue(c, fiscal.id)).status).toBe(503)
+    const replacement = await testDb.client.fiscalDocument.findFirstOrThrow({
+      where: { relatedId: fiscal.id },
+    })
+    expect(replacement.status).toBe('ACCEPTED')
+    return { original: fiscal, replacement }
+  }
+
+  for (const [production, ambiente] of [
+    [true, '01'],
+    [false, '00'],
+  ] as const) {
+    it(`F10 Hacienda gets reason 1 and the replacement, as from a reissue (${ambiente})`, async () => {
+      const c = await cafe()
+      await change(c, production)
+      const automatic = await sale(c)
+      const reissued = await reissue(c, automatic.fiscal.id)
+      expect(reissued.status).toBe(200)
+      expect(received(code(automatic))).toEqual({
+        ambiente,
+        tipoAnulacion: 1,
+        codigoGeneracionR: reissued.body.externalId,
+      })
+
+      const { original, replacement } = await replaced(c)
+      await invalidate(c, original.id)
+      expect(received(original.externalId)).toEqual({
+        ambiente,
+        tipoAnulacion: 1,
+        codigoGeneracionR: replacement.externalId,
+      })
+    })
+  }
+
+  it('F11 Hacienda gets reason 2 and no replacement when none is accepted here', async () => {
+    const c = await cafe()
+    await change(c, true)
+    const rescinded = { ambiente: '01', tipoAnulacion: 2, codigoGeneracionR: null }
+    const alone = await sale(c)
+    await invalidate(c, alone.fiscal.id)
+    expect(received(code(alone))).toEqual(rescinded)
+
+    for (const data of [{ status: 'REJECTED' }, { production: false }] as const) {
+      const { original, replacement } = await replaced(c)
+      await testDb.client.fiscalDocument.update({ where: { id: replacement.id }, data })
+      await invalidate(c, original.id)
+      expect(received(original.externalId), JSON.stringify(data)).toEqual(rescinded)
+    }
+  })
+})
+
 describe('numbers', () => {
   it('G1 test and production have their own control numbers', async () => {
     const c = await cafe()
