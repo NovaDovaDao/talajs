@@ -22,7 +22,18 @@ const KEY = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32
 const NIT = '06142803901121'
 
 const hacienda = mockHacienda({ password: 'api-pw' })
-const adapter = dteSv({ fetch: hacienda.fetch })
+/** Runs once, before an invalidation reaches Hacienda. */
+const invalidating: { before: (() => Promise<void>) | null } = { before: null }
+const adapter = dteSv({
+  fetch: async (input, init) => {
+    const before = invalidating.before
+    if (before && String(input instanceof Request ? input.url : input).includes('/anulardte')) {
+      invalidating.before = null
+      await before()
+    }
+    return hacienda.fetch(input, init)
+  },
+})
 const db = (e: Cloudflare.Env) => createDb({ url: e.HYPERDRIVE.connectionString, driver: 'pg' })
 const app = createTalaApp<Cloudflare.Env>({
   db,
@@ -208,6 +219,39 @@ describe('the tax return contains one environment', () => {
     await refund(c, voided)
     expect((await book(c, 'documentos-anulados')).map((r) => r[9])).toEqual([code(voided)])
     expect(await book(c, 'ventas-consumidor-final')).toEqual([])
+  })
+})
+
+describe('a reissue that the change to test interrupts', () => {
+  it('F8 the sale counts twice until the original is invalidated, and a review item says so', async () => {
+    const c = await cafe()
+    await change(c, true)
+    const { fiscal } = await sale(c)
+    invalidating.before = async () => {
+      await change(c, false)
+      throw new TypeError('fetch failed: no answer')
+    }
+    const answer = await call('POST', `${c.base}/fiscal-documents/${fiscal.id}/reissue`, {
+      taxProfileId: null,
+    })
+    expect(answer.status).toBe(503)
+    expect(answer.body.error.message).toContain(`${fiscal.number} is still valid`)
+    const open = async () =>
+      (await call('GET', `${c.base}/review-items?status=OPEN`)).body.data.map((r: any) => [
+        r.subjectId,
+        r.details.reason,
+      ])
+    expect(await open()).toEqual([[fiscal.id, 'original_still_valid']])
+
+    await change(c, true)
+    const total = async () => (await book(c, 'ventas-consumidor-final')).map((r) => r[19])
+    expect(await total()).toEqual(['7.00'])
+    expect(await open()).toHaveLength(1)
+    const done = await call('POST', `${c.base}/fiscal-documents/${fiscal.id}/invalidate`, {})
+    expect(done.status, JSON.stringify(done.body)).toBe(200)
+    expect(await total()).toEqual(['3.50'])
+    expect(await open()).toEqual([])
+    expect((await book(c, 'documentos-anulados')).map((r) => r[9])).toEqual([code({ fiscal })])
   })
 })
 
