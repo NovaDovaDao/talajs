@@ -14,6 +14,7 @@ import type {
 } from '../fiscal.js'
 import { FiscalError } from '../fiscal.js'
 import { decryptSecret, encryptSecret } from '../lib/crypto.js'
+import { newDocumentToken } from '../lib/secrets.js'
 import { zip } from '../lib/zip.js'
 import type { TenantContext, TenantTx } from '../types.js'
 import { audit } from './audit.js'
@@ -42,7 +43,7 @@ export interface FiscalServices {
 
 type Db = TenantDb | TenantTx
 
-const DOCUMENT_SELECT = {
+export const DOCUMENT_SELECT = {
   id: true,
   tenantId: true,
   storeId: true,
@@ -508,7 +509,7 @@ async function saleOf(tx: Db, orderId: string, taxProfileId: string | null): Pro
 
 /**
  * Issue a completed order's document, inside the transaction that completes it. Does nothing
- * without an active account. Throws (rolling the sale back) when the adapter can't build one,
+ * without an active account. The sale gets the link to its document's page with it. Throws (rolling the sale back) when the adapter can't build one,
  * e.g. a business invoice with incomplete tax details: better to fix it at the counter.
  */
 export async function issueForOrder(
@@ -550,6 +551,11 @@ export async function issueForOrder(
       production: row.production,
       issuedAt: at,
     },
+  })
+  // The sale's private link, for the customer to download its document.
+  await tx.order.updateMany({
+    where: { id: orderId, documentToken: null },
+    data: { documentToken: newDocumentToken() },
   })
   return id
 }
@@ -1026,7 +1032,7 @@ export interface FiscalDocumentView {
   receipt: { label: string; value: string }[]
 }
 
-function view(adapter: FiscalAdapter | null, row: DocumentRow): FiscalDocumentView {
+export function view(adapter: FiscalAdapter | null, row: DocumentRow): FiscalDocumentView {
   const receipt = adapter && isSaleKind(adapter, row.kind) ? adapter.receipt(stored(row)) : null
   return {
     id: row.id,
