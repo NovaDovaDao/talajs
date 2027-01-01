@@ -427,6 +427,7 @@ export function fakeData(
             number: `DTE-${business ? '03' : '01'}-M001P001-000000000000001`,
             externalId: 'ABCD-1234',
             status: 'PENDING' as const,
+            production: false,
             stamp: null,
             qrUrl: 'https://admin.factura.gob.sv/consultaPublica?ambiente=00&codGen=ABCD-1234',
             relatedId: null,
