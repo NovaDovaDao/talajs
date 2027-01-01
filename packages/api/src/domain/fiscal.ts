@@ -1330,13 +1330,15 @@ async function originalInvalidated(
     await resolveReviews(tx, id, actor, 'The document was invalidated', reason)
   }
   if (!orderId || !isInvoiceKind(adapter, original.kind)) return
-  // "Still shows the full sale" isn't true of an invalidated invoice. A replacement gets its own.
-  const voided = await tx.fiscalDocument.findMany({
-    where: { orderId, status: 'VOIDED', kind: { in: Object.keys(adapter.kinds) } },
-    select: { id: true },
-  })
-  for (const doc of voided) {
-    await resolveReviews(tx, doc.id, actor, 'The document was invalidated', PARTIAL_REFUND)
+  // The sale is undone: no partial refund of it waits for a person any more.
+  if (leftOfSale(await paidFor(tx, orderId)) <= 0) {
+    const voided = await tx.fiscalDocument.findMany({
+      where: { orderId, status: 'VOIDED', kind: { in: Object.keys(adapter.kinds) } },
+      select: { id: true },
+    })
+    for (const doc of voided) {
+      await resolveReviews(tx, doc.id, actor, 'The sale was refunded in full', PARTIAL_REFUND)
+    }
   }
   // The refunds belong to the order's other valid invoice now, if it has one: e.g. the original,
   // when its replacement was invalidated first.
