@@ -68,10 +68,17 @@ The index on `(tenant_id, status, next_attempt_at)` exists, so there is no migra
   still its own lease, so a refund that arrives in the meantime is not lost.
 - **Full refund while a different worker has the lease:** the consumer sets the due time to just after
   that lease and does not start. Thus two workers do not ask for the same invalidation.
-- **One request for each document:** the full refund, the reissue and a person take the same lease under
-  the lock before they ask (`holdDocument`), and a worker checks that the lease is still its own. A
-  reissue that finds the original held sets the due time to just after that lease and answers 200. The
-  sweep then invalidates a replaced original, with reason 1, if the other worker did not.
+- **One request at a time for each document:** the full refund, the reissue and a person take the same
+  lease under the lock before they ask (`holdDocument`), and a worker checks that the lease is still its
+  own. A reissue that finds the original held sets the due time to just after that lease and answers 200.
+  The sweep then invalidates a replaced original, with reason 1, if the other worker did not.
+- **A second request is possible after a refusal.** The lease is for one document, but the request of a
+  reissue names two. A full refund can invalidate the replacement while the reissue asks for the
+  original. Hacienda then refuses the request, and the person gets error 422, which tells them to look up
+  the original. A review item says the same. The next sweep asks again without the replacement; this
+  succeeds, and the item closes. In tests of this race it occurred in 7 to 15 of 200 rounds. The end
+  state was correct in each round: each document was invalidated one time, and no review item stayed
+  open. A lock for both documents is not added for this.
 - **A document that becomes `VOIDED`** makes the refunds due on the other valid invoice of the order, if
   there is one. Without this, a full refund that invalidates the replacement first loses the original.
 - **Not finished** (no answer, or a document that waits): due again after 10 minutes.
@@ -87,17 +94,24 @@ original, which is still valid, and its refund would be lost. Thus `record` also
 the original when a replacement is rejected.
 
 **The answer to an invalidation is lost.** Hacienda then refuses the next request with code 15,
-"[campo] DOCUMENTO SE ENCUENTRA INVALIDADO" (MT 4.2, p. 22). Is that proof that it is the same document?
+"[campo] DOCUMENTO SE ENCUENTRA INVALIDADO" (MT 4.2, p. 22). Code 15 alone is not proof: an incorrect
+`VOIDED` hides a valid document, and no person looks at it. All these conditions are necessary:
 
-| Event | Proof |
+| Condition | If not |
 |---|---|
-| No replacement (full refund) | **Yes.** The event names one document, by its generation code, and the answer has the code of the event. |
-| With a replacement (reissue) | **Only if the answer names a field of the document.** If not, or if it names `codigoGeneracionR`, it can be about the replacement. |
+| `estado` is `RECHAZADO`, without a stamp, with code 15 | Not clear |
+| `codigoGeneracion` of the answer is the code of this event | Not clear |
+| `descripcionMsg` and each observation have only the text of the manual. Before it, only the name of a field of the document is permitted (`codigoGeneracion`, `numeroControl` or `selloRecibido`, with or without `documento.`). | Not clear: for example a document code, `codigoGeneracionR`, or a different reason |
+| If the event names a replacement: one text has the name of a field of the document | Not clear: it can be about the replacement |
+
+An answer without code 15 and without this text is an ordinary refusal. The same function
+(`alreadyInvalidated`) reads an answer that a person pastes.
 
 - **With proof:** the document is `VOIDED`. The event is `ACCEPTED` without a stamp, so that the
   document is one time in the voided documents of the F-07. If the first answer arrives later, the event
   with the stamp replaces it.
-- **Without proof:** one review item says what occurred and the next step.
+- **Without proof:** the document stays `ACCEPTED`. One review item says what occurred and the next step, for
+  a refund, a reissue and a person. It is written in the transaction that records the answer.
 - **No status query:** MT 4.3.1 (p. 23 and 24) gives `consultadte` only the states of the reception and
   the stamp of the DTE. It does not describe an invalidated document or the stamp of an invalidation. Thus
   it cannot prove the state and cannot give the stamp.
@@ -317,7 +331,7 @@ All tests use the mock of Hacienda or an adapter in memory, with certificates fr
 
 | Scenarios | Command |
 |---|---|
-| R1 to R11 | `pnpm --filter @talajs/api exec vitest run test/fiscal-refunds.test.ts -t "<id> "` |
+| R1 to R12 | `pnpm --filter @talajs/api exec vitest run test/fiscal-refunds.test.ts -t "<id> "` |
 | E1 to E19 | `pnpm --filter @talajs/dte-sv exec vitest run test/worker/return-events.test.ts -t "<id> "` |
 | S1 to S5 | `pnpm --filter @talajs/dte-sv exec vitest run test/unit/return-event.test.ts -t "<id> "` |
 | B1, B2 | `pnpm --filter @talajs/dte-sv exec vitest run test/unit/books.test.ts -t "<id> "` |
@@ -363,13 +377,18 @@ Seed one fault, run the tests, and remove it. At least one named test must fail.
 | 27. Do not take the lease before an invalidation | R9 |
 | 28. Do not make the refunds due on the other invoice of the order | R9 |
 | 29. Ignore that the document is already invalidated | R10 |
-| 30. Treat an answer that is not clear as proof | R10 |
+| 30. Treat an answer that is not clear as proof | R12 |
 | 31. Do not close the old `partial_refund` item | R11 |
 | 32. Do not check, before a request, that the lease is still its own | R3 |
 | 33. A reissue that finds the original held does not set the due time | R9 |
 | 34. Ignore an invalidation that waits to be sent by hand | R9 |
 | 35. Count a refusal that names the replacement as a refusal of the refund | R9 |
 | 36. Keep the lease after a request that failed | R9 |
+| 37. Remove one condition of the proof | `already-invalidated.test.ts` |
+| 38. Do not use the rule for pasted answers | `already-invalidated.test.ts`, R10 |
+| 39. Do not add the review item for an answer that is not clear | R12 |
+| 40. Remove the next step from a review item | R8, R12 |
+| 41. Close the `partial_refund` item only on the document that is invalidated now | R11 |
 
 ### What a build VM needs
 

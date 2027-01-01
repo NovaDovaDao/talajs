@@ -44,22 +44,33 @@ person what to do. This applies to each invoice kind.
 
 #### Scenario: R8 The authority refuses the invalidation
 - **WHEN** the authority refuses the invalidation of an invoice that never had a return event
-- **THEN** one open review item contains the reason, and the sweep does not send it again
+- **THEN** one open review item contains the reason and what the person does next, and the sweep does not
+  send it again
 
 #### Scenario: R9 A full refund during a reissue
 - **WHEN** an order is refunded in full while its invoice is reissued
-- **THEN** the original and its replacement are both invalidated
-- **AND** the authority gets one request for each of them
+- **THEN** the original and its replacement are both invalidated one time, and no review item stays open
+- **AND** Tala starts no request for a document while a different request for it is on its way and its lease
+  is valid
+- **AND** if the authority refuses the request of the reissue, because the refund invalidated the
+  replacement at that moment, the person gets error 422 and the next sweep asks again without the
+  replacement
 
 #### Scenario: R10 The answer to an invalidation is lost
 - **WHEN** the authority invalidates the document, its answer does not arrive, and it refuses the next
   request because the document is already invalidated
-- **THEN** the document is `VOIDED`, if the answer can only be about that document
-- **AND** if not, one review item says what occurred and what the person does next
+- **THEN** the document is `VOIDED`, if the answer proves that it is about that document
+
+#### Scenario: R12 The refusal is not proof
+- **WHEN** the authority says that a document is already invalidated, and its answer is not for this event,
+  names a different document or the replacement, gives a different reason, or is not complete
+- **THEN** the document stays `ACCEPTED`, also when a person pasted the answer
+- **AND** one open review item says what occurred and what the person does next
 
 #### Scenario: R11 A review item that is not true now
 - **WHEN** a sale has an open `partial_refund` item and the rest of it is then refunded
 - **THEN** the item closes when the document is invalidated
+- **AND** if the invoice was reissued between the two refunds, the item on the original also closes
 
 ### Requirement: An invoice shows the full sale
 Tala SHALL build each invoice from the payments of the completed sale. A later refund SHALL NOT change
