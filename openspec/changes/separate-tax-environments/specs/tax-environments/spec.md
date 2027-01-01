@@ -174,6 +174,43 @@ the environment of an account when the settings do not contain `production`.
 - **THEN** the document does not change, the authority receives no request, and no review item is
   created
 
+### Requirement: A replaced production document that is still valid is not forgotten
+When an account changes to test and a production document that was replaced is still valid, Tala SHALL
+make one open review item for it. The item SHALL say that the replacement is accepted, that the
+original is still valid at the authority, and that a person must invalidate the original in
+production. If the reissue then fails, its answer SHALL contain the same text. Tala SHALL close the
+item only when the authority accepts the invalidation of the original.
+
+#### Scenario: F6 The change occurs between the two steps
+- **WHEN** the authority accepted the replacement, by automatic sending or with a result recorded by
+  hand, and the account changes to test before the invalidation starts
+- **THEN** the API answers 409 `invalid_state` with the text of the review item, and the authority
+  receives no invalidation
+- **AND** one review item is open for the original
+- **AND** a second try and two sweeps create no item, document or number
+
+#### Scenario: F7 The change occurs during or after the second step
+- **WHEN** the account changes to test while the invalidation is on its way
+- **THEN** one review item is open, and it closes if the authority accepts the invalidation
+- **AND** if the authority refuses it or does not answer, or if the invalidation was only signed to
+  send it by hand, the item stays open and the answer contains its text
+- **AND** the change also makes the item when the original was already valid without need, for example
+  because its replacement was accepted after a contingency
+
+#### Scenario: F8 The original is invalidated in production
+- **WHEN** the account changes to production again and a person invalidates the original
+- **THEN** the item closes when the authority accepts the invalidation, or when a person records that
+  result, and other items of the document stay open
+- **AND** before that, more changes of the environment and a sweep do not close the item and do not
+  make a second one
+- **AND** the sales export contains the sale one time, and not two times as before
+- **AND** the admin shows the action "Invalidate" for the original in the history of the order
+
+#### Scenario: F9 Nothing is left to do
+- **WHEN** the account changes to test after a complete reissue or after a credit note, or the change
+  is refused
+- **THEN** no review item is created
+
 ### Requirement: Each environment has its own numbers
 Test documents SHALL NOT take or change a production number. In each environment, Tala SHALL NOT use a
 number two times, and production numbers that exist SHALL NOT change.

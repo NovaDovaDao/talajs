@@ -76,3 +76,13 @@ Write the test of each scenario before its code. Test titles start with the iden
   rollback, and the note for operators with their own adapter.
 - [x] 7.5 `pnpm build`, `pnpm format`, `pnpm check`, and
   `openspec validate separate-tax-environments --strict`.
+
+## 8. A reissue that the change to test interrupts
+
+- [x] 8.1 `PUT /fiscal`: make one review item for each replaced production document that is still valid
+  (design, decision 7). Close it when the original is invalidated.
+- [x] 8.2 The second step of a reissue answers with the text of the item.
+- [x] 8.3 Admin: "Invalidate" in the history of the order for that document.
+- [x] 8.4 Tests F6 to F9, with a gate between the two steps, and F8 with the export of `dte-sv`. Seed
+  faults 19 to 21.
+- [x] 8.5 `docs/design/dte.md`, `packages/dte-sv/README.md` and the changeset.

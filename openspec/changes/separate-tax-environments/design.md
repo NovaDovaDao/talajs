@@ -107,6 +107,7 @@ Line numbers are those of the domain file at commit `4bf75b0`.
 | 23 | MCP | `tools/read.ts` | No tool sends, changes or exports a tax document. `get_order` and `list_orders` do not return it. |
 | 24 | Example worker | `src/index.ts` | `createTalaApp`, `createTalaConsumer` and `sweepFiscal`: paths 1 to 20. No code change. |
 | 25 | `redeliverEvents` | `events/consumer.ts` | Puts an event in the queue again: path 3, 4 or 5. |
+| 26 | The second step of a reissue, after path 9 or 12 | `invalidateReplaced` → `invalidateRow` | Compares, as path 11. If the account changed after the first step, the change (path 17) already made a review item, and the answer contains its text (decision 7). |
 
 ### 4. Numbers: test gets a new counter, production keeps the old one
 
@@ -174,6 +175,22 @@ signed (manual) is refused when the account changed in the meantime.
   correct, and it must not lock the account.
 - **Refund of a production sale during test:** one review item, reason `other_environment`. The
   invalidation is a legal duty, so it must not disappear.
+- **A reissue that is not complete:** the replacement is accepted, and the original is still valid.
+  No document waits, so the change is permitted. One review item for the original, reason
+  `original_still_valid`.
+  - **Who makes it:** `PUT /fiscal`, under its `FOR UPDATE` lock. Each answer of the authority is
+    written under the `FOR SHARE` lock, so the change sees each replacement that is accepted, and no
+    moment stays between the two steps. It also works when the request of the reissue stops. Only
+    the change writes this item, one at a time, so two items for one document cannot occur.
+  - **Who closes it:** `originalInvalidated`, in the transaction that sets the original to `VOIDED`
+    (`invalidateRow`, or `recordResult` for an invalidation sent by hand). It uses `resolveReviews`,
+    as a resend and a recorded result do. An invalidation that was on its way thus closes the item.
+  - **Why a new reason:** `other_environment` tells about a refund, and the same document can have
+    both items. The kind stays `FISCAL`.
+  - **Rejected:** to make the item in the reissue when its second step fails. A Worker that stops
+    between the steps would leave no item.
+  - **Rejected:** to refuse the change until the original is invalidated. When the authority refuses
+    the invalidation, the account could not change any more.
 - **Accounts that are in this state now** keep their production documents. They wait until the
   account is in production again.
 
@@ -203,6 +220,9 @@ those records before they export.
   `closedTestDocuments`, because sales can occur while the dialog is open.
 - **List and order card:** a "Test" label on test documents when the account is in production, the
   label "Closed", and no action for a document of the other environment.
+- **History of an order:** "Invalidate" for a document that was replaced and is still valid. The card
+  of the order acts on the replacement, so without this action a person who follows the review item
+  would invalidate the wrong document.
 - **Exports card:** one sentence that says which environment the files contain.
 
 ## Validation
@@ -214,10 +234,10 @@ Test titles start with the identifier of the scenario, so that one command runs 
 
 | Scenarios | Command |
 |---|---|
-| A1, B3, C1 to C5, D1 to D5, E1 to E4, F1 to F5, G1 to G4 | `pnpm --filter @talajs/api exec vitest run test/fiscal-environment.test.ts -t "<id> "` |
+| A1, B3, C1 to C5, D1 to D5, E1 to E4, F1 to F9, G1 to G4 | `pnpm --filter @talajs/api exec vitest run test/fiscal-environment.test.ts -t "<id> "` |
 | A2, A3, D6 | `pnpm --filter @talajs/db exec vitest run src/fiscal-environments.test.ts -t "<id> "` |
-| B1, B2, C6, and G1 with control numbers | `pnpm --filter @talajs/dte-sv exec vitest run test/worker/environments.test.ts -t "<id> "` |
-| D1 (text of the dialog) | `pnpm --filter @talajs/admin exec vitest run --project node src/lib/fiscal-environment.test.ts` |
+| B1, B2, C6, F8 with the amounts of the export, and G1 with control numbers | `pnpm --filter @talajs/dte-sv exec vitest run test/worker/environments.test.ts -t "<id> "` |
+| D1 (text of the dialog), F8 (action in the history) | `pnpm --filter @talajs/admin exec vitest run --project node src/lib/fiscal-environment.test.ts` |
 | All | `pnpm check`, and `openspec validate separate-tax-environments --strict` |
 
 Run `pnpm install` and `pnpm build` first. This command finds adapter calls that go around the guard. It
@@ -255,6 +275,9 @@ Seed one fault, run the tests, and remove it. At least one named test must fail.
 | 16. Delete the old counter also when production documents exist | G3 |
 | 17. Remove the correction from migration 0027 | A2 |
 | 18. Remove the comparison from the mock | C6 |
+| 19. Do not call `reviewReplacedOriginals` in `PUT /fiscal` | F6, F7, F8 |
+| 20. Do not close the item in `originalInvalidated` | F7, F8 |
+| 21. Call `invalidateRow` and not `invalidateReplaced` in `reissueDocument` and `recordResult` | F6, F7 |
 
 ### What a build VM needs
 
@@ -285,6 +308,24 @@ The VM needs the network for the installation only. It needs no secret.
   recorded as test can let the counter start again. Decision 8 gives the check.
 
 ## Follow-up (not in this change)
+
+These gaps are not caused by the environments. They exist in release 0.22 also:
+
+- **A reissue that does not complete while the account stays in production.** The authority does not
+  answer the invalidation (503) or refuses it (422). The user gets the error, but no review item
+  exists, and the sale counts two times.
+- **A replacement that is not accepted immediately.** When a sweep, a contingency batch or a resend
+  gets it accepted later, nothing invalidates the original. Only `recordResult` does the second step.
+- **A second reissue of the same original** is permitted while its first replacement is valid. Then
+  two replacements are valid.
+- **A refund of such a sale** invalidates only the newest document.
+- **`POST …/{id}/invalidate` always uses the reason "rescinded"** and names no replacement. For a
+  replaced original, "error" with the replacement is more correct. A change of what the authority
+  receives needs a decision.
+- **The review item of a refund in the other environment (F4)** is closed by a person in the queue,
+  not by the invalidation.
+
+Other work:
 
 - Ask for a new password and certificate at the change. Now the account keeps the test password until
   the owner types a new one, and the reverse on a change back.
