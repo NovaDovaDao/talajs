@@ -59,22 +59,30 @@ export class HaciendaUnreachable extends Error {
   override name = 'HaciendaUnreachable'
 }
 
+/** What an answer also names, when it does: its environment, and the document of its event. */
+interface Named {
+  ambiente?: string
+  documento?: string
+}
+
 export type Reception =
-  | {
+  | ({
       status: 'accepted'
       codigoGeneracion: string
       stamp: string
       /** As Hacienda reports it: dd/MM/yyyy HH:mm:ss, San Salvador time. */
       processedAt: string | null
       observations: string[]
-    }
-  | {
+    } & Named)
+  | ({
       status: 'rejected'
       codigoGeneracion: string | null
       code: string | null
       message: string
       observations: string[]
-    }
+      /** Not a plain refusal: another `estado`, a stamp, or observations that aren't text. */
+      irregular?: true
+    } & Named)
 
 interface RawReception {
   estado?: string
@@ -84,10 +92,32 @@ interface RawReception {
   codigoMsg?: string | null
   descripcionMsg?: string | null
   observaciones?: string[] | null
+  ambiente?: unknown
+  documento?: unknown
+}
+
+const upper = (value: unknown) => String(value).trim().toUpperCase()
+
+const named = ({ ambiente, documento }: RawReception): Named => {
+  const code = (documento as { codigoGeneracion?: unknown } | null | undefined)?.codigoGeneracion
+  return {
+    ...(ambiente ? { ambiente: upper(ambiente) } : {}),
+    ...(code ? { documento: upper(code) } : {}),
+  }
 }
 
 const clean = (list: unknown) =>
   Array.isArray(list) ? list.filter((o): o is string => typeof o === 'string' && !!o.trim()) : []
+
+const plainRefusal = (raw: RawReception) => {
+  const list: unknown = raw.observaciones ?? []
+  return (
+    raw.estado === 'RECHAZADO' &&
+    !raw.selloRecibido &&
+    Array.isArray(list) &&
+    list.every((o) => typeof o === 'string')
+  )
+}
 
 export function reception(raw: RawReception): Reception {
   if (raw.estado === 'PROCESADO' && raw.selloRecibido) {
@@ -97,6 +127,7 @@ export function reception(raw: RawReception): Reception {
       stamp: raw.selloRecibido,
       processedAt: raw.fhProcesamiento ?? null,
       observations: clean(raw.observaciones),
+      ...named(raw),
     }
   }
   return {
@@ -105,7 +136,72 @@ export function reception(raw: RawReception): Reception {
     code: raw.codigoMsg ?? null,
     message: raw.descripcionMsg || 'Rejected by Hacienda',
     observations: clean(raw.observaciones),
+    ...(plainRefusal(raw) ? {} : { irregular: true }),
+    ...named(raw),
   }
+}
+
+/**
+ * Hacienda's code 15, "[campo] DOCUMENTO SE ENCUENTRA INVALIDADO" (Manual técnico v2.0, §4.2), and
+ * the fields with which an event names the document to invalidate.
+ */
+const INVALIDATED = 'DOCUMENTO SE ENCUENTRA INVALIDADO'
+const INVALIDATED_ONLY = new RegExp(
+  `^(?:\\[?(?:documento\\.)?(codigoGeneracion|numeroControl|selloRecibido)\\]? )?${INVALIDATED}\\.?$`,
+  'i',
+)
+
+interface InvalidationEvent {
+  identificacion: { codigoGeneracion: string; ambiente: string }
+  documento: { codigoGeneracion: string; codigoGeneracionR: unknown }
+}
+
+/** Does the answer name another environment or document than the event's? */
+const namesAnother = (answer: Named, event: InvalidationEvent) =>
+  (answer.ambiente !== undefined && answer.ambiente !== upper(event.identificacion.ambiente)) ||
+  (answer.documento !== undefined && answer.documento !== upper(event.documento.codigoGeneracion))
+
+/**
+ * Is an accepted invalidation clearly another one? The event's code and its document's both name
+ * this one; without a code, nothing says that it's another.
+ */
+export const acceptedAnother = (answer: Reception, event: InvalidationEvent) =>
+  answer.status === 'accepted' &&
+  (namesAnother(answer, event) ||
+    ![
+      '',
+      upper(event.identificacion.codigoGeneracion),
+      upper(event.documento.codigoGeneracion),
+    ].includes(upper(answer.codigoGeneracion)))
+
+/**
+ * Does a refused invalidation say that a document is invalidated already? `this`: it proves it for
+ * the event's document, so Tala can record it. A wrong `this` hides a valid document, so the
+ * answer must be for this event, with code 15 and the manual's text, and with nothing else: any
+ * other text, field or code makes it `unclear`, for a person to look up. An event can also name a
+ * replacement (`codigoGeneracionR`); then the text must name a field of the document too. Null when
+ * it was refused for another reason. The status query can't tell: the manual gives it no state for
+ * an invalidated document.
+ */
+export function alreadyInvalidated(
+  answer: Reception,
+  event: InvalidationEvent,
+): 'this' | 'unclear' | null {
+  if (answer.status !== 'rejected') return null
+  const texts = [answer.message, ...answer.observations].map((t) =>
+    String(t).replace(/\s+/g, ' ').trim(),
+  )
+  const code15 = /^0*15$/.test(String(answer.code).trim())
+  if (!code15 && !texts.some((t) => t.toUpperCase().includes(INVALIDATED))) return null
+  const said = texts.map((t) => INVALIDATED_ONLY.exec(t))
+  const proof =
+    code15 &&
+    !answer.irregular &&
+    upper(answer.codigoGeneracion) === upper(event.identificacion.codigoGeneracion) &&
+    !namesAnother(answer, event) &&
+    said.every((match) => match !== null) &&
+    (!event.documento.codigoGeneracionR || said.some((match) => match?.[1]))
+  return proof ? 'this' : 'unclear'
 }
 
 /** A correlative for `idEnvio` where Hacienda wants an integer. */

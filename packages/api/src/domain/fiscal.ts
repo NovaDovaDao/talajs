@@ -14,6 +14,7 @@ import type {
 } from '../fiscal.js'
 import { FiscalError } from '../fiscal.js'
 import { decryptSecret, encryptSecret } from '../lib/crypto.js'
+import { storableAnswer, storableText } from '../lib/storable.js'
 import { zip } from '../lib/zip.js'
 import type { TenantContext, TenantTx } from '../types.js'
 import { audit } from './audit.js'
@@ -41,6 +42,12 @@ export interface FiscalServices {
 }
 
 type Db = TenantDb | TenantTx
+
+/** What work on a document needs: a request's context, or the queue consumer's and the sweep's. */
+export type FiscalContext = Pick<
+  TenantContext,
+  'tenantId' | 'db' | 'actor' | 'fiscal' | 'encryptionKey'
+>
 
 const DOCUMENT_SELECT = {
   id: true,
@@ -127,12 +134,13 @@ async function accountRow(db: Db) {
 const inOutage = (row: Pick<AccountRow, 'production' | 'outageUntil'>) =>
   !row.production && !!row.outageUntil && row.outageUntil.getTime() > Date.now()
 
-function requireAdapter(ctx: TenantContext) {
+function requireAdapter(ctx: Pick<TenantContext, 'fiscal'>) {
   if (!ctx.fiscal) throw notFound('Tax documents')
   return ctx.fiscal
 }
 
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
+const message = (error: unknown) =>
+  storableText(error instanceof Error ? error.message : String(error))
 
 // ── the account ─────────────────────────────────────────────────────────────
 
@@ -259,6 +267,7 @@ export async function setupFiscalAccount(ctx: TenantContext, settings: Record<st
     }
     if (locked?.production && !production) await reviewReplacedOriginals(tx, adapter, ctx.tenantId)
     const closedTests = locked && production ? await closeWaitingTests(tx, ctx.actor) : 0
+    if (production) await resumeRefunds(tx)
     if (locked && !locked.production && production) await startProductionNumbers(tx, ctx.tenantId)
     const data = {
       adapter: adapter.id,
@@ -388,8 +397,23 @@ function taxProfileOf(
   return { ...row, address: (row.address ?? {}) as Record<string, unknown> }
 }
 
-/** A completed order as the adapter sees it. */
+/**
+ * When the order got its first document, as it completed; null before that. Refunds before it
+ * corrected the payments of an open order; later ones are refunds of the sale, with their own
+ * documents. To compare with a refund, take its `updatedAt`: when it succeeded.
+ */
+async function documentedAt(db: Db, orderId: string): Promise<Date | null> {
+  const first = await db.fiscalDocument.findFirst({
+    where: { orderId },
+    orderBy: { createdAt: 'asc' },
+    select: { createdAt: true },
+  })
+  return first?.createdAt ?? null
+}
+
+/** A completed order as the adapter sees it: the full sale, whatever was refunded since. */
 async function saleOf(tx: Db, orderId: string, taxProfileId: string | null): Promise<FiscalSale> {
+  const since = await documentedAt(tx, orderId)
   const order = await tx.order.findUniqueOrThrow({
     where: { id: orderId },
     select: {
@@ -428,7 +452,10 @@ async function saleOf(tx: Db, orderId: string, taxProfileId: string | null): Pro
           amountMinor: true,
           reference: true,
           paymentType: { select: { fiscal: true } },
-          refunds: { where: { status: 'SUCCESS' }, select: { amountMinor: true } },
+          refunds: {
+            where: { status: 'SUCCESS', ...(since ? { updatedAt: { lt: since } } : {}) },
+            select: { amountMinor: true },
+          },
         },
       },
     },
@@ -621,9 +648,23 @@ async function reviewOnce(
  * Record the authority's answer, on the document as it was when it was sent: when its status
  * changed in the meantime (closed, or answered already), nothing is recorded. Returns the new
  * status, or null. Call it under the account's lock.
+ *
+ * The answer about an invoice can also make its order's refunds due. The document is written
+ * first and the order read second; with `markRefundsDue` locking the same documents, a refund at
+ * the same moment is seen here or there.
  */
-async function record(tx: TenantTx, tenantId: string, row: DocumentRow, t: Transmission) {
+async function record(
+  tx: TenantTx,
+  adapter: FiscalAdapter,
+  tenantId: string,
+  row: DocumentRow,
+  t: Transmission,
+  /** For an invalidation: the document it's about. A refusal's review item is that document's. */
+  original?: DocumentRow,
+) {
   const attempts = row.attempts + 1
+  const orderId = isInvoiceKind(adapter, row.kind) ? row.orderId : null
+  if (orderId) await lockDocuments(tx, tenantId, orderId)
   if (t.status === 'ACCEPTED') {
     const { count } = await tx.fiscalDocument.updateMany({
       where: { id: row.id, status: row.status },
@@ -638,7 +679,9 @@ async function record(tx: TenantTx, tenantId: string, row: DocumentRow, t: Trans
         lastError: null,
       },
     })
-    return count === 1 ? ('ACCEPTED' as const) : null
+    if (count === 0) return null
+    if (orderId) await dueIfRefunded(tx, adapter, orderId)
+    return 'ACCEPTED' as const
   }
   if (t.status === 'REJECTED') {
     const { count } = await tx.fiscalDocument.updateMany({
@@ -653,6 +696,18 @@ async function record(tx: TenantTx, tenantId: string, row: DocumentRow, t: Trans
       },
     })
     if (count === 0) return null
+    if (original) {
+      if (original.status === 'ACCEPTED') {
+        await reviewInvalidation(
+          tx,
+          original,
+          t.alreadyInvalidated === 'unclear'
+            ? unclearText(original, null, t.message)
+            : refusedText(original, t.message),
+        )
+      }
+      return 'REJECTED' as const
+    }
     await reviewOnce(tx, tenantId, row.id, {
       message: `Tax document ${row.number ?? row.externalId} was rejected: ${t.message}`,
       reason: 'rejected',
@@ -660,6 +715,8 @@ async function record(tx: TenantTx, tenantId: string, row: DocumentRow, t: Trans
       documentId: row.id,
       response: t.response as Prisma.InputJsonValue,
     })
+    // A rejected replacement: the refunds belong to the original again.
+    if (orderId) await dueIfRefunded(tx, adapter, orderId)
     return 'REJECTED' as const
   }
   return null
@@ -732,7 +789,9 @@ export async function transmitDocument(db: TenantDb, services: FiscalServices, i
   if (t.status === 'ACCEPTED' || t.status === 'REJECTED') {
     const answer = t
     return (
-      (await underAccount(db, row.tenantId, (tx) => record(tx, row.tenantId, row, answer))) ?? now()
+      (await underAccount(db, row.tenantId, (tx) =>
+        record(tx, adapter, row.tenantId, row, answer),
+      )) ?? now()
     )
   }
 
@@ -899,7 +958,7 @@ async function resolveContingency(db: TenantDb, services: FiscalServices, tenant
       const t = results[d.externalId]
       if (!t) continue
       const answer = { ...t, signed: t.signed || d.signed } as Transmission
-      await underAccount(db, tenantId, (tx) => record(tx, tenantId, d, answer))
+      await underAccount(db, tenantId, (tx) => record(tx, adapter, tenantId, d, answer))
     }
   }
 }
@@ -969,6 +1028,14 @@ export async function sweepFiscal(db: TalaDb, services: FiscalServices) {
         },
         {
           ...environment,
+          tenant: {
+            fiscalDocuments: {
+              some: { ...inEnvironment(environment), ...refundsDue(adapter, now) },
+            },
+          },
+        },
+        {
+          ...environment,
           transmission: 'automatic',
           ...(environment.production
             ? {}
@@ -998,6 +1065,7 @@ export async function sweepFiscal(db: TalaDb, services: FiscalServices) {
       if ((await transmitDocument(tdb, services, id)) === 'ACCEPTED') sent++
     }
     await resolveContingency(tdb, services, tenantId)
+    await sweepRefunds({ tenantId, db: tdb, actor: 'system', ...services })
   }
   return { sent }
 }
@@ -1123,21 +1191,21 @@ async function loadDocument(ctx: TenantContext, id: string) {
 
 const notSetUp = () => new HttpError(409, 'invalid_state', 'Set up tax documents first')
 
-async function requireAccount(ctx: TenantContext) {
+async function requireAccount(ctx: FiscalContext) {
   const sending = await sendingAccount(ctx.db, ctx)
   if (!sending) throw notSetUp()
   return sending
 }
 
 /** The account to change a document with: a 409 when the document isn't in its environment. */
-async function requireAccountFor(ctx: TenantContext, doc: Environment) {
+async function requireAccountFor(ctx: FiscalContext, doc: Environment) {
   const sending = await requireAccount(ctx)
   assertSameEnvironment(sending.account, doc)
   return sending
 }
 
 /** The same, locked and checked again as it is now: for the transaction that makes the change. */
-async function lockAccountFor(ctx: TenantContext, tx: TenantTx, doc: Environment) {
+async function lockAccountFor(ctx: FiscalContext, tx: TenantTx, doc: Environment) {
   const row = await lockAccount(tx, ctx.tenantId, 'share')
   if (!row || row.adapter !== ctx.fiscal?.id) throw notSetUp()
   assertSameEnvironment(row, doc)
@@ -1258,13 +1326,39 @@ async function reviewReplacedOriginals(tx: TenantTx, adapter: FiscalAdapter, ten
   })
 }
 
-/** The authority accepted a document's invalidation: it's void, and nobody has to do it any more. */
-async function originalInvalidated(tx: TenantTx, id: string, actor: string) {
+/**
+ * A document is invalidated at the authority: it's void, and nobody has to do it any more. Call it
+ * under the account's lock, with the order's documents locked.
+ */
+async function originalInvalidated(
+  tx: TenantTx,
+  adapter: FiscalAdapter,
+  original: Pick<DocumentRow, 'id' | 'kind' | 'orderId'>,
+  actor: string,
+) {
+  const { id, orderId } = original
   await tx.fiscalDocument.updateMany({
     where: { id, status: 'ACCEPTED' },
-    data: { status: 'VOIDED' },
+    data: { status: 'VOIDED', nextAttemptAt: null },
   })
   await resolveReviews(tx, id, actor, 'The original was invalidated', ORIGINAL_VALID)
+  for (const reason of [OTHER_ENVIRONMENT, INVALIDATION_REJECTED, INVALIDATION_FAILED]) {
+    await resolveReviews(tx, id, actor, 'The document was invalidated', reason)
+  }
+  if (!orderId || !isInvoiceKind(adapter, original.kind)) return
+  // The sale is undone: no partial refund of it waits for a person any more.
+  if (leftOfSale(await paidFor(tx, orderId)) <= 0) {
+    const voided = await tx.fiscalDocument.findMany({
+      where: { orderId, status: 'VOIDED', kind: { in: Object.keys(adapter.kinds) } },
+      select: { id: true },
+    })
+    for (const doc of voided) {
+      await resolveReviews(tx, doc.id, actor, 'The sale was refunded in full', PARTIAL_REFUND)
+    }
+  }
+  // The refunds belong to the order's other valid invoice now, if it has one: e.g. the original,
+  // when its replacement was invalidated first.
+  await dueIfRefunded(tx, adapter, orderId)
 }
 
 /**
@@ -1278,8 +1372,33 @@ async function invalidateReplaced(
   note: string | null,
 ) {
   try {
-    await invalidateRow(ctx, original, { reason: 'error', replacement, note })
+    await invalidateRow(
+      ctx,
+      original,
+      { reason: 'error', replacement, note },
+      {
+        automatic: true,
+        why: `Document replaced by ${replacement.number ?? replacement.externalId}`,
+      },
+    )
   } catch (error) {
+    if (error instanceof InvalidationTaken) {
+      // A refund's worker invalidates the original, or did. If it fails, the sweep goes on.
+      await underAccount(ctx.db, ctx.tenantId, async (tx) => {
+        if (original.orderId) await lockDocuments(tx, ctx.tenantId, original.orderId)
+        const doc = await tx.fiscalDocument.findUnique({
+          where: { id: original.id },
+          select: { status: true, nextAttemptAt: true },
+        })
+        if (doc?.status !== 'ACCEPTED') return
+        const held = heldUntil(doc.nextAttemptAt)
+        await tx.fiscalDocument.update({
+          where: { id: original.id },
+          data: { nextAttemptAt: new Date(held === null ? Date.now() : held + 1) },
+        })
+      })
+      return
+    }
     if (!(error instanceof HttpError)) throw error
     const open = await ctx.db.reviewItem.count({
       where: {
@@ -1375,10 +1494,118 @@ export async function resendDocument(
   return getFiscalDocument(ctx, id)
 }
 
-async function invalidateRow(
-  ctx: TenantContext,
+/** Nothing to ask the authority: the document is void, or another worker or a person is at it. */
+class InvalidationTaken extends HttpError {
+  constructor(text: string) {
+    super(409, 'invalid_state', text)
+  }
+}
+
+/** Until when another worker holds an accepted document, or null when it's free. */
+function heldUntil(nextAttemptAt: Date | null) {
+  const until = nextAttemptAt?.getTime() ?? 0
+  const now = Date.now()
+  return until > now && until <= now + LEASE_MS ? until : null
+}
+
+interface InvalidationOptions {
+  /** The caller's lease on the document (`settleRefunds`); without one, this takes its own. */
+  lease?: Date
+  /** Tala asks, not a person: don't when an invalidation waits to be sent by hand. */
+  automatic?: boolean
+  /** Starts the review item about an unclear answer, e.g. "Order refunded in full". */
+  why?: string
+}
+
+/**
+ * Hold a document before the authority is asked to invalidate it: by a refund, a reissue or a
+ * person, one at a time. It can still be asked again after a refusal: e.g. a reissue names a
+ * replacement that a refund invalidates at that moment. Returns the lease, and what was there
+ * before it. Throws `InvalidationTaken` when there's nothing to ask.
+ */
+async function holdDocument(
+  ctx: FiscalContext,
+  adapter: FiscalAdapter,
   row: DocumentRow,
-  request: Omit<InvalidationRequest, 'at' | 'replacement'> & { replacement: DocumentRow | null },
+  { lease, automatic }: InvalidationOptions,
+) {
+  return ctx.db.$transaction(async (tx) => {
+    await lockAccountFor(ctx, tx, row)
+    if (row.orderId) await lockDocuments(tx, ctx.tenantId, row.orderId)
+    const doc = await tx.fiscalDocument.findUnique({
+      where: { id: row.id },
+      select: { status: true, nextAttemptAt: true },
+    })
+    if (doc?.status !== 'ACCEPTED') {
+      throw new InvalidationTaken('Only accepted sale documents can be invalidated')
+    }
+    const before = doc.nextAttemptAt
+    if (lease ? before?.getTime() !== lease.getTime() : heldUntil(before) !== null) {
+      throw new InvalidationTaken(
+        'Tala is updating this document at the tax authority. Wait two minutes, then reload it.',
+      )
+    }
+    if (automatic) {
+      const events = await tx.fiscalDocument.findMany({
+        where: { relatedId: row.id, status: 'MANUAL' },
+        select: { kind: true },
+      })
+      if (events.some((e) => !isSaleKind(adapter, e.kind))) {
+        throw new InvalidationTaken('An invalidation of this document waits to be sent by hand')
+      }
+    }
+    if (lease) return { lease, before }
+    const own = new Date(Date.now() + LEASE_MS)
+    await tx.fiscalDocument.update({ where: { id: row.id }, data: { nextAttemptAt: own } })
+    return { lease: own, before }
+  })
+}
+
+/** What a person does about a document that the authority didn't invalidate. */
+const invalidationSteps = (name: string) =>
+  [
+    `Look up ${name} at the tax authority.`,
+    `If it's still valid, correct the cause and invalidate it from its order.`,
+    `If it's already invalidated, set Sending to by hand, invalidate ${name} from its order, record the authority's stamp, then set Sending back.`,
+  ].join(' ')
+
+const refusedText = (doc: Pick<DocumentRow, 'number' | 'externalId'>, answer: string) => {
+  const name = doc.number ?? doc.externalId
+  return `The tax authority refused to invalidate ${name}: ${answer}. ${invalidationSteps(name)}`
+}
+
+/** The authority says that a document is invalidated, and that doesn't prove it's `doc`. */
+const unclearText = (
+  doc: Pick<DocumentRow, 'number' | 'externalId'>,
+  replacement: Pick<DocumentRow, 'number' | 'externalId'> | null,
+  answer: string,
+) => {
+  const name = doc.number ?? doc.externalId
+  const which = replacement
+    ? `and that can be ${name} or ${replacement.number ?? replacement.externalId}`
+    : `but not clearly that it's ${name}`
+  return `Tala can't confirm that ${name} is invalidated. The tax authority says that a document is invalidated, ${which}: ${answer}. ${invalidationSteps(name)}`
+}
+
+/** The review item for a refused or unclear invalidation: one open one for each document. */
+const reviewInvalidation = (db: Db, doc: DocumentRow, text: string) =>
+  reviewOnce(
+    db,
+    doc.tenantId,
+    doc.id,
+    { message: text, reason: INVALIDATION_REJECTED, orderId: doc.orderId, documentId: doc.id },
+    { perReason: true },
+  )
+
+type InvalidateRequest = Omit<InvalidationRequest, 'at' | 'replacement'> & {
+  replacement: DocumentRow | null
+}
+
+async function invalidateRow(
+  ctx: FiscalContext,
+  row: DocumentRow,
+  request: InvalidateRequest,
+  options: InvalidationOptions = {},
 ) {
   const adapter = requireAdapter(ctx)
   const sending = await requireAccountFor(ctx, row)
@@ -1386,27 +1613,71 @@ async function invalidateRow(
   if (!manual && inOutage(sending.row)) {
     throw new HttpError(503, 'fiscal_unavailable', 'The tax authority is down (simulated outage)')
   }
-  const at = new Date()
-  let result: Awaited<ReturnType<FiscalAdapter['invalidate']>>
+  const { lease, before } = await holdDocument(ctx, adapter, row, options)
   try {
-    result = await authorityFor(adapter, sending.account).invalidate(row, {
-      ...request,
-      at,
-      send: !manual,
-    })
-  } catch (error) {
-    if (error instanceof HttpError) throw error
-    throw new HttpError(422, 'fiscal_error', message(error))
+    const at = new Date()
+    let result: Awaited<ReturnType<FiscalAdapter['invalidate']>>
+    try {
+      result = await authorityFor(adapter, sending.account).invalidate(row, {
+        ...request,
+        at,
+        send: !manual,
+      })
+    } catch (error) {
+      if (error instanceof HttpError) throw error
+      throw new HttpError(422, 'fiscal_error', message(error))
+    }
+    return await recordInvalidation(ctx, adapter, row, request, at, result, options.why)
+  } finally {
+    // The caller clears its own lease. A changed value isn't ours: there's more to do.
+    if (!options.lease) {
+      await ctx.db.fiscalDocument.updateMany({
+        where: { id: row.id, nextAttemptAt: lease },
+        data: { nextAttemptAt: before },
+      })
+    }
   }
+}
+
+/** Shown on an invalidation that Tala knows only from the authority's refusal of a second one. */
+const NO_STAMP =
+  'The tax authority had invalidated the document already. Its first answer was lost, so there is no stamp.'
+
+/** Record the authority's answer to an invalidation. Returns the event's id. */
+async function recordInvalidation(
+  ctx: FiscalContext,
+  adapter: FiscalAdapter,
+  row: DocumentRow,
+  request: InvalidateRequest,
+  at: Date,
+  result: Awaited<ReturnType<FiscalAdapter['invalidate']>>,
+  why?: string,
+) {
   const t = result.transmission
   if (t.status === 'UNREACHABLE') {
     throw new HttpError(503, 'fiscal_unavailable', `The tax authority didn't answer: ${t.message}`)
   }
+  const already = t.status === 'REJECTED' ? (t.alreadyInvalidated ?? null) : null
   const eventId = uuidv7()
-  await underAccount(ctx.db, ctx.tenantId, async (tx, now) => {
+  const voided = await underAccount(ctx.db, ctx.tenantId, async (tx, now) => {
     // What the authority answered is always recorded. An event that is only signed isn't: if the
     // account changed in the meantime, nobody could send it.
     if (t.status === 'NOT_SENT' && now) assertSameEnvironment(now, row)
+    if (row.orderId) await lockDocuments(tx, ctx.tenantId, row.orderId)
+    const original = await tx.fiscalDocument.findUnique({
+      where: { id: row.id },
+      select: { status: true },
+    })
+    // Invalidated by an event whose answer was lost: this one stands for it, without a stamp. Not
+    // when that answer was recorded in the meantime; and if it arrives after all, it takes over.
+    const standsIn = already === 'this' && original?.status === 'ACCEPTED'
+    if (t.status === 'ACCEPTED') {
+      await tx.fiscalDocument.updateMany({
+        where: { relatedId: row.id, kind: result.event.kind, status: 'ACCEPTED', stamp: null },
+        data: { status: 'REJECTED' },
+      })
+    }
+    const accepted = t.status === 'ACCEPTED' || standsIn
     await tx.fiscalDocument.create({
       data: {
         id: eventId,
@@ -1416,33 +1687,68 @@ async function invalidateRow(
         number: result.event.number,
         externalId: result.event.externalId,
         document: result.event.document as Prisma.InputJsonValue,
-        meta: (result.event.meta ?? {}) as Prisma.InputJsonValue,
+        meta: {
+          ...(result.event.meta ?? {}),
+          ...(request.replacement ? { replacementId: request.replacement.id } : {}),
+          ...(already ? { alreadyInvalidated: already } : {}),
+        } as Prisma.InputJsonValue,
         // Manual transmission: signed, waiting to be sent by hand.
-        status: t.status === 'NOT_SENT' ? 'MANUAL' : t.status,
+        status: accepted ? 'ACCEPTED' : t.status === 'NOT_SENT' ? 'MANUAL' : 'REJECTED',
         stamp: t.status === 'ACCEPTED' ? t.stamp : null,
         signed: t.signed,
         response: ('response' in t ? t.response : null) as Prisma.InputJsonValue,
         relatedId: row.id,
         production: row.production,
         issuedAt: at,
-        acceptedAt: t.status === 'ACCEPTED' ? at : null,
-        lastError: t.status === 'REJECTED' ? t.message : null,
+        acceptedAt: accepted ? at : null,
+        lastError: standsIn ? NO_STAMP : t.status === 'REJECTED' ? t.message : null,
       },
     })
-    if (t.status === 'ACCEPTED') await originalInvalidated(tx, row.id, ctx.actor)
+    if (accepted) await originalInvalidated(tx, adapter, row, ctx.actor)
+    // Whoever asked, and also when nobody reads the answer: a person looks the document up.
+    if (already === 'unclear' && t.status === 'REJECTED' && original?.status === 'ACCEPTED') {
+      const text = unclearText(row, request.replacement, t.message)
+      await reviewInvalidation(tx, row, why ? `${why}, but ${text}` : text)
+    }
     await audit(tx, ctx.tenantId, {
       actor: ctx.actor,
       action: 'fiscal_document.invalidated',
       subjectType: 'fiscal_document',
       subjectId: row.id,
-      details: { reason: request.reason, status: t.status, event: eventId },
+      details: {
+        reason: request.reason,
+        status: accepted ? 'ACCEPTED' : t.status,
+        event: eventId,
+        ...(already ? { alreadyInvalidated: already } : {}),
+      },
     })
+    return accepted || original?.status === 'VOIDED'
   })
-  if (t.status === 'REJECTED') {
-    throw new HttpError(422, 'fiscal_error', `The invalidation was rejected: ${t.message}`)
+  // Refused, but it's void: what the caller wanted is true.
+  if (t.status === 'REJECTED' && !voided) {
+    throw new HttpError(
+      422,
+      'fiscal_error',
+      already
+        ? unclearText(row, request.replacement, t.message)
+        : `The invalidation was rejected: ${t.message}`,
+    )
   }
   return eventId
 }
+
+/** The newest accepted replacement of an invoice, in its environment. */
+const acceptedReplacement = (db: Db, adapter: FiscalAdapter, doc: Environment & { id: string }) =>
+  db.fiscalDocument.findFirst({
+    where: {
+      ...inEnvironment(doc),
+      relatedId: doc.id,
+      status: 'ACCEPTED',
+      kind: { in: Object.keys(adapter.kinds) },
+    },
+    orderBy: { issuedAt: 'desc' },
+    select: DOCUMENT_SELECT,
+  })
 
 /**
  * Invalidate an accepted document: because the sale was undone (refunded in full), or because it
@@ -1459,16 +1765,7 @@ export async function invalidateDocument(
   if (row.status !== 'ACCEPTED' || !ctx.fiscal || !isSaleKind(ctx.fiscal, row.kind)) {
     throw new HttpError(409, 'invalid_state', 'Only accepted sale documents can be invalidated')
   }
-  const replacement = await ctx.db.fiscalDocument.findFirst({
-    where: {
-      ...inEnvironment(row),
-      relatedId: id,
-      status: 'ACCEPTED',
-      kind: { in: Object.keys(ctx.fiscal.kinds) },
-    },
-    orderBy: { issuedAt: 'desc' },
-    select: DOCUMENT_SELECT,
-  })
+  const replacement = await acceptedReplacement(ctx.db, ctx.fiscal, row)
   await invalidateRow(ctx, row, {
     reason: replacement ? 'error' : 'rescinded',
     replacement,
@@ -1499,6 +1796,24 @@ export async function reissueDocument(
     const { row: locked, account } = await lockAccountFor(ctx, tx, row)
     if (input.taxProfileId !== undefined) {
       await tx.order.update({ where: { id: orderId }, data: { taxProfileId: input.taxProfileId } })
+    }
+    // The replacement shows the full sale and gets its own notes for the refunds; the original's
+    // would stay behind, about a document that isn't valid any more.
+    await lockDocuments(tx, ctx.tenantId, orderId)
+    const notes = await tx.fiscalDocument.findMany({
+      where: {
+        relatedId: id,
+        kind: { in: Object.keys(adapter.adjustmentKinds ?? {}) },
+        status: { notIn: ['REJECTED', 'VOIDED', 'CLOSED'] },
+      },
+      select: { meta: true },
+    })
+    if (notes.some((note) => refundOf(note.meta))) {
+      throw new HttpError(
+        409,
+        'invalid_state',
+        'This document has notes for refunds. Invalidate them first, then reissue it.',
+      )
     }
     const sale = await saleOf(tx, orderId, null)
     const at = new Date()
@@ -1548,88 +1863,443 @@ export async function reissueDocument(
   return getFiscalDocument(ctx, newId)
 }
 
-/** After a refund: invalidate the order's document if the sale is now fully refunded. */
-export async function invalidateIfRefunded(
-  ctx: TenantContext,
+// ── refunds ─────────────────────────────────────────────────────────────────
+//
+// `nextAttemptAt` on an ACCEPTED invoice means that its order's refunds have tax work to do: an
+// invalidation (the sale is refunded in full) or a note for each partial refund. It stays set
+// until that's done or a review item tells a person what to do, so nothing is lost when the
+// authority is down.
+
+/** How long until unfinished refund work is tried again. */
+const REFUND_RETRY_MS = 10 * 60_000
+
+/** Reasons of the review items about an invoice's refunds. */
+const PARTIAL_REFUND = 'partial_refund'
+const OTHER_ENVIRONMENT = 'other_environment'
+const INVALIDATION_REJECTED = 'invalidation_rejected'
+const INVALIDATION_FAILED = 'invalidation_failed'
+
+const refundsDue = (adapter: FiscalAdapter, now: Date) => ({
+  status: 'ACCEPTED' as const,
+  kind: { in: Object.keys(adapter.kinds) },
+  nextAttemptAt: { lte: now },
+})
+
+/** The refund a note was issued for, or a review item is about. */
+const refundOf = (json: unknown) => {
+  const id = (json as { refundId?: unknown } | null)?.refundId
+  return typeof id === 'string' ? id : null
+}
+
+/**
+ * The invoice an order's refunds belong to: the newest that's valid or on its way. While a
+ * replacement is on its way they wait for it; a rejected one counts only when there's no other.
+ */
+async function currentInvoice(db: Db, adapter: FiscalAdapter, orderId: string) {
+  const invoices = await db.fiscalDocument.findMany({
+    where: {
+      orderId,
+      kind: { in: Object.keys(adapter.kinds) },
+      status: { notIn: ['VOIDED', 'CLOSED'] },
+    },
+    orderBy: [{ issuedAt: 'desc' }, { id: 'desc' }],
+    select: { id: true, status: true, production: true, nextAttemptAt: true },
+  })
+  return invoices.find((doc) => doc.status !== 'REJECTED') ?? invoices[0] ?? null
+}
+
+/**
+ * Lock an order's documents, always in the same order. Take the account's lock first, and the
+ * order's if the transaction changes it. What's read after this stays true until it ends.
+ */
+async function lockDocuments(tx: TenantTx, tenantId: string, orderId: string) {
+  await tx.$queryRaw`SELECT id FROM tala.fiscal_document WHERE tenant_id = ${tenantId}::uuid AND order_id = ${orderId}::uuid ORDER BY id FOR UPDATE`
+}
+
+/** An answer about an invoice arrived: if the order was refunded meanwhile, its work is due. */
+async function dueIfRefunded(tx: TenantTx, adapter: FiscalAdapter, orderId: string) {
+  const order = await tx.order.findUnique({
+    where: { id: orderId },
+    select: { refundedMinor: true },
+  })
+  if (!order || order.refundedMinor <= 0) return
+  const invoice = await currentInvoice(tx, adapter, orderId)
+  if (invoice?.status !== 'ACCEPTED') return
+  await makeDue(tx, orderId, invoice)
+}
+
+/**
+ * An invoice's refund work is due. Returns false when it can't start now: the sale is undone and
+ * another worker holds the invoice. It can be asking the authority to invalidate it, and two
+ * requests for one document are one too many, so the sweep looks again after that worker's lease.
+ * (The changed value also tells that worker to leave it due.)
+ */
+async function makeDue(
+  tx: TenantTx,
   orderId: string,
-  refundId?: string | null,
-): Promise<'invalidated' | 'adjusted' | 'partial' | null> {
+  invoice: Pick<DocumentRow, 'id' | 'nextAttemptAt'>,
+) {
+  const held = heldUntil(invoice.nextAttemptAt)
+  const busy = held !== null && leftOfSale(await paidFor(tx, orderId)) <= 0
+  await tx.fiscalDocument.update({
+    where: { id: invoice.id },
+    data: { nextAttemptAt: new Date(busy ? held + 1 : Date.now()) },
+  })
+  return !busy
+}
+
+/**
+ * After a refund: record that the order's invoice has work to do, and return its id. Returns null
+ * when there's nothing to do now: the invoice isn't accepted yet (`record` makes the work due when
+ * it is), or it belongs to the account's other environment (see `inOtherEnvironment`).
+ */
+export async function markRefundsDue(ctx: FiscalContext, orderId: string): Promise<string | null> {
   const adapter = ctx.fiscal
   if (!adapter) return null
-  const doc = await ctx.db.fiscalDocument.findFirst({
-    where: { orderId, status: 'ACCEPTED', kind: { in: Object.keys(adapter.kinds) } },
-    orderBy: { issuedAt: 'desc' },
+  return underAccount(ctx.db, ctx.tenantId, async (tx, account) => {
+    await lockDocuments(tx, ctx.tenantId, orderId)
+    const invoice = await currentInvoice(tx, adapter, orderId)
+    if (invoice?.status !== 'ACCEPTED') return null
+    if (account && !sameEnvironment(account, invoice)) {
+      await inOtherEnvironment(tx, ctx.tenantId, invoice.id)
+      return null
+    }
+    return (await makeDue(tx, orderId, invoice)) ? invoice.id : null
+  })
+}
+
+/** An order's successful payments, with their successful refunds. */
+const paidFor = (db: Db, orderId: string) =>
+  db.payment.findMany({
+    where: { orderId, status: 'SUCCESS' },
+    select: {
+      amountMinor: true,
+      refunds: {
+        where: { status: 'SUCCESS' },
+        select: { id: true, amountMinor: true, updatedAt: true },
+      },
+    },
+  })
+
+/** What the business keeps of a sale; 0 when it's refunded in full. */
+const leftOfSale = (payments: Awaited<ReturnType<typeof paidFor>>) =>
+  payments.reduce((s, p) => s + p.amountMinor - p.refunds.reduce((r, x) => r + x.amountMinor, 0), 0)
+
+/**
+ * A refunded sale whose document isn't in the account's environment: nothing is sent. A test
+ * document needs nothing more. A production document is still legally due an invalidation or a
+ * credit note: a review item says so, and `resumeRefunds` makes the work due after the change back.
+ */
+async function inOtherEnvironment(db: Db, tenantId: string, id: string) {
+  const doc = await db.fiscalDocument.findUniqueOrThrow({
+    where: { id },
+    select: { id: true, number: true, externalId: true, orderId: true, production: true },
+  })
+  if (!doc.production) return
+  await reviewOnce(
+    db,
+    tenantId,
+    id,
+    {
+      message: `Order refunded, but its production tax document ${doc.number ?? doc.externalId} didn't change: tax documents are in test. Switch them back to production, and Tala corrects the document with the next sweep.`,
+      reason: OTHER_ENVIRONMENT,
+      orderId: doc.orderId,
+      documentId: id,
+    },
+    { perReason: true },
+  )
+}
+
+/**
+ * The account is in production: the refunds that happened while it was in test are due now. Their
+ * open review items say which ones; they close when the work is done.
+ */
+async function resumeRefunds(tx: TenantTx) {
+  const open = await tx.reviewItem.findMany({
+    where: {
+      kind: 'FISCAL',
+      subjectType: 'fiscal_document',
+      status: 'OPEN',
+      details: { path: ['reason'], equals: OTHER_ENVIRONMENT },
+    },
+    select: { subjectId: true },
+  })
+  if (open.length === 0) return
+  await tx.fiscalDocument.updateMany({
+    where: {
+      ...inEnvironment({ production: true }),
+      id: { in: open.map((item) => item.subjectId) },
+      status: 'ACCEPTED',
+    },
+    data: { nextAttemptAt: new Date() },
+  })
+}
+
+/** Do an invoice's refund work if it's due, unless another worker is at it. */
+export async function settleRefunds(ctx: FiscalContext, id: string): Promise<void> {
+  const adapter = ctx.fiscal
+  if (!adapter) return
+  const lease = new Date(Date.now() + LEASE_MS)
+  const { count } = await ctx.db.fiscalDocument.updateMany({
+    where: { id, ...refundsDue(adapter, new Date()) },
+    data: { nextAttemptAt: lease },
+  })
+  if (count === 0) return
+  let done = false
+  try {
+    done = await refundWork(ctx, adapter, id, lease)
+  } finally {
+    // Only while the lease is still ours: a refund in the meantime made the work due again.
+    await ctx.db.fiscalDocument.updateMany({
+      where: { id, nextAttemptAt: lease },
+      data: { nextAttemptAt: done ? null : new Date(Date.now() + REFUND_RETRY_MS) },
+    })
+  }
+}
+
+/** Do a business's due refund work. One invoice's failure doesn't stop the others. */
+async function sweepRefunds(ctx: FiscalContext) {
+  if (!ctx.fiscal) return
+  const sending = await sendingAccount(ctx.db, ctx)
+  if (!sending) return
+  const due = await ctx.db.fiscalDocument.findMany({
+    where: { ...inEnvironment(sending.account), ...refundsDue(ctx.fiscal, new Date()) },
+    orderBy: { nextAttemptAt: 'asc' },
+    take: 50,
+    select: { id: true },
+  })
+  for (const { id } of due) {
+    await settleRefunds(ctx, id).catch((error) =>
+      console.error(`tala: the refund work of tax document ${id} failed`, error),
+    )
+  }
+}
+
+/** Returns whether the work is done; if not, it's tried again later. */
+async function refundWork(ctx: FiscalContext, adapter: FiscalAdapter, id: string, lease: Date) {
+  const doc = await ctx.db.fiscalDocument.findUniqueOrThrow({
+    where: { id },
     select: DOCUMENT_SELECT,
   })
-  if (!doc) return null
-  if (await refundedInOtherEnvironment(ctx, doc)) return null
+  const orderId = doc.orderId
+  if (doc.status !== 'ACCEPTED' || !orderId) return true
+  if ((await currentInvoice(ctx.db, adapter, orderId))?.id !== id) {
+    const replacement = await acceptedReplacement(ctx.db, adapter, doc)
+    // A replacement is on its way: the refunds belong to it once it's accepted.
+    if (!replacement) return false
+    // It was accepted, but the reissue didn't get to invalidate this one.
+    try {
+      return await invalidateOnce(ctx, adapter, doc, lease, {
+        request: { reason: 'error', replacement, note: null },
+        since: replacement.issuedAt,
+        why: `Document replaced by ${replacement.number ?? replacement.externalId}`,
+      })
+    } catch (error) {
+      if (error instanceof HttpError && error.code === 'invalid_state') return false
+      throw error
+    }
+  }
+
+  /** The account isn't in the document's environment (any more): the work waits for it. */
+  const elsewhere = async () => {
+    const sending = await sendingAccount(ctx.db, ctx)
+    if (sending && sameEnvironment(sending.account, doc)) return false
+    if (sending) await inOtherEnvironment(ctx.db, ctx.tenantId, id)
+    return true
+  }
+  if (await elsewhere()) return false
+
+  const since = await documentedAt(ctx.db, orderId)
+  const payments = await paidFor(ctx.db, orderId)
+  const refunds = payments
+    .flatMap((p) => p.refunds)
+    .filter((r) => !since || r.updatedAt >= since)
+    .sort((a, b) => a.updatedAt.getTime() - b.updatedAt.getTime() || a.id.localeCompare(b.id))
+  const last = refunds[refunds.length - 1]
+  if (!last) return true
   try {
-    return await adjustForRefund(ctx, adapter, doc, orderId, refundId)
+    const done =
+      leftOfSale(payments) <= 0
+        ? await invalidateOnce(ctx, adapter, doc, lease, {
+            request: { reason: 'rescinded', replacement: null, note: 'Refunded' },
+            since: last.updatedAt,
+            why: 'Order refunded in full',
+          })
+        : await adjustForRefunds(ctx, doc, refunds)
+    if (done) {
+      await resolveReviews(ctx.db, id, ctx.actor, 'The refund was reported', OTHER_ENVIRONMENT)
+    }
+    return done
   } catch (error) {
-    // The account changed while this ran: a production document still must not be forgotten.
+    // The account or the document changed while this ran: look again later.
     if (error instanceof HttpError && error.code === 'invalid_state') {
-      if (await refundedInOtherEnvironment(ctx, doc)) return null
+      await elsewhere()
+      return false
     }
     throw error
   }
 }
 
-/**
- * A refunded sale whose document isn't in the account's environment: true, and nothing is sent. A
- * test document needs nothing more. A production document is still legally due an invalidation or
- * a credit note, so it goes to the review queue.
- */
-async function refundedInOtherEnvironment(ctx: TenantContext, doc: DocumentRow) {
-  const sending = await sendingAccount(ctx.db, ctx)
-  if (!sending || sameEnvironment(sending.account, doc)) return false
-  if (doc.production) {
-    await reviewOnce(
-      ctx.db,
-      ctx.tenantId,
-      doc.id,
-      {
-        message: `Order refunded, but its production tax document ${doc.number ?? doc.externalId} didn't change: tax documents are in test. Switch them back to production, then correct the document from its order.`,
-        reason: 'other_environment',
+/** A review item about an invoice's refunds: one for each reason and refund, even once closed. */
+async function reviewRefund(
+  db: Db,
+  doc: DocumentRow,
+  reason: string,
+  text: string,
+  refundId: string | null = null,
+) {
+  const items = await db.reviewItem.findMany({
+    where: {
+      kind: 'FISCAL',
+      subjectType: 'fiscal_document',
+      subjectId: doc.id,
+      details: { path: ['reason'], equals: reason },
+    },
+    select: { details: true },
+  })
+  if (items.some((item) => refundOf(item.details) === refundId)) return
+  await db.reviewItem.create({
+    data: {
+      id: uuidv7(),
+      tenantId: doc.tenantId,
+      kind: 'FISCAL',
+      subjectType: 'fiscal_document',
+      subjectId: doc.id,
+      details: {
+        message: text,
+        reason,
         orderId: doc.orderId,
         documentId: doc.id,
+        ...(refundId ? { refundId } : {}),
       },
-      { perReason: true },
-    )
-  }
-  return true
-}
-
-async function adjustForRefund(
-  ctx: TenantContext,
-  adapter: FiscalAdapter,
-  doc: DocumentRow,
-  orderId: string,
-  refundId: string | null | undefined,
-): Promise<'invalidated' | 'adjusted' | 'partial'> {
-  const payments = await ctx.db.payment.findMany({
-    where: { orderId, status: 'SUCCESS' },
-    select: {
-      amountMinor: true,
-      refunds: { where: { status: 'SUCCESS' }, select: { id: true, amountMinor: true } },
     },
   })
-  const left = payments.reduce(
-    (s, p) => s + p.amountMinor - p.refunds.reduce((r, x) => r + x.amountMinor, 0),
-    0,
-  )
-  if (left <= 0) {
-    await invalidateRow(ctx, doc, { reason: 'rescinded', replacement: null, note: 'Refunded' })
-    return 'invalidated'
-  }
-  // Partly refunded: a credit note for this refund, where the document's kind takes one.
-  const refund = refundId
-    ? payments.flatMap((p) => p.refunds).find((r) => r.id === refundId)
-    : undefined
-  if (refund && adapter.adjust) {
-    const done = await ctx.db.fiscalDocument.count({
-      where: { relatedId: doc.id, meta: { path: ['refundId'], equals: refund.id } },
+}
+
+/**
+ * Invalidate an invoice without a person: its sale is refunded in full, or it was replaced. When
+ * the authority refused the same request since then, it isn't asked again: a review item says so.
+ */
+async function invalidateOnce(
+  ctx: FiscalContext,
+  adapter: FiscalAdapter,
+  doc: DocumentRow,
+  lease: Date,
+  {
+    request,
+    since,
+    why,
+  }: {
+    request: InvalidateRequest
+    since: Date
+    /** Starts the review item, e.g. "Order refunded in full". */
+    why: string
+  },
+) {
+  const name = doc.number ?? doc.externalId
+  const replacement = request.replacement
+  /** Where an invalidation stands: waiting to be sent by hand, or refused since then. */
+  const sent = async () => {
+    const related = await ctx.db.fiscalDocument.findMany({
+      where: { relatedId: doc.id, status: { in: ['MANUAL', 'REJECTED'] } },
+      select: { id: true, kind: true, status: true, issuedAt: true, lastError: true, meta: true },
     })
-    if (done > 0) return 'adjusted'
+    const events = related.filter((e) => !isSaleKind(adapter, e.kind))
+    const named = (e: { meta: unknown }) =>
+      (e.meta as { replacementId?: string } | null)?.replacementId ?? null
+    return {
+      waiting: events.some((e) => e.status === 'MANUAL'),
+      refused: events.find(
+        (e) =>
+          e.status === 'REJECTED' && e.issuedAt >= since && named(e) === (replacement?.id ?? null),
+      ),
+    }
+  }
+  const refusal = async (event: { id: string; issuedAt: Date; lastError: string | null }) => {
+    const now = await ctx.db.fiscalDocument.findUnique({
+      where: { id: doc.id },
+      select: { status: true },
+    })
+    // Invalidated by another worker in the meantime: that's why this one was refused.
+    if (now?.status !== 'ACCEPTED') return
+    // This refusal has its item already, even if it's closed: an unclear answer, or one recorded
+    // by hand (by older releases, on the event).
+    const reviewed = await ctx.db.reviewItem.count({
+      where: {
+        kind: 'FISCAL',
+        subjectType: 'fiscal_document',
+        OR: [
+          { subjectId: event.id },
+          {
+            subjectId: doc.id,
+            details: { path: ['reason'], equals: INVALIDATION_REJECTED },
+            createdAt: { gte: event.issuedAt },
+          },
+        ],
+      },
+    })
+    if (reviewed > 0) return
+    await reviewInvalidation(
+      ctx.db,
+      doc,
+      `${why}, but ${refusedText(doc, event.lastError ?? 'no reason given').replace(/^The/, 'the')}`,
+    )
+  }
+
+  const before = await sent()
+  if (before.waiting) return false
+  if (before.refused) {
+    await refusal(before.refused)
+    return true
+  }
+  try {
+    await invalidateRow(ctx, doc, request, { lease, automatic: true, why })
+  } catch (error) {
+    if (!(error instanceof HttpError)) throw error
+    if (error.code === 'fiscal_unavailable') return false
+    if (error.code !== 'fiscal_error') throw error
+    const { refused } = await sent()
+    if (refused) {
+      await refusal(refused)
+      return true
+    }
+    // It couldn't be built or sent (e.g. refused credentials): say so, and keep trying.
+    await reviewRefund(
+      ctx.db,
+      doc,
+      INVALIDATION_FAILED,
+      `${why}, but ${name} couldn't be invalidated: ${error.message}`,
+    )
+    return false
+  }
+  // By hand: done once its result is recorded.
+  return !(await sent()).waiting
+}
+
+/** Refunded in part: a credit note for each refund, where the document's kind takes one. */
+async function adjustForRefunds(
+  ctx: FiscalContext,
+  doc: DocumentRow,
+  refunds: { id: string; amountMinor: number; updatedAt: Date }[],
+) {
+  const items = await ctx.db.reviewItem.findMany({
+    where: {
+      kind: 'FISCAL',
+      subjectType: 'fiscal_document',
+      subjectId: doc.id,
+      details: { path: ['reason'], equals: PARTIAL_REFUND },
+    },
+    select: { details: true, createdAt: true },
+  })
+  // Left to a person already. Items of older releases don't name a refund: they cover the ones
+  // until then.
+  const reviewed = (refund: { id: string; updatedAt: Date }) =>
+    items.some((item) => {
+      const id = refundOf(item.details)
+      return id ? id === refund.id : item.createdAt >= refund.updatedAt
+    })
+  for (const refund of refunds) {
+    if (reviewed(refund)) continue
     try {
       await adjustRow(
         ctx,
@@ -1639,28 +2309,31 @@ async function adjustForRefund(
           amountMinor: refund.amountMinor,
           description: 'Devolución parcial',
         },
-        { refundId: refund.id },
+        refund.id,
       )
-      return 'adjusted'
     } catch (error) {
       if (!(error instanceof HttpError) || error.code !== 'fiscal_error') throw error
+      await reviewRefund(
+        ctx.db,
+        doc,
+        PARTIAL_REFUND,
+        `Order refunded in part: its tax document ${doc.number ?? doc.externalId} still shows the full sale.`,
+        refund.id,
+      )
     }
   }
-  await reviewOnce(ctx.db, ctx.tenantId, doc.id, {
-    message: `Order refunded in part: its tax document ${doc.number ?? doc.externalId} still shows the full sale.`,
-    reason: 'partial_refund',
-    orderId,
-    documentId: doc.id,
-  })
-  return 'partial'
+  return true
 }
 
-/** Issue a note adjusting an accepted document, then send it (or leave it to send by hand). */
+/**
+ * Issue a note adjusting an accepted document, then send it (or leave it to send by hand). With a
+ * refund, only when it has no note yet; returns null when it has one.
+ */
 async function adjustRow(
-  ctx: TenantContext,
+  ctx: FiscalContext,
   row: DocumentRow,
   request: AdjustmentRequest,
-  meta: Record<string, unknown> = {},
+  refundId: string | null = null,
 ) {
   const adapter = requireAdapter(ctx)
   await requireAccountFor(ctx, row)
@@ -1676,8 +2349,28 @@ async function adjustRow(
   }
   const orderId = row.orderId
   const id = uuidv7()
-  await ctx.db.$transaction(async (tx) => {
+  const issuedOne = await ctx.db.$transaction(async (tx) => {
     const { row: locked, account } = await lockAccountFor(ctx, tx, row)
+    // One note at a time for an order, so two workers never both make a refund's note.
+    await lockDocuments(tx, ctx.tenantId, orderId)
+    const original = await tx.fiscalDocument.findUnique({
+      where: { id: row.id },
+      select: { status: true },
+    })
+    if (original?.status !== 'ACCEPTED') {
+      throw new HttpError(409, 'invalid_state', 'Only accepted sale documents can be adjusted')
+    }
+    if (refundId) {
+      const notes = await tx.fiscalDocument.findMany({
+        where: { relatedId: row.id },
+        select: { meta: true },
+      })
+      if (notes.some((note) => refundOf(note.meta) === refundId)) return false
+      // A replacement was issued in the meantime: the refund belongs to it once it's accepted.
+      if ((await currentInvoice(tx, adapter, orderId))?.id !== row.id) {
+        throw new HttpError(409, 'invalid_state', 'This document is being replaced')
+      }
+    }
     const sale = await saleOf(tx, orderId, row.taxProfileId)
     const at = new Date()
     let issued: IssuedDocument
@@ -1701,7 +2394,10 @@ async function adjustRow(
         externalId: issued.externalId,
         document: issued.document as Prisma.InputJsonValue,
         qrUrl: issued.qrUrl,
-        meta: { ...(issued.meta ?? {}), ...meta } as Prisma.InputJsonValue,
+        meta: {
+          ...(issued.meta ?? {}),
+          ...(refundId ? { refundId } : {}),
+        } as Prisma.InputJsonValue,
         relatedId: row.id,
         taxProfileId: row.taxProfileId,
         production: locked.production,
@@ -1719,7 +2415,9 @@ async function adjustRow(
         amountMinor: request.amountMinor,
       },
     })
+    return true
   })
+  if (!issuedOne) return null
   await transmitDocument(ctx.db, ctx, id)
   return id
 }
@@ -1728,7 +2426,7 @@ async function adjustRow(
 export async function adjustDocument(ctx: TenantContext, id: string, request: AdjustmentRequest) {
   const row = await loadDocument(ctx, id)
   const noteId = await adjustRow(ctx, row, request)
-  return getFiscalDocument(ctx, noteId)
+  return getFiscalDocument(ctx, noteId ?? id)
 }
 
 /** Run one of the adapter's exports over a month of accepted documents of the account's environment. */
@@ -1891,10 +2589,43 @@ export async function recordResult(
   if (t.status !== 'ACCEPTED' && t.status !== 'REJECTED') {
     throw new HttpError(400, 'validation_error', "That isn't an answer from the authority")
   }
-  const answer = { ...t, signed: t.signed || row.signed } as Transmission
+  const answer = storableAnswer({ ...t, signed: t.signed || row.signed } as Transmission)
   const original = await underAccount(ctx.db, ctx.tenantId, async (tx, now) => {
     if (now) assertSameEnvironment(now, row)
-    if (!(await record(tx, ctx.tenantId, row, answer))) {
+    const about = () =>
+      row.relatedId
+        ? tx.fiscalDocument.findUnique({ where: { id: row.relatedId }, select: DOCUMENT_SELECT })
+        : null
+    const orderId = (await about())?.orderId
+    if (orderId) await lockDocuments(tx, ctx.tenantId, orderId)
+    const related = await about()
+    // An invalidation refused because the document is invalidated already: see recordInvalidation.
+    const standsIn =
+      answer.status === 'REJECTED' &&
+      answer.alreadyInvalidated === 'this' &&
+      related?.status === 'ACCEPTED' &&
+      !isSaleKind(adapter, row.kind)
+    const written = standsIn
+      ? (
+          await tx.fiscalDocument.updateMany({
+            where: { id, status: row.status },
+            data: {
+              status: 'ACCEPTED',
+              response: answer.response as Prisma.InputJsonValue,
+              acceptedAt: new Date(),
+              lastError: NO_STAMP,
+            },
+          })
+        ).count > 0
+      : await record(
+          tx,
+          adapter,
+          ctx.tenantId,
+          row,
+          answer,
+          related && !isSaleKind(adapter, row.kind) ? related : undefined,
+        )
+    if (!written) {
       throw new HttpError(
         409,
         'invalid_state',
@@ -1906,19 +2637,13 @@ export async function recordResult(
       action: 'fiscal_document.recorded',
       subjectType: 'fiscal_document',
       subjectId: id,
-      details: { status: answer.status, number: row.number },
+      details: { status: standsIn ? 'ACCEPTED' : answer.status, number: row.number },
     })
-    if (answer.status !== 'ACCEPTED') return null
+    if (answer.status !== 'ACCEPTED' && !standsIn) return null
     await resolveReviews(tx, id, ctx.actor, 'Accepted (recorded by hand)')
-    const related = row.relatedId
-      ? await tx.fiscalDocument.findUnique({
-          where: { id: row.relatedId },
-          select: DOCUMENT_SELECT,
-        })
-      : null
     if (related && !isSaleKind(adapter, row.kind)) {
       // An event about a document (an invalidation): it's now invalidated.
-      await originalInvalidated(tx, related.id, ctx.actor)
+      await originalInvalidated(tx, adapter, related, ctx.actor)
     } else if (related && related.status === 'ACCEPTED' && isInvoiceKind(adapter, row.kind)) {
       return related
     }
@@ -1974,6 +2699,17 @@ export async function sweepNow(ctx: TenantContext) {
     await transmitDocument(ctx.db, ctx, id)
   }
   await resolveContingency(ctx.db, ctx, ctx.tenantId)
+  // Refund work that waits to be tried again too, but not what another worker holds right now.
+  await ctx.db.fiscalDocument.updateMany({
+    where: {
+      ...inEnvironment(sending.account),
+      status: 'ACCEPTED',
+      kind: { in: Object.keys(adapter.kinds) },
+      nextAttemptAt: { gt: new Date(Date.now() + LEASE_MS) },
+    },
+    data: { nextAttemptAt: new Date() },
+  })
+  await sweepRefunds(ctx)
   return getFiscalAccount(ctx)
 }
 

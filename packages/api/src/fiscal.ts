@@ -307,7 +307,20 @@ export interface StoredDocument {
 
 export type Transmission =
   | { status: 'ACCEPTED'; stamp: string; signed: string; response: unknown }
-  | { status: 'REJECTED'; message: string; signed: string | null; response: unknown }
+  | {
+      status: 'REJECTED'
+      message: string
+      signed: string | null
+      response: unknown
+      /**
+       * For an invalidation that the authority refuses because a document is invalidated already,
+       * e.g. by an earlier request whose answer was lost. `this`: the answer proves it for the
+       * document to invalidate, so Tala records it as invalidated. `unclear`: it says so, but it
+       * can be about another document or contradicts itself, so a person looks it up. Also for an
+       * accepted invalidation whose answer names another event or document.
+       */
+      alreadyInvalidated?: 'this' | 'unclear'
+    }
   /** The authority didn't answer (after its own retry policy). */
   | { status: 'UNREACHABLE'; message: string; signed: string | null }
   /** Built and signed, not sent (manual transmission). */

@@ -72,7 +72,7 @@ To change a sale's buyer afterwards (or turn a *factura* into a *comprobante*), 
 
 **Back to test:** possible, but refused while production documents wait to be sent. Send them or record their results first. If a production sale is refunded while the account is in test, its invoice isn't invalidated: a review item says so, and you correct it after switching back to production. The same if the switch interrupts a reissue, with the replacement accepted and no confirmation that the original was invalidated: a review item names the original. Look it up at Hacienda first, then switch back to production:
 - **If it's valid,** choose **Invalidate** next to it in the order's history: Hacienda gets reason 1 (error in the document) and the replacement's code, as from any reissue.
-- **If it's already invalidated** (Hacienda's answer was lost), set **Sending** to *by hand*, choose **Invalidate**, record Hacienda's stamp with **Record result**, then set **Sending** back.
+- **If it's already invalidated** (Hacienda's answer was lost), choose **Invalidate** too: when Hacienda's refusal clearly names the document and nothing else, Tala marks it as invalidated, without a stamp. If Tala still shows it as valid, set **Sending** to *by hand*, choose **Invalidate**, record Hacienda's stamp with **Record result**, then set **Sending** back.
 
 Until then the sale is in the F-07 export twice.
 
