@@ -23,8 +23,9 @@ export interface CreateDbOptions {
   driver?: DbDriver
   /**
    * Share one Prisma client per isolate for this `url` and `driver` (the default). Each `TalaDb`
-   * still gets its own connection, opened on its first query and closed by `dispose()`. `false`
-   * builds a private client every time, as Tala did before 0.22: much slower to start.
+   * still gets its own batch loader, and its own connection, opened on its first query and closed
+   * by `dispose()`. `false` builds a private client every time, as Tala did before 0.22: much
+   * slower to start.
    */
   reuse?: boolean
 }
@@ -177,6 +178,43 @@ function routingAdapter(factory: SqlDriverAdapterFactory): SqlDriverAdapterFacto
   }
 }
 
+/** The private parts of a Prisma client that `ownLoader` uses. */
+interface RequestHandler {
+  logEmitter?: unknown
+  constructor: new (client: PrismaClient, logEmitter: unknown) => RequestHandler
+}
+interface PrismaInternals {
+  _originalClient?: PrismaClient & { _requestHandler?: RequestHandler }
+}
+
+/**
+ * The shared client, with a batch loader of its own. Prisma puts `findUnique` queries, and all
+ * queries in a transaction, in one list for each client, and one timer sends the list. With one
+ * list for all requests, the timer of request A also sends the queries of request B, on a
+ * connection that A may not use: B then fails, or waits without end and keeps its order locked.
+ *
+ * Prisma has no public option for this, so it uses private parts: `_originalClient`, and its
+ * `_requestHandler` (which makes the batch loader) with its constructor and `logEmitter`. That is
+ * why the Prisma version is exact. `batch-loader.test.ts` finds a Prisma that works differently:
+ * run it at each Prisma update. Why not a client for each request: docs/design/worker-cpu.md.
+ */
+function ownLoader(shared: PrismaClient): PrismaClient {
+  const original = (shared as unknown as PrismaInternals)._originalClient
+  const handler = original?._requestHandler
+  if (!original || !handler?.logEmitter) {
+    throw new Error(
+      'This version of @prisma/client does not work with @talajs/db. Remove your override of @prisma/client, then install again.',
+    )
+  }
+  const own: PrismaClient = Object.create(original)
+  // $extends() starts from _originalClient, so the clients of forTenant() get this loader too.
+  Object.defineProperty(own, '_originalClient', { value: own })
+  Object.defineProperty(own, '_requestHandler', {
+    value: new handler.constructor(own, handler.logEmitter),
+  })
+  return own
+}
+
 /** Internal: binds createDb to the runtime-specific generated client. */
 export function makeCreateDb(Client: PrismaClientConstructor) {
   const shared = new Map<string, PrismaClient>()
@@ -204,7 +242,7 @@ export function makeCreateDb(Client: PrismaClientConstructor) {
     }
 
     const connection = new Connection(adapterFactory(driver, options.url))
-    const client = sharedClient(driver, options.url).$extends({
+    const client = ownLoader(sharedClient(driver, options.url)).$extends({
       name: 'tala-connection',
       query: {
         // query() is lazy: await it inside the scope so the work starts there.
