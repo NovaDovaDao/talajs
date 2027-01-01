@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   canChange,
   exportsText,
+  replacedButValid,
   savedText,
   showsTest,
   switchText,
@@ -64,6 +65,30 @@ describe('a document of the other environment', () => {
     expect(showsTest(test, test)).toBe(false)
     expect(showsTest(null, test)).toBe(false)
   })
+})
+
+it('F8 the history offers to invalidate a replaced document that is still valid', () => {
+  const doc = (id: string, relatedId: string | null, more = {}) => ({
+    id,
+    orderId: 'order' as string | null,
+    relatedId,
+    status: 'ACCEPTED' as const,
+    ...more,
+  })
+  const original = doc('1', null)
+  const replacement = doc('2', '1')
+  const note = doc('3', '2')
+  const all = [original, replacement, note]
+  expect(all.filter((d) => replacedButValid(d, replacement, all))).toEqual([original])
+  // Invalidated, or its invalidation waits to be sent by hand: nothing to do here.
+  const voided = { ...original, status: 'VOIDED' as const }
+  expect(replacedButValid(voided, replacement, [voided, replacement])).toBe(false)
+  const event = doc('4', '1', { orderId: null, status: 'MANUAL' as const })
+  expect(replacedButValid(original, replacement, [...all, event])).toBe(false)
+  const refused = { ...event, status: 'REJECTED' as const }
+  expect(replacedButValid(original, replacement, [...all, refused])).toBe(true)
+  // The order's own document has its actions on the card, also when a note relates to it.
+  expect(replacedButValid(original, original, [original, doc('5', '1')])).toBe(false)
 })
 
 it('B1 the exports card says which environment the files contain', () => {

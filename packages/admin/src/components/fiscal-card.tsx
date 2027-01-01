@@ -12,7 +12,7 @@ import { Confirm } from '@/components/confirm'
 import { FormDialog } from '@/components/form-dialog'
 import { DownloadButton, RecordResultDialog } from '@/components/manual-send'
 import { MoneyInput } from '@/components/money-input'
-import { canChange, showsTest, whyNot } from '@/lib/fiscal-environment'
+import { canChange, replacedButValid, showsTest, whyNot } from '@/lib/fiscal-environment'
 import { when } from '@/lib/format'
 import { useAction, useAll, useList, useResource } from '@/lib/queries'
 import { useFiscalAccount } from '@/lib/register-data'
@@ -215,6 +215,31 @@ export function FiscalCard({ order }: { order: Order }) {
   )
 }
 
+/** For a document that was replaced but is still valid: the order's card acts on the replacement. */
+function InvalidateOriginal({ doc }: { doc: FiscalDocument }) {
+  const invalidate = useAction(
+    (note: string, { api, tenant }) =>
+      api.post(tenant.path(`/fiscal-documents/${doc.id}/invalidate`), note ? { note } : {}),
+    { success: 'Done' },
+  )
+  const name = doc.number ?? doc.externalId
+  return (
+    <Confirm
+      trigger={
+        <Button size="sm" variant="ghost" disabled={invalidate.isPending}>
+          Invalidate
+        </Button>
+      }
+      title={`Invalidate ${name}?`}
+      description="It was replaced, but it's still valid at the tax authority. The replacement stays valid. This can't be reversed."
+      confirmLabel="Invalidate"
+      destructive
+      reason="Why"
+      onConfirm={(note) => invalidate.mutate(note)}
+    />
+  )
+}
+
 /** Every document and event for the order, oldest first: issued, rejected, replaced, invalidated. */
 function History({ order, bare = false }: { order: Order; bare?: boolean }) {
   const account = useFiscalAccount()
@@ -241,6 +266,9 @@ function History({ order, bare = false }: { order: Order; bare?: boolean }) {
           <Badge variant={FISCAL_STATUS[d.status].variant}>{FISCAL_STATUS[d.status].label}</Badge>
           {showsTest(account, d) && <Badge variant="outline">Test</Badge>}
           {d.status === 'MANUAL' && canChange(account, d) && <RecordResultDialog doc={d} />}
+          {canChange(account, d) && replacedButValid(d, order.fiscal, all) && (
+            <InvalidateOriginal doc={d} />
+          )}
           {d.lastError && d.status === 'REJECTED' && (
             <span className="basis-full text-destructive">{d.lastError}</span>
           )}

@@ -46,6 +46,28 @@ export function whyNot(account: Account | null, doc: Document): string | null {
     : "This is a test document. It can't be sent or changed now that tax documents are in production."
 }
 
+type Listed = Pick<FiscalDocument, 'id' | 'orderId' | 'relatedId' | 'status'>
+
+/**
+ * A document that was replaced and is still valid: its invalidation didn't finish. The order's card
+ * acts on the replacement, so the history offers to invalidate this one. Not while an invalidation
+ * waits to be sent by hand. `all`: the order's documents and their events (events have no order).
+ */
+export const replacedButValid = (
+  doc: Listed,
+  current: Pick<FiscalDocument, 'id'> | null,
+  all: Listed[],
+) => {
+  const about = all.filter((d) => d.relatedId === doc.id)
+  return (
+    doc.status === 'ACCEPTED' &&
+    current !== null &&
+    doc.id !== current.id &&
+    about.some((d) => d.orderId !== null) &&
+    !about.some((d) => d.orderId === null && d.status === 'MANUAL')
+  )
+}
+
 /** In production, test documents are labelled: they have no legal value. */
 export const showsTest = (account: Account | null, doc: Document) =>
   account?.production === true && !doc.production
