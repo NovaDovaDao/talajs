@@ -102,7 +102,11 @@ the original when a replacement is rejected.
 | `estado` is `RECHAZADO`, without a stamp, with code 15 | Not clear |
 | `codigoGeneracion` of the answer is the code of this event | Not clear |
 | `descripcionMsg` and each observation have only the text of the manual. Before it, only the name of a field of the document is permitted (`codigoGeneracion`, `numeroControl` or `selloRecibido`, with or without `documento.`). | Not clear: for example a document code, `codigoGeneracionR`, or a different reason |
+| `ambiente` and `documento.codigoGeneracion`, if the answer has them, are those of this event | Not clear |
 | If the event names a replacement: one text has the name of a field of the document | Not clear: it can be about the replacement |
+
+An accepted answer is also not clear if it has an `ambiente`, a `documento.codigoGeneracion` or a
+`codigoGeneracion` of something else. Without these fields it is accepted as before.
 
 An answer without code 15 and without this text is an ordinary refusal. The same function
 (`alreadyInvalidated`) reads an answer that a person pastes.
@@ -110,6 +114,10 @@ An answer without code 15 and without this text is an ordinary refusal. The same
 - **With proof:** the document is `VOIDED`. The event is `ACCEPTED` without a stamp, so that the
   document is one time in the voided documents of the F-07. If the first answer arrives later, the event
   with the stamp replaces it.
+- **One item for each document:** the item of a refusal is on the document, also for a pasted answer. Thus it
+  closes when the document is invalidated, and there is no second one while it is open.
+- **Text of the authority:** `storableAnswer` replaces NUL and half surrogate pairs, and limits a message to
+  1,000 characters, before the answer is stored. Without this, the database refuses the answer and its item.
 - **Without proof:** the document stays `ACCEPTED`. One review item says what occurred and the next step, for
   a refund, a reissue and a person. It is written in the transaction that records the answer.
 - **No status query:** MT 4.3.1 (p. 23 and 24) gives `consultadte` only the states of the reception and
@@ -389,6 +397,11 @@ Seed one fault, run the tests, and remove it. At least one named test must fail.
 | 39. Do not add the review item for an answer that is not clear | R12 |
 | 40. Remove the next step from a review item | R8, R12 |
 | 41. Close the `partial_refund` item only on the document that is invalidated now | R11 |
+| 42. Keep NUL, half surrogate pairs or the full length of an answer | R8 |
+| 43. Put the item of a pasted refusal on the event | R8, R12 |
+| 44. Let an older, closed item hide a later refusal | R8 |
+| 45. Let an open item with a different reason hide the item for an unclear answer | R12 |
+| 46. Do not compare what an accepted answer names | `already-invalidated.test.ts`, R12 |
 
 ### What a build VM needs
 

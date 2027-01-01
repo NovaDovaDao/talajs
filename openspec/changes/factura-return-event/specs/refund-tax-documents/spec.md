@@ -46,6 +46,8 @@ person what to do. This applies to each invoice kind.
 - **WHEN** the authority refuses the invalidation of an invoice that never had a return event
 - **THEN** one open review item contains the reason and what the person does next, and the sweep does not
   send it again
+- **AND** this is also so when a person pasted the refusal, and when the answer is very long or has
+  characters that the database refuses
 
 #### Scenario: R9 A full refund during a reissue
 - **WHEN** an order is refunded in full while its invoice is reissued
@@ -62,10 +64,13 @@ person what to do. This applies to each invoice kind.
 - **THEN** the document is `VOIDED`, if the answer proves that it is about that document
 
 #### Scenario: R12 The refusal is not proof
-- **WHEN** the authority says that a document is already invalidated, and its answer is not for this event,
-  names a different document or the replacement, gives a different reason, or is not complete
+- **WHEN** the authority says that a document is already invalidated, and its answer is not for this event or
+  this environment, names a different document or the replacement, gives a different reason, or is not
+  complete
+- **OR** it accepts an invalidation, and its answer names a different event, document or environment
 - **THEN** the document stays `ACCEPTED`, also when a person pasted the answer
-- **AND** one open review item says what occurred and what the person does next
+- **AND** one open review item says what occurred and what the person does next. It closes when the document
+  is invalidated
 
 #### Scenario: R11 A review item that is not true now
 - **WHEN** a sale has an open `partial_refund` item and the rest of it is then refunded

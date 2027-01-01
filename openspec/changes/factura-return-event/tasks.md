@@ -26,6 +26,8 @@ the identifier (`R1 …`). Each numbered part is one pull request.
   R11 (old items close), tests for the lease and for the replacement before a note, and the changeset.
 - [x] 1.9b Corrections after the second validation: the conditions of the proof (R12), the next step in the
       review items (R8), the item on a reissued original (R11), and the text about a second request (R9).
+- [x] 1.9c Corrections after the third validation: what an answer names in its own fields, one review item for
+      each document (also for a pasted answer), and the text of an answer before it is stored.
 - [ ] 1.10 `pnpm build`, `pnpm format`, `pnpm check`. The tests in `fiscal.test.ts` and `dte-sv.test.ts`
   pass without changes to their expectations.
 
