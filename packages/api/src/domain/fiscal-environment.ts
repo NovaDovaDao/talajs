@@ -10,6 +10,7 @@ import type {
   StoredDocument,
 } from '../fiscal.js'
 import { FiscalError } from '../fiscal.js'
+import { storableAnswer } from '../lib/storable.js'
 import type { TenantTx } from '../types.js'
 
 /**
@@ -82,7 +83,7 @@ export function authorityFor(adapter: FiscalAdapter, account: FiscalAccountConte
   }
   return {
     async transmit(row: StoredRow) {
-      return adapter.transmit(one(row), account)
+      return storableAnswer(await adapter.transmit(one(row), account))
     },
     async sign(row: StoredRow) {
       return adapter.sign(one(row), account)
@@ -108,7 +109,8 @@ export function authorityFor(adapter: FiscalAdapter, account: FiscalAccountConte
     ) {
       const doc = one(row)
       const replacement = request.replacement ? one(request.replacement) : null
-      return adapter.invalidate(doc, { ...request, replacement }, account)
+      const result = await adapter.invalidate(doc, { ...request, replacement }, account)
+      return { ...result, transmission: storableAnswer(result.transmission) }
     },
     async attachments(row: StoredRow) {
       const doc = one(row)
@@ -118,7 +120,8 @@ export function authorityFor(adapter: FiscalAdapter, account: FiscalAccountConte
       return contingency().defer(one(row), account)
     },
     async report(rows: StoredRow[], period: { from: Date; to: Date }) {
-      return contingency().report(own(...rows), period, account)
+      const result = await contingency().report(own(...rows), period, account)
+      return { ...result, transmission: storableAnswer(result.transmission) }
     },
     async sendBatch(rows: StoredRow[]) {
       return contingency().send(own(...rows), account)
@@ -126,7 +129,9 @@ export function authorityFor(adapter: FiscalAdapter, account: FiscalAccountConte
     /** `rows`: the batch's documents, to check them. */
     async batchResults(batch: string, rows: StoredRow[]) {
       assertSameEnvironment(account, ...rows)
-      return contingency().results(batch, account)
+      const results = await contingency().results(batch, account)
+      if (!results) return null
+      return Object.fromEntries(Object.entries(results).map(([id, t]) => [id, storableAnswer(t)]))
     },
     runExport(exportId: string, rows: StoredRow[], month: string) {
       const docs = own(...rows)

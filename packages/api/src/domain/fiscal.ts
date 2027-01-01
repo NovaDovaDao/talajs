@@ -14,6 +14,7 @@ import type {
 } from '../fiscal.js'
 import { FiscalError } from '../fiscal.js'
 import { decryptSecret, encryptSecret } from '../lib/crypto.js'
+import { storableAnswer, storableText } from '../lib/storable.js'
 import { zip } from '../lib/zip.js'
 import type { TenantContext, TenantTx } from '../types.js'
 import { audit } from './audit.js'
@@ -138,7 +139,8 @@ function requireAdapter(ctx: Pick<TenantContext, 'fiscal'>) {
   return ctx.fiscal
 }
 
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
+const message = (error: unknown) =>
+  storableText(error instanceof Error ? error.message : String(error))
 
 // ── the account ─────────────────────────────────────────────────────────────
 
@@ -657,8 +659,8 @@ async function record(
   tenantId: string,
   row: DocumentRow,
   t: Transmission,
-  /** What a person does about a rejection, for its review item. */
-  steps?: string,
+  /** For an invalidation: the document it's about. A refusal's review item is that document's. */
+  original?: DocumentRow,
 ) {
   const attempts = row.attempts + 1
   const orderId = isInvoiceKind(adapter, row.kind) ? row.orderId : null
@@ -694,8 +696,20 @@ async function record(
       },
     })
     if (count === 0) return null
+    if (original) {
+      if (original.status === 'ACCEPTED') {
+        await reviewInvalidation(
+          tx,
+          original,
+          t.alreadyInvalidated === 'unclear'
+            ? unclearText(original, null, t.message)
+            : refusedText(original, t.message),
+        )
+      }
+      return 'REJECTED' as const
+    }
     await reviewOnce(tx, tenantId, row.id, {
-      message: `Tax document ${row.number ?? row.externalId} was rejected: ${t.message}${steps ? `. ${steps}` : ''}`,
+      message: `Tax document ${row.number ?? row.externalId} was rejected: ${t.message}`,
       reason: 'rejected',
       orderId: row.orderId,
       documentId: row.id,
@@ -1555,7 +1569,12 @@ const invalidationSteps = (name: string) =>
     `If it's already invalidated, set Sending to by hand, invalidate ${name} from its order, record the authority's stamp, then set Sending back.`,
   ].join(' ')
 
-/** The authority says that a document is invalidated already, and that doesn't prove it's `doc`. */
+const refusedText = (doc: Pick<DocumentRow, 'number' | 'externalId'>, answer: string) => {
+  const name = doc.number ?? doc.externalId
+  return `The tax authority refused to invalidate ${name}: ${answer}. ${invalidationSteps(name)}`
+}
+
+/** The authority says that a document is invalidated, and that doesn't prove it's `doc`. */
 const unclearText = (
   doc: Pick<DocumentRow, 'number' | 'externalId'>,
   replacement: Pick<DocumentRow, 'number' | 'externalId'> | null,
@@ -1565,8 +1584,18 @@ const unclearText = (
   const which = replacement
     ? `and that can be ${name} or ${replacement.number ?? replacement.externalId}`
     : `but not clearly that it's ${name}`
-  return `Tala can't confirm that ${name} is invalidated. The tax authority says that a document is invalidated already, ${which}: ${answer}. ${invalidationSteps(name)}`
+  return `Tala can't confirm that ${name} is invalidated. The tax authority says that a document is invalidated, ${which}: ${answer}. ${invalidationSteps(name)}`
 }
+
+/** The review item for a refused or unclear invalidation: one open one for each document. */
+const reviewInvalidation = (db: Db, doc: DocumentRow, text: string) =>
+  reviewOnce(
+    db,
+    doc.tenantId,
+    doc.id,
+    { message: text, reason: INVALIDATION_REJECTED, orderId: doc.orderId, documentId: doc.id },
+    { perReason: true },
+  )
 
 type InvalidateRequest = Omit<InvalidationRequest, 'at' | 'replacement'> & {
   replacement: DocumentRow | null
@@ -1679,18 +1708,7 @@ async function recordInvalidation(
     // Whoever asked, and also when nobody reads the answer: a person looks the document up.
     if (already === 'unclear' && t.status === 'REJECTED' && original?.status === 'ACCEPTED') {
       const text = unclearText(row, request.replacement, t.message)
-      await reviewOnce(
-        tx,
-        ctx.tenantId,
-        row.id,
-        {
-          message: why ? `${why}, but ${text}` : text,
-          reason: INVALIDATION_REJECTED,
-          orderId: row.orderId,
-          documentId: row.id,
-        },
-        { perReason: true },
-      )
+      await reviewInvalidation(tx, row, why ? `${why}, but ${text}` : text)
     }
     await audit(tx, ctx.tenantId, {
       actor: ctx.actor,
@@ -1708,8 +1726,13 @@ async function recordInvalidation(
   })
   // Refused, but it's void: what the caller wanted is true.
   if (t.status === 'REJECTED' && !voided) {
-    const steps = already ? `. ${invalidationSteps(row.number ?? row.externalId)}` : ''
-    throw new HttpError(422, 'fiscal_error', `The invalidation was rejected: ${t.message}${steps}`)
+    throw new HttpError(
+      422,
+      'fiscal_error',
+      already
+        ? unclearText(row, request.replacement, t.message)
+        : `The invalidation was rejected: ${t.message}`,
+    )
   }
   return eventId
 }
@@ -2192,24 +2215,34 @@ async function invalidateOnce(
       ),
     }
   }
-  const refusal = async (event: { id: string; lastError: string | null }) => {
+  const refusal = async (event: { id: string; issuedAt: Date; lastError: string | null }) => {
     const now = await ctx.db.fiscalDocument.findUnique({
       where: { id: doc.id },
       select: { status: true },
     })
     // Invalidated by another worker in the meantime: that's why this one was refused.
     if (now?.status !== 'ACCEPTED') return
-    // One recorded by hand has its own review item already.
+    // This refusal has its item already, even if it's closed: an unclear answer, or one recorded
+    // by hand (by older releases, on the event).
     const reviewed = await ctx.db.reviewItem.count({
-      where: { kind: 'FISCAL', subjectType: 'fiscal_document', subjectId: event.id },
+      where: {
+        kind: 'FISCAL',
+        subjectType: 'fiscal_document',
+        OR: [
+          { subjectId: event.id },
+          {
+            subjectId: doc.id,
+            details: { path: ['reason'], equals: INVALIDATION_REJECTED },
+            createdAt: { gte: event.issuedAt },
+          },
+        ],
+      },
     })
     if (reviewed > 0) return
-    // (An unclear answer has its item already, from when it was recorded.)
-    await reviewRefund(
+    await reviewInvalidation(
       ctx.db,
       doc,
-      INVALIDATION_REJECTED,
-      `${why}, but the tax authority refused to invalidate ${name}: ${event.lastError ?? 'no reason given'}. ${invalidationSteps(name)}`,
+      `${why}, but ${refusedText(doc, event.lastError ?? 'no reason given').replace(/^The/, 'the')}`,
     )
   }
 
@@ -2556,7 +2589,7 @@ export async function recordResult(
   if (t.status !== 'ACCEPTED' && t.status !== 'REJECTED') {
     throw new HttpError(400, 'validation_error', "That isn't an answer from the authority")
   }
-  const answer = { ...t, signed: t.signed || row.signed } as Transmission
+  const answer = storableAnswer({ ...t, signed: t.signed || row.signed } as Transmission)
   const original = await underAccount(ctx.db, ctx.tenantId, async (tx, now) => {
     if (now) assertSameEnvironment(now, row)
     const about = () =>
@@ -2590,9 +2623,7 @@ export async function recordResult(
           ctx.tenantId,
           row,
           answer,
-          related && !isSaleKind(adapter, row.kind)
-            ? invalidationSteps(related.number ?? related.externalId)
-            : undefined,
+          related && !isSaleKind(adapter, row.kind) ? related : undefined,
         )
     if (!written) {
       throw new HttpError(

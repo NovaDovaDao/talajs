@@ -20,7 +20,7 @@ let down = false
 const hacienda = mockHacienda({ password: 'api-pw', down: () => down })
 /** Hacienda gets the next invalidation and does it, but its answer never arrives. */
 let loseAnswer = false
-/** Hacienda does nothing with an invalidation, and refuses it with these words. */
+/** Hacienda does nothing with an invalidation, and answers it with these words. */
 let refuseWith: null | Record<string, unknown> = null
 const adapter = dteSv({
   fetch: async (input, init) => {
@@ -408,6 +408,25 @@ describe('a refusal that does not prove that the document is invalidated', () =>
     }
   })
 
+  it('R12 an accepted answer about another event: the document stays valid, with a review item', async () => {
+    const c = await cafe()
+    const order = await sale(c)
+    await processEvents(order.id)
+    refuseWith = {
+      estado: 'PROCESADO',
+      selloRecibido: 'ANOTHER',
+      codigoGeneracion: crypto.randomUUID().toUpperCase(),
+      codigoMsg: '001',
+      descripcionMsg: 'Recibido',
+    }
+    const res = await call('POST', `${c.base}/fiscal-documents/${order.fiscal.id}/invalidate`, {})
+    refuseWith = null
+    expect(res.status).toBe(422)
+    const { status, items } = await state(c, order.fiscal.id)
+    expect(status).toBe('ACCEPTED')
+    expect(items).toEqual(toLookUp('invalidation_rejected', order.fiscal.number))
+  })
+
   it('R12 pasted by a person: the document stays valid, with a review item', async () => {
     const c = await cafe()
     const order = await sale(c)
@@ -421,7 +440,7 @@ describe('a refusal that does not prove that the document is invalidated', () =>
     expect(recorded.body.status).toBe('REJECTED')
     const { status, items } = await state(c, order.fiscal.id)
     expect(status).toBe('ACCEPTED')
-    expect(items).toEqual(toLookUp('rejected', order.fiscal.number))
+    expect(items).toEqual(toLookUp('invalidation_rejected', order.fiscal.number))
   })
 })
 

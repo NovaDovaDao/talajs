@@ -38,6 +38,8 @@ const authority = {
   requests: [] as string[],
   /** What it says about a second invalidation of the same document. */
   repeated: 'this' as 'this' | 'unclear',
+  /** What it says when it rejects. */
+  says: 'Out of time',
   /** Refuses an invalidation that names a replacement which is invalidated. */
   checksReplacement: false,
   batches: new Map<string, string[]>(),
@@ -54,7 +56,12 @@ const answer = (mode: string, stamp: string): Transmission =>
   mode === 'down'
     ? { status: 'UNREACHABLE', message: 'timeout', signed: null }
     : mode === 'reject'
-      ? { status: 'REJECTED', message: 'Out of time', signed: 'sig', response: {} }
+      ? {
+          status: 'REJECTED',
+          message: authority.says,
+          signed: 'sig',
+          response: { text: authority.says, list: Array(500).fill(authority.says) },
+        }
       : { status: 'ACCEPTED', stamp, signed: 'sig', response: {} }
 
 const event = (kind: string, document: unknown): IssuedDocument => ({
@@ -274,6 +281,7 @@ async function connected(settings: Record<string, unknown> = {}) {
     requests: [],
     repeated: 'this',
     checksReplacement: false,
+    says: 'Out of time',
     onAdjust: null,
     onTransmit: null,
     onInvalidate: null,
@@ -1334,6 +1342,126 @@ describe('leases and replacements', () => {
     await ctx.api.post('/fiscal/sweep')
     expect(await documents(ctx, 'kind=test:invalidation')).toEqual([])
     expect(await due(original.id)).not.toBeNull()
+  })
+})
+
+describe('the review item of a refused invalidation', () => {
+  /** An accepted invoice, and an invalidation of it that was sent by hand and refused. */
+  async function pasted(result: Record<string, unknown> = { rejected: true, message: 'Late' }) {
+    const ctx = await connected()
+    const order = await sale(ctx)
+    await processEvents(order.id)
+    const doc = await invoice(ctx, order)
+    const paste = async () => {
+      await ctx.api.put('/fiscal', { transmission: 'manual' })
+      await ctx.api.post(`/fiscal-documents/${doc.id}/invalidate`, {})
+      const [event] = await documents(ctx, 'kind=test:invalidation&status=MANUAL')
+      const res = await ctx.api.post(`/fiscal-documents/${event?.id}/result`, result)
+      expect(res.status).toBe(200)
+      await ctx.api.put('/fiscal', { transmission: 'automatic' })
+    }
+    await paste()
+    return { ctx, order, doc, paste }
+  }
+  const reasons = async (ctx: Cafe) => (await reviews(ctx)).map((r) => r.details.reason)
+
+  it('R8 recorded by hand: it closes when the document is invalidated', async () => {
+    const { ctx, order, doc } = await pasted()
+    const open = await reviews(ctx)
+    expect(open.map((r) => r.details)).toEqual([
+      expect.objectContaining({ reason: 'invalidation_rejected', documentId: doc.id }),
+    ])
+    expect(String(open[0]?.details.message)).toContain(`refused to invalidate ${doc.number}: Late`)
+    await ctx.api.post(`/fiscal-documents/${doc.id}/invalidate`, {})
+    expect((await invoice(ctx, order)).status).toBe('VOIDED')
+    expect(await reviews(ctx)).toEqual([])
+  })
+
+  it('R8 refused by hand, for a person and for a refund: one item', async () => {
+    const { ctx, order, paste } = await pasted()
+    await paste()
+    expect(await reasons(ctx)).toEqual(['invalidation_rejected'])
+    authority.invalidations = 'reject'
+    await refund(ctx, order)
+    await processEvents(order.id)
+    expect(await reasons(ctx)).toEqual(['invalidation_rejected'])
+  })
+
+  it('R8 an item that a person closed does not hide a later refusal', async () => {
+    const { ctx, order } = await pasted()
+    const [item] = await reviews(ctx)
+    await ctx.api.post(`/review-items/${item?.id}/resolve`, { status: 'RESOLVED' })
+    authority.invalidations = 'reject'
+    await refund(ctx, order)
+    await processEvents(order.id)
+    const [later] = await reviews(ctx)
+    expect(later?.details.message).toContain(
+      'Order refunded in full, but the tax authority refused',
+    )
+    // Closed too: the same refusal doesn't come back.
+    await ctx.api.post(`/review-items/${later?.id}/resolve`, { status: 'RESOLVED' })
+    await leasesEnd(order.id)
+    await db.client.fiscalDocument.updateMany({
+      where: { orderId: order.id, status: 'ACCEPTED' },
+      data: { nextAttemptAt: new Date() },
+    })
+    await ctx.api.post('/fiscal/sweep')
+    expect(await reviews(ctx)).toEqual([])
+    expect(authority.asked).toBe(1)
+  })
+
+  it('R12 an unclear answer has its own item next to one about a partial refund', async () => {
+    const ctx = await connected()
+    const order = await sale(ctx)
+    await processEvents(order.id)
+    authority.notes = false
+    await refund(ctx, order, 200)
+    await processEvents(order.id)
+    const doc = await invoice(ctx, order)
+    authority.repeated = 'unclear'
+    authority.invalidated.push({ of: doc.externalId, production: false })
+    const res = await ctx.api.post(`/fiscal-documents/${doc.id}/invalidate`, {})
+    expect(res.status).toBe(422)
+    expect((await reasons(ctx)).sort()).toEqual(['invalidation_rejected', 'partial_refund'])
+  })
+
+  it('R8 an answer that the database refuses, or a very long one: the item is made', async () => {
+    for (const says of ['a\0b', 'a\ud800b', `${'x'.repeat(998)}😀${'x'.repeat(300_000)}`]) {
+      const ctx = await connected()
+      const order = await sale(ctx)
+      await processEvents(order.id)
+      authority.invalidations = 'reject'
+      authority.says = says
+      await refund(ctx, order)
+      await processEvents(order.id)
+      const [item] = await reviews(ctx)
+      expect(item?.details.reason).toBe('invalidation_rejected')
+      const text = String(item?.details.message)
+      expect(text.length).toBeLessThan(2000)
+      expect(text).toContain('Look up')
+      const [event] = await documents(ctx, 'kind=test:invalidation')
+      const { response } = await db.client.fiscalDocument.findUniqueOrThrow({
+        where: { id: event?.id ?? '' },
+      })
+      expect((response as { list: string[] }).list).toHaveLength(100)
+    }
+  })
+
+  it('R8 pasted by a person, such an answer has its item too', async () => {
+    const { ctx } = await pasted({ rejected: true, message: 'a\0b\ud800' })
+    expect(await reasons(ctx)).toEqual(['invalidation_rejected'])
+  })
+
+  it('R8 a sale document refused with such an answer has its item too', async () => {
+    const ctx = await connected()
+    authority.documents = 'reject'
+    authority.says = `a\0b\udc00${'x'.repeat(300_000)}`
+    const order = await sale(ctx)
+    await processEvents(order.id)
+    expect((await invoice(ctx, order)).status).toBe('REJECTED')
+    const [item] = await reviews(ctx)
+    expect(item?.details.reason).toBe('rejected')
+    expect(String(item?.details.message).length).toBeLessThan(2000)
   })
 })
 

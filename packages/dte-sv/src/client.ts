@@ -59,16 +59,22 @@ export class HaciendaUnreachable extends Error {
   override name = 'HaciendaUnreachable'
 }
 
+/** What an answer also names, when it does: its environment, and the document of its event. */
+interface Named {
+  ambiente?: string
+  documento?: string
+}
+
 export type Reception =
-  | {
+  | ({
       status: 'accepted'
       codigoGeneracion: string
       stamp: string
       /** As Hacienda reports it: dd/MM/yyyy HH:mm:ss, San Salvador time. */
       processedAt: string | null
       observations: string[]
-    }
-  | {
+    } & Named)
+  | ({
       status: 'rejected'
       codigoGeneracion: string | null
       code: string | null
@@ -76,7 +82,7 @@ export type Reception =
       observations: string[]
       /** Not a plain refusal: another `estado`, a stamp, or observations that aren't text. */
       irregular?: true
-    }
+    } & Named)
 
 interface RawReception {
   estado?: string
@@ -86,6 +92,18 @@ interface RawReception {
   codigoMsg?: string | null
   descripcionMsg?: string | null
   observaciones?: string[] | null
+  ambiente?: unknown
+  documento?: unknown
+}
+
+const upper = (value: unknown) => String(value).trim().toUpperCase()
+
+const named = ({ ambiente, documento }: RawReception): Named => {
+  const code = (documento as { codigoGeneracion?: unknown } | null | undefined)?.codigoGeneracion
+  return {
+    ...(ambiente ? { ambiente: upper(ambiente) } : {}),
+    ...(code ? { documento: upper(code) } : {}),
+  }
 }
 
 const clean = (list: unknown) =>
@@ -109,6 +127,7 @@ export function reception(raw: RawReception): Reception {
       stamp: raw.selloRecibido,
       processedAt: raw.fhProcesamiento ?? null,
       observations: clean(raw.observaciones),
+      ...named(raw),
     }
   }
   return {
@@ -118,6 +137,7 @@ export function reception(raw: RawReception): Reception {
     message: raw.descripcionMsg || 'Rejected by Hacienda',
     observations: clean(raw.observaciones),
     ...(plainRefusal(raw) ? {} : { irregular: true }),
+    ...named(raw),
   }
 }
 
@@ -131,6 +151,29 @@ const INVALIDATED_ONLY = new RegExp(
   'i',
 )
 
+interface InvalidationEvent {
+  identificacion: { codigoGeneracion: string; ambiente: string }
+  documento: { codigoGeneracion: string; codigoGeneracionR: unknown }
+}
+
+/** Does the answer name another environment or document than the event's? */
+const namesAnother = (answer: Named, event: InvalidationEvent) =>
+  (answer.ambiente !== undefined && answer.ambiente !== upper(event.identificacion.ambiente)) ||
+  (answer.documento !== undefined && answer.documento !== upper(event.documento.codigoGeneracion))
+
+/**
+ * Is an accepted invalidation clearly another one? The event's code and its document's both name
+ * this one; without a code, nothing says that it's another.
+ */
+export const acceptedAnother = (answer: Reception, event: InvalidationEvent) =>
+  answer.status === 'accepted' &&
+  (namesAnother(answer, event) ||
+    ![
+      '',
+      upper(event.identificacion.codigoGeneracion),
+      upper(event.documento.codigoGeneracion),
+    ].includes(upper(answer.codigoGeneracion)))
+
 /**
  * Does a refused invalidation say that a document is invalidated already? `this`: it proves it for
  * the event's document, so Tala can record it. A wrong `this` hides a valid document, so the
@@ -142,10 +185,7 @@ const INVALIDATED_ONLY = new RegExp(
  */
 export function alreadyInvalidated(
   answer: Reception,
-  event: {
-    identificacion: { codigoGeneracion: string }
-    documento: { codigoGeneracionR: unknown }
-  },
+  event: InvalidationEvent,
 ): 'this' | 'unclear' | null {
   if (answer.status !== 'rejected') return null
   const texts = [answer.message, ...answer.observations].map((t) =>
@@ -153,12 +193,12 @@ export function alreadyInvalidated(
   )
   const code15 = /^0*15$/.test(String(answer.code).trim())
   if (!code15 && !texts.some((t) => t.toUpperCase().includes(INVALIDATED))) return null
-  const about = String(answer.codigoGeneracion).trim().toUpperCase()
   const said = texts.map((t) => INVALIDATED_ONLY.exec(t))
   const proof =
     code15 &&
     !answer.irregular &&
-    about === event.identificacion.codigoGeneracion.toUpperCase() &&
+    upper(answer.codigoGeneracion) === upper(event.identificacion.codigoGeneracion) &&
+    !namesAnother(answer, event) &&
     said.every((match) => match !== null) &&
     (!event.documento.codigoGeneracionR || said.some((match) => match?.[1]))
   return proof ? 'this' : 'unclear'
