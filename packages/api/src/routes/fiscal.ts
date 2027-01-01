@@ -87,7 +87,7 @@ export function registerFiscalRoutes<E>(app: TalaApp<E>) {
       tags,
       summary: 'Connect or update the tax-document account',
       description:
-        "Owners. The adapter's settings, secrets included (passwords, certificate): they are stored encrypted and never returned. From then on, every completed sale gets a document.",
+        "Owners. The adapter's settings, secrets included (passwords, certificate): they are stored encrypted and never returned. From then on, every completed sale gets a document. Changing to production (`production: true`) closes the test documents that still wait, and `closedTestDocuments` says how many; changing back to test (`production: false`) is refused while production documents wait. Without `production`, the account keeps its environment.",
       request: { params: TenantParams, ...jsonBody(SetupFiscalAccount) },
       responses: { 200: json(FiscalAccount, 'The account'), ...errorResponses },
     }),
@@ -376,9 +376,9 @@ export function registerFiscalRoutes<E>(app: TalaApp<E>) {
       method: 'post',
       path: tenantPath('/fiscal-documents/{id}/invalidate'),
       tags,
-      summary: 'Invalidate an accepted document (the sale was undone)',
+      summary: 'Invalidate an accepted document (the sale was undone, or it was replaced)',
       description:
-        "Managers. For a sale refunded in full (Tala does this on its own after a full refund). Within the authority's deadline.",
+        "Managers. For a sale refunded in full (Tala does this on its own after a full refund), or for a document whose accepted replacement is named to the authority. Within the authority's deadline.",
       request: { params: DocumentParams, ...jsonBody(InvalidateFiscalDocument) },
       responses: { 200: json(FiscalDocumentDetail, 'The document'), ...errorResponses },
     }),

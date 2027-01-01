@@ -12,8 +12,10 @@ import { Confirm } from '@/components/confirm'
 import { FormDialog } from '@/components/form-dialog'
 import { DownloadButton, RecordResultDialog } from '@/components/manual-send'
 import { MoneyInput } from '@/components/money-input'
+import { canChange, replacedButValid, showsTest, whyNot } from '@/lib/fiscal-environment'
 import { when } from '@/lib/format'
 import { useAction, useAll, useList, useResource } from '@/lib/queries'
+import { useFiscalAccount } from '@/lib/register-data'
 import { useTenant } from '@/lib/session'
 import { FISCAL_STATUS } from '@/routes/tax-documents'
 
@@ -94,6 +96,7 @@ export function FiscalCard({ order }: { order: Order }) {
   const tenant = useTenant()
   const manager = tenant.can('MANAGER')
   const doc = order.fiscal
+  const account = useFiscalAccount()
   const [showing, setShowing] = useState(false)
   const detail = useResource<{ document: unknown; response: unknown }>(
     showing && doc ? `/fiscal-documents/${doc.id}` : null,
@@ -109,12 +112,16 @@ export function FiscalCard({ order }: { order: Order }) {
   )
   if (!doc) return manager && order.status === 'COMPLETED' ? <History order={order} /> : null
   const s = FISCAL_STATUS[doc.status]
+  // Only in the document's own environment: the API refuses anything else.
+  const changeable = manager && canChange(account, doc)
+  const blocked = whyNot(account, doc)
   return (
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <FileCheck2 className="size-4" /> {doc.label}
           <Badge variant={s.variant}>{s.label}</Badge>
+          {showsTest(account, doc) && <Badge variant="outline">Test</Badge>}
         </CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-3 text-sm">
@@ -138,7 +145,8 @@ export function FiscalCard({ order }: { order: Order }) {
         {doc.lastError && doc.status !== 'ACCEPTED' && (
           <p className="rounded-md bg-muted p-2 text-destructive">{doc.lastError}</p>
         )}
-        {doc.status === 'CONTINGENCY' && (
+        {blocked && <p className="text-muted-foreground">{blocked}</p>}
+        {doc.status === 'CONTINGENCY' && !blocked && (
           <p className="text-muted-foreground">
             The authority didn't answer. This document is valid to hand over; it's reported and sent
             automatically once the authority is back.
@@ -149,7 +157,7 @@ export function FiscalCard({ order }: { order: Order }) {
             <QrCode value={doc.qrUrl} size={120} />
           </a>
         )}
-        {manager && doc.status === 'MANUAL' && (
+        {changeable && doc.status === 'MANUAL' && (
           <div className="flex flex-col gap-2">
             <p className="text-muted-foreground">
               Signed, waiting to be sent by hand. Download it, send it to the tax authority, then
@@ -163,12 +171,12 @@ export function FiscalCard({ order }: { order: Order }) {
         )}
         {manager && (
           <div className="flex flex-wrap gap-2">
-            {doc.status === 'REJECTED' && (
+            {changeable && doc.status === 'REJECTED' && (
               <Button size="sm" disabled={resend.isPending} onClick={() => resend.mutate()}>
                 <RefreshCw /> Send again
               </Button>
             )}
-            {doc.status === 'ACCEPTED' && (
+            {changeable && doc.status === 'ACCEPTED' && (
               <>
                 <ReissueDialog doc={doc} order={order} />
                 {doc.adjustable && <AdjustDialog doc={doc} currency={order.currency} />}
@@ -207,8 +215,34 @@ export function FiscalCard({ order }: { order: Order }) {
   )
 }
 
+/** For a replaced document without a confirmed invalidation: the order's card acts on the replacement. */
+function InvalidateOriginal({ doc }: { doc: FiscalDocument }) {
+  const invalidate = useAction(
+    (note: string, { api, tenant }) =>
+      api.post(tenant.path(`/fiscal-documents/${doc.id}/invalidate`), note ? { note } : {}),
+    { success: 'Done' },
+  )
+  const name = doc.number ?? doc.externalId
+  return (
+    <Confirm
+      trigger={
+        <Button size="sm" variant="ghost" disabled={invalidate.isPending}>
+          Invalidate
+        </Button>
+      }
+      title={`Invalidate ${name}?`}
+      description="It was replaced, but Tala has no confirmation that it was invalidated. The replacement stays as it is. This can't be reversed."
+      confirmLabel="Invalidate"
+      destructive
+      reason="Why"
+      onConfirm={(note) => invalidate.mutate(note)}
+    />
+  )
+}
+
 /** Every document and event for the order, oldest first: issued, rejected, replaced, invalidated. */
 function History({ order, bare = false }: { order: Order; bare?: boolean }) {
+  const account = useFiscalAccount()
   const docs = useAll<FiscalDocument>('/fiscal-documents', { orderId: order.id })
   const ids = (docs.data ?? []).map((d) => d.id)
   const events = useAll<FiscalDocument>(
@@ -230,7 +264,11 @@ function History({ order, bare = false }: { order: Order; bare?: boolean }) {
           <span>{d.label}</span>
           <span className="font-mono">{d.number ?? ''}</span>
           <Badge variant={FISCAL_STATUS[d.status].variant}>{FISCAL_STATUS[d.status].label}</Badge>
-          {d.status === 'MANUAL' && <RecordResultDialog doc={d} />}
+          {showsTest(account, d) && <Badge variant="outline">Test</Badge>}
+          {d.status === 'MANUAL' && canChange(account, d) && <RecordResultDialog doc={d} />}
+          {canChange(account, d) && replacedButValid(d, order.fiscal, all) && (
+            <InvalidateOriginal doc={d} />
+          )}
           {d.lastError && d.status === 'REJECTED' && (
             <span className="basis-full text-destructive">{d.lastError}</span>
           )}

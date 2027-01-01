@@ -1762,6 +1762,8 @@ enum FiscalStatus {
   VOIDED
   /// Signed, waiting to be sent to the authority by hand (manual transmission).
   MANUAL
+  /// A test document that still waited when the account changed to production. Final, never sent.
+  CLOSED
 
   @@map("fiscal_status")
   @@schema("tala")
@@ -1798,8 +1800,9 @@ model FiscalDocument {
   contingencyId String?      @map("contingency_id") @db.Uuid
   batch         String?
   taxProfileId  String?      @map("tax_profile_id") @db.Uuid
-  /// Issued for the authority's production system (not its test one).
-  production    Boolean      @default(false)
+  /// Issued for the authority's production system (not its test one). No default, so that code
+  /// which creates a document without it doesn't compile. Never updated.
+  production    Boolean
   issuedAt      DateTime     @map("issued_at") @db.Timestamptz(3)
   acceptedAt    DateTime?    @map("accepted_at") @db.Timestamptz(3)
   attempts      Int          @default(0)

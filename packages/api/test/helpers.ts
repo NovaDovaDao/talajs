@@ -20,7 +20,8 @@ export const jwks = { keys: [jwk] }
 export const testDb = (e: Cloudflare.Env) =>
   createDb({ url: e.HYPERDRIVE.connectionString, driver: 'pg' })
 
-type Extra = Omit<TalaAppOptions<Cloudflare.Env>, 'db' | 'auth'>
+type Extra = Omit<TalaAppOptions<Cloudflare.Env>, 'db' | 'auth'> &
+  Partial<Pick<TalaAppOptions<Cloudflare.Env>, 'db'>>
 
 export function createTestApp(extra: Extra = {}) {
   return createTalaApp<Cloudflare.Env>({

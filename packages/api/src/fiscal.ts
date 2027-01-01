@@ -15,6 +15,11 @@
  *
  * Adapters own the authority's formats, numbering, signing and API; Tala owns when things
  * happen, storage, retries, review items and the admin.
+ *
+ * **Test and production.** An account is in one environment (`account.production`), and a document
+ * belongs for good to the one it was issued in. Every stored document an adapter gets, in any
+ * method that also gets an account, is in that account's environment: Tala checks it before the
+ * call, so adapters don't have to.
  */
 export interface FiscalAdapter {
   /** Stored as `fiscal_account.adapter`, and prefixes document kinds, e.g. `"dte-sv"`. */
@@ -49,6 +54,8 @@ export interface FiscalAdapter {
   /**
    * Connect or update a business's account: check the settings (and the authority's sign-in,
    * when it can), return the public settings and the secrets to keep encrypted.
+   * `settings.production` is the environment asked for; when the request doesn't say, Tala fills in
+   * the account's current one.
    */
   setup(
     settings: Record<string, unknown>,
@@ -100,7 +107,8 @@ export interface FiscalAdapter {
    */
   testRequirements?: { kind: string; label: string; count: number }[]
   /**
-   * Invalidate an accepted document at the authority, optionally naming its replacement. With
+   * Invalidate an accepted document at the authority, optionally naming its replacement (in the
+   * same environment). With
    * `send: false` (manual transmission), only build and sign the event: return `NOT_SENT`.
    */
   invalidate(
@@ -133,7 +141,10 @@ export interface ContingencyAdapter {
     documents: StoredDocument[],
     account: FiscalAccountContext,
   ): Promise<{ batch: string; signed: Record<string, string> }>
-  /** A batch's outcome per document (by `externalId`), or null while still processing. */
+  /**
+   * A batch's outcome per document (by `externalId`), or null while still processing. The batch was
+   * sent in the account's environment.
+   */
   results(
     batch: string,
     account: FiscalAccountContext,
@@ -172,9 +183,9 @@ export interface FiscalField {
 export interface FiscalExport {
   label: string
   /**
-   * A file for a month (`YYYY-MM`), from the documents and events issued around it (accepted
-   * and invalidated; the adapter picks the month's by its own dates). Text, or bytes for files
-   * in another encoding.
+   * A file for a month (`YYYY-MM`), from the documents and events issued around it in the
+   * account's environment (accepted and invalidated; the adapter picks the month's by its own
+   * dates). Text, or bytes for files in another encoding.
    */
   run(
     documents: StoredDocument[],
@@ -205,7 +216,11 @@ export interface FiscalAccountContext {
 }
 
 export interface IssueContext {
-  /** The next number in a sequence the adapter names (e.g. per type and point of sale). */
+  /**
+   * The next number in a sequence the adapter names (e.g. per type and point of sale). Each
+   * environment has its own counter behind the same key, so test sales never take a production
+   * number. A key can't start with `@test/`.
+   */
   sequence(key: string): Promise<number>
   /** Rebuilding a rejected document: keep its identity instead of taking a new number. */
   identity?: { number: string | null; externalId: string } | null

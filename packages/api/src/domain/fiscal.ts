@@ -10,7 +10,6 @@ import type {
   FiscalTaxProfile,
   InvalidationRequest,
   IssuedDocument,
-  StoredDocument,
   Transmission,
 } from '../fiscal.js'
 import { FiscalError } from '../fiscal.js'
@@ -19,6 +18,21 @@ import { zip } from '../lib/zip.js'
 import type { TenantContext, TenantTx } from '../types.js'
 import { audit } from './audit.js'
 import { allocate, storedDiscountSelect } from './discounts.js'
+import {
+  ACCOUNT_SELECT,
+  type AccountRow,
+  assertSameEnvironment,
+  authorityFor,
+  closeWaitingTests,
+  type Environment,
+  inEnvironment,
+  lockAccount,
+  nextInSequence,
+  sameEnvironment,
+  startProductionNumbers,
+  stored,
+  WAITING,
+} from './fiscal-environment.js'
 
 /** What the fiscal flow needs outside a request (the queue consumer, the sweep). */
 export interface FiscalServices {
@@ -27,22 +41,6 @@ export interface FiscalServices {
 }
 
 type Db = TenantDb | TenantTx
-
-const ACCOUNT_SELECT = {
-  id: true,
-  tenantId: true,
-  adapter: true,
-  status: true,
-  production: true,
-  config: true,
-  credentials: true,
-  session: true,
-  sessionExpiresAt: true,
-  transmission: true,
-  outageUntil: true,
-} as const
-
-type AccountRow = Prisma.FiscalAccountGetPayload<{ select: typeof ACCOUNT_SELECT }>
 
 const DOCUMENT_SELECT = {
   id: true,
@@ -72,20 +70,6 @@ const DOCUMENT_SELECT = {
 } as const
 
 type DocumentRow = Prisma.FiscalDocumentGetPayload<{ select: typeof DOCUMENT_SELECT }>
-
-const stored = (row: DocumentRow): StoredDocument => ({
-  id: row.id,
-  kind: row.kind,
-  number: row.number,
-  externalId: row.externalId,
-  status: row.status,
-  stamp: row.stamp,
-  document: row.document,
-  signed: row.signed,
-  meta: (row.meta ?? {}) as Record<string, unknown>,
-  issuedAt: row.issuedAt,
-  acceptedAt: row.acceptedAt,
-})
 
 /** Is this a document kind the adapter issues for sales (not an event)? */
 /** Documents (invoices and notes, not events): sent, retried, deferred in contingency. */
@@ -125,8 +109,9 @@ function accountContext(
         const session = await encryptSecret(value.value, encryptionKey)
         row.session = session
         row.sessionExpiresAt = new Date(value.expiresAt)
-        await db.fiscalAccount.update({
-          where: { id: row.id },
+        // Not when the account changed environment in the meantime: a sign-in belongs to one.
+        await db.fiscalAccount.updateMany({
+          where: { id: row.id, ...inEnvironment(row) },
           data: { session, sessionExpiresAt: row.sessionExpiresAt },
         })
       },
@@ -136,14 +121,6 @@ function accountContext(
 
 async function accountRow(db: Db) {
   return db.fiscalAccount.findFirst({ select: ACCOUNT_SELECT })
-}
-
-/** The business's active account for the deployment's adapter, or null. */
-async function activeAccount(db: Db, services: FiscalServices) {
-  if (!services.fiscal) return null
-  const row = await accountRow(db)
-  if (row?.status !== 'ACTIVE' || row.adapter !== services.fiscal.id) return null
-  return { row, account: accountContext(db, row, services.encryptionKey) }
 }
 
 /** Test environment only: the authority is treated as unreachable until then. */
@@ -188,9 +165,18 @@ export async function getFiscalAccount(ctx: TenantContext) {
     outageUntil:
       connected && row.outageUntil && inOutage(row) ? row.outageUntil.toISOString() : null,
     testProgress: connected && !row.production ? await testProgress(ctx, adapter) : [],
-    manualCount: connected ? await ctx.db.fiscalDocument.count({ where: { status: 'MANUAL' } }) : 0,
+    manualCount: connected
+      ? await ctx.db.fiscalDocument.count({ where: { ...inEnvironment(row), status: 'MANUAL' } })
+      : 0,
+    waitingTestDocuments:
+      row && !row.production ? await countWaiting(ctx.db, { production: false }) : 0,
   }
 }
+
+const countWaiting = (db: Db, environment: Environment) =>
+  db.fiscalDocument.count({
+    where: { ...inEnvironment(environment), status: { in: [...WAITING] } },
+  })
 
 /** Accepted test documents per kind, against what the adapter says the authority requires. */
 async function testProgress(ctx: TenantContext, adapter: FiscalAdapter) {
@@ -199,7 +185,7 @@ async function testProgress(ctx: TenantContext, adapter: FiscalAdapter) {
   const counts = await ctx.db.fiscalDocument.groupBy({
     by: ['kind'],
     where: {
-      production: false,
+      ...inEnvironment({ production: false }),
       kind: { in: required.map((r) => r.kind) },
       // Invalidated documents were accepted first; they count.
       OR: [{ status: 'ACCEPTED' }, { status: 'VOIDED', stamp: { not: null } }],
@@ -214,6 +200,12 @@ async function testProgress(ctx: TenantContext, adapter: FiscalAdapter) {
   }))
 }
 
+/**
+ * Connect the account or change its settings. A change to production closes the test documents
+ * that still wait; a change back to test is refused while production documents wait, and makes a
+ * review item for each replaced document whose invalidation isn't confirmed. Without `production`
+ * in the settings, the account keeps its environment.
+ */
 export async function setupFiscalAccount(ctx: TenantContext, settings: Record<string, unknown>) {
   const adapter = requireAdapter(ctx)
   const row = await accountRow(ctx.db)
@@ -222,18 +214,20 @@ export async function setupFiscalAccount(ctx: TenantContext, settings: Record<st
   if (wanted !== undefined && wanted !== 'automatic' && wanted !== 'manual') {
     throw new HttpError(400, 'validation_error', 'Transmission is automatic or manual')
   }
-  const transmission = (wanted ?? current?.transmission ?? 'automatic') as 'automatic' | 'manual'
-  settings = rest
+  const given = rest.production !== undefined
+  if (given && typeof rest.production !== 'boolean') {
+    throw new HttpError(400, 'validation_error', 'Production is true or false')
+  }
   let result: Awaited<ReturnType<FiscalAdapter['setup']>>
   try {
     result = await adapter.setup(
-      settings,
+      given || !row ? rest : { ...rest, production: row.production },
       current ? accountContext(ctx.db, current, ctx.encryptionKey) : null,
     )
   } catch (error) {
     throw new HttpError(400, 'validation_error', message(error))
   }
-  let credentials = current?.credentials ?? null
+  let newCredentials: string | null = null
   if (result.secrets) {
     const merged = {
       ...(current
@@ -243,27 +237,48 @@ export async function setupFiscalAccount(ctx: TenantContext, settings: Record<st
         : {}),
       ...result.secrets,
     }
-    credentials = await encryptSecret(JSON.stringify(merged), ctx.encryptionKey)
+    newCredentials = await encryptSecret(JSON.stringify(merged), ctx.encryptionKey)
   }
-  await ctx.db.$transaction(async (tx) => {
+  const closed = await ctx.db.$transaction(async (tx) => {
+    // Waits for the sales and changes that are open, then decides from the account as it is now.
+    const locked = await lockAccount(tx, ctx.tenantId, 'update')
+    const same = locked && locked.adapter === adapter.id ? locked : null
+    const production = given || !locked ? result.production : locked.production
+    const transmission = wanted ?? (same?.transmission === 'manual' ? 'manual' : 'automatic')
+    if (locked?.production && !production) {
+      const waiting = await countWaiting(tx, locked)
+      if (waiting > 0) {
+        throw new HttpError(
+          409,
+          'invalid_state',
+          waiting === 1
+            ? '1 production document still waits to be sent. Send it or record its result, then switch to test.'
+            : `${waiting} production documents still wait to be sent. Send them or record their results, then switch to test.`,
+        )
+      }
+    }
+    if (locked?.production && !production) await reviewReplacedOriginals(tx, adapter, ctx.tenantId)
+    const closedTests = locked && production ? await closeWaitingTests(tx, ctx.actor) : 0
+    if (locked && !locked.production && production) await startProductionNumbers(tx, ctx.tenantId)
     const data = {
       adapter: adapter.id,
       config: result.config as Prisma.InputJsonValue,
-      credentials,
-      production: result.production,
+      credentials: newCredentials ?? same?.credentials ?? null,
+      production,
       transmission,
-      ...(result.production ? { outageUntil: null } : {}),
+      ...(production ? { outageUntil: null } : {}),
       status: 'ACTIVE' as const,
       // A new password or environment needs a new sign-in.
       session: null,
       sessionExpiresAt: null,
     }
-    if (row) await tx.fiscalAccount.update({ where: { id: row.id }, data })
+    if (locked) await tx.fiscalAccount.update({ where: { id: locked.id }, data })
     else await tx.fiscalAccount.create({ data: { id: uuidv7(), tenantId: ctx.tenantId, ...data } })
     // Back to automatic: documents waiting to be sent by hand go out with the next sweep.
-    if (transmission === 'automatic' && current?.transmission === 'manual') {
+    if (transmission === 'automatic' && same?.transmission === 'manual') {
       await tx.fiscalDocument.updateMany({
         where: {
+          ...inEnvironment({ production }),
           status: 'MANUAL',
           kind: {
             in: [...Object.keys(adapter.kinds), ...Object.keys(adapter.adjustmentKinds ?? {})],
@@ -279,13 +294,15 @@ export async function setupFiscalAccount(ctx: TenantContext, settings: Record<st
       subjectId: ctx.tenantId,
       details: {
         adapter: adapter.id,
-        production: result.production,
+        production,
         transmission,
         newSecrets: Object.keys(result.secrets ?? {}),
+        closedTestDocuments: closedTests,
       },
     })
+    return closedTests
   })
-  return getFiscalAccount(ctx)
+  return { ...(await getFiscalAccount(ctx)), closedTestDocuments: closed }
 }
 
 /** Stop issuing documents for new sales. Documents already issued are still sent. */
@@ -352,17 +369,6 @@ export function validateTaxProfile(ctx: TenantContext, profile: FiscalTaxProfile
 }
 
 // ── issuing ─────────────────────────────────────────────────────────────────
-
-/** Take the next number of a sequence, under the row's lock. */
-async function nextInSequence(tx: TenantTx, tenantId: string, key: string) {
-  const row = await tx.fiscalSequence.upsert({
-    where: { tenantId_key: { tenantId, key } },
-    create: { tenantId, key, last: 1n },
-    update: { last: { increment: 1n } },
-    select: { last: true },
-  })
-  return Number(row.last)
-}
 
 const TAX_PROFILE_SELECT = {
   taxId: true,
@@ -510,14 +516,15 @@ export async function issueForOrder(
   tx: TenantTx,
   orderId: string,
 ) {
-  const active = await activeAccount(tx, { fiscal: ctx.fiscal, encryptionKey: ctx.encryptionKey })
-  if (!active || !ctx.fiscal) return null
+  if (!ctx.fiscal) return null
+  const row = await lockAccount(tx, ctx.tenantId, 'share')
+  if (row?.status !== 'ACTIVE' || row.adapter !== ctx.fiscal.id) return null
   const at = new Date()
   const sale = await saleOf(tx, orderId, null)
   let issued: IssuedDocument
   try {
-    issued = await ctx.fiscal.issue(sale, active.account, {
-      sequence: (key) => nextInSequence(tx, ctx.tenantId, key),
+    issued = await ctx.fiscal.issue(sale, accountContext(tx, row, ctx.encryptionKey), {
+      sequence: (key) => nextInSequence(tx, ctx.tenantId, row, key),
       at,
     })
   } catch (error) {
@@ -540,7 +547,7 @@ export async function issueForOrder(
       taxProfileId: (
         await tx.order.findUnique({ where: { id: orderId }, select: { taxProfileId: true } })
       )?.taxProfileId,
-      production: active.row.production,
+      production: row.production,
       issuedAt: at,
     },
   })
@@ -553,6 +560,18 @@ export async function issueForOrder(
 const retryIn = (attempts: number) => Math.min(2 ** attempts, 60) * 60_000
 /** How long a sender holds a document before another may try. */
 const LEASE_MS = 2 * 60_000
+
+/**
+ * Change tax documents under the account's lock (see `lockAccount`), e.g. to record an answer.
+ * `account` is the account as it is now: it may have changed since the document was sent.
+ */
+function underAccount<T>(
+  db: TenantDb,
+  tenantId: string,
+  change: (tx: TenantTx, account: AccountRow | null) => Promise<T>,
+): Promise<T> {
+  return db.$transaction(async (tx) => change(tx, await lockAccount(tx, tenantId, 'share')))
+}
 
 /** Claim a pending document for sending, so two workers never send it at once. */
 async function claim(db: Db, id: string) {
@@ -573,9 +592,17 @@ async function reviewOnce(
   tenantId: string,
   subjectId: string,
   details: Record<string, unknown>,
+  /** Only an open item with the same reason counts (this one must not be lost behind another). */
+  { perReason = false } = {},
 ) {
   const open = await db.reviewItem.count({
-    where: { kind: 'FISCAL', subjectType: 'fiscal_document', subjectId, status: 'OPEN' },
+    where: {
+      kind: 'FISCAL',
+      subjectType: 'fiscal_document',
+      subjectId,
+      status: 'OPEN',
+      ...(perReason ? { details: { path: ['reason'], equals: String(details.reason) } } : {}),
+    },
   })
   if (open > 0) return
   await db.reviewItem.create({
@@ -590,11 +617,16 @@ async function reviewOnce(
   })
 }
 
-async function record(db: Db, tenantId: string, row: DocumentRow, t: Transmission) {
+/**
+ * Record the authority's answer, on the document as it was when it was sent: when its status
+ * changed in the meantime (closed, or answered already), nothing is recorded. Returns the new
+ * status, or null. Call it under the account's lock.
+ */
+async function record(tx: TenantTx, tenantId: string, row: DocumentRow, t: Transmission) {
   const attempts = row.attempts + 1
   if (t.status === 'ACCEPTED') {
-    await db.fiscalDocument.update({
-      where: { id: row.id },
+    const { count } = await tx.fiscalDocument.updateMany({
+      where: { id: row.id, status: row.status },
       data: {
         status: 'ACCEPTED',
         stamp: t.stamp,
@@ -606,11 +638,11 @@ async function record(db: Db, tenantId: string, row: DocumentRow, t: Transmissio
         lastError: null,
       },
     })
-    return 'ACCEPTED' as const
+    return count === 1 ? ('ACCEPTED' as const) : null
   }
   if (t.status === 'REJECTED') {
-    await db.fiscalDocument.update({
-      where: { id: row.id },
+    const { count } = await tx.fiscalDocument.updateMany({
+      where: { id: row.id, status: row.status },
       data: {
         status: 'REJECTED',
         signed: t.signed,
@@ -620,7 +652,8 @@ async function record(db: Db, tenantId: string, row: DocumentRow, t: Transmissio
         lastError: t.message.slice(0, 1000),
       },
     })
-    await reviewOnce(db, tenantId, row.id, {
+    if (count === 0) return null
+    await reviewOnce(tx, tenantId, row.id, {
       message: `Tax document ${row.number ?? row.externalId} was rejected: ${t.message}`,
       reason: 'rejected',
       orderId: row.orderId,
@@ -644,70 +677,83 @@ export async function transmitDocument(db: TenantDb, services: FiscalServices, i
   const sending = await sendingAccount(db, services)
   if (!sending) return 'PENDING'
   const { account } = sending
+  // Left from the account's other environment: it isn't sent, and doesn't count as an attempt.
+  if (!sameEnvironment(account, row)) return row.status
   if (!(await claim(db, id))) return 'PENDING'
+  const authority = authorityFor(adapter, account)
+
+  /** Write an outcome on the document while it's still pending; true when it was. */
+  const write = (data: Prisma.FiscalDocumentUpdateManyMutationInput, review?: string) =>
+    underAccount(db, row.tenantId, async (tx) => {
+      const { count } = await tx.fiscalDocument.updateMany({
+        where: { id, status: row.status },
+        data,
+      })
+      if (count === 0) return false
+      if (review !== undefined) {
+        await reviewOnce(tx, row.tenantId, row.id, {
+          message: `Tax document ${row.number ?? row.externalId} couldn't be sent: ${review}`,
+          reason: 'send_failed',
+          orderId: row.orderId,
+          documentId: row.id,
+        })
+      }
+      return true
+    })
+  /** Its status changed while it was on its way: what it is now. */
+  const now = async () =>
+    (await db.fiscalDocument.findUnique({ where: { id }, select: { status: true } }))?.status ??
+    null
 
   // Manual transmission: sign it and leave it for someone to send by hand.
   if (sending.row.transmission === 'manual') {
-    const signed = await adapter.sign(stored(row), account)
-    await db.fiscalDocument.update({
-      where: { id },
-      data: { status: 'MANUAL', signed, nextAttemptAt: null, lastError: null },
-    })
-    return 'MANUAL'
+    const signed = await authority.sign(row)
+    const waits = await write({ status: 'MANUAL', signed, nextAttemptAt: null, lastError: null })
+    return waits ? 'MANUAL' : now()
   }
 
   let t: Transmission
   try {
     t = inOutage(sending.row)
       ? { status: 'UNREACHABLE', message: 'Simulated outage (test environment)', signed: null }
-      : await adapter.transmit(stored(row), account)
+      : await authority.transmit(row)
   } catch (error) {
     // Not an outage (e.g. refused credentials): keep it pending and try again later.
-    await db.fiscalDocument.update({
-      where: { id },
-      data: {
+    const kept = await write(
+      {
         attempts: row.attempts + 1,
         nextAttemptAt: new Date(Date.now() + retryIn(row.attempts)),
         lastError: message(error).slice(0, 1000),
       },
-    })
-    if (row.attempts + 1 >= 3) {
-      await reviewOnce(db, row.tenantId, row.id, {
-        message: `Tax document ${row.number ?? row.externalId} couldn't be sent: ${message(error)}`,
-        reason: 'send_failed',
-        orderId: row.orderId,
-        documentId: row.id,
-      })
-    }
-    return 'PENDING'
+      row.attempts + 1 >= 3 ? message(error) : undefined,
+    )
+    return kept ? 'PENDING' : now()
   }
-  const done = await record(db, row.tenantId, row, t)
-  if (done) return done
+  if (t.status === 'ACCEPTED' || t.status === 'REJECTED') {
+    const answer = t
+    return (
+      (await underAccount(db, row.tenantId, (tx) => record(tx, row.tenantId, row, answer))) ?? now()
+    )
+  }
 
   if (t.status === 'UNREACHABLE' && adapter.contingency && isSaleKind(adapter, row.kind)) {
-    const deferred = await adapter.contingency.defer(stored(row), account)
-    await db.fiscalDocument.update({
-      where: { id },
-      data: {
-        status: 'CONTINGENCY',
-        document: deferred.document as Prisma.InputJsonValue,
-        signed: null,
-        attempts: row.attempts + 1,
-        nextAttemptAt: null,
-        lastError: t.message.slice(0, 1000),
-      },
-    })
-    return 'CONTINGENCY'
-  }
-  await db.fiscalDocument.update({
-    where: { id },
-    data: {
+    const deferred = await authority.defer(row)
+    const waits = await write({
+      status: 'CONTINGENCY',
+      document: deferred.document as Prisma.InputJsonValue,
+      signed: null,
       attempts: row.attempts + 1,
-      nextAttemptAt: new Date(Date.now() + retryIn(row.attempts)),
-      lastError: t.status === 'UNREACHABLE' ? t.message.slice(0, 1000) : null,
-    },
+      nextAttemptAt: null,
+      lastError: t.message.slice(0, 1000),
+    })
+    return waits ? 'CONTINGENCY' : now()
+  }
+  const kept = await write({
+    attempts: row.attempts + 1,
+    nextAttemptAt: new Date(Date.now() + retryIn(row.attempts)),
+    lastError: t.status === 'UNREACHABLE' ? t.message.slice(0, 1000) : null,
   })
-  return 'PENDING'
+  return kept ? 'PENDING' : now()
 }
 
 /** The account documents are sent with: active, or turned off (issued documents still go). */
@@ -716,10 +762,6 @@ async function sendingAccount(db: Db, services: FiscalServices) {
   const row = await accountRow(db)
   if (!row || row.adapter !== services.fiscal.id) return null
   return { row, account: accountContext(db, row, services.encryptionKey) }
-}
-
-async function accountForSending(db: Db, services: FiscalServices) {
-  return (await sendingAccount(db, services))?.account ?? null
 }
 
 /** Send an order's pending documents (from the queue consumer, after the sale). */
@@ -740,15 +782,15 @@ export async function transmitOrder(db: TenantDb, services: FiscalServices, orde
  */
 async function resolveContingency(db: TenantDb, services: FiscalServices, tenantId: string) {
   const adapter = services.fiscal
-  const contingency = adapter?.contingency
-  if (!adapter || !contingency) return
+  if (!adapter?.contingency) return
   const sending = await sendingAccount(db, services)
   if (!sending || inOutage(sending.row) || sending.row.transmission === 'manual') return
-  const { account } = sending
+  const authority = authorityFor(adapter, sending.account)
+  const here = inEnvironment(sending.account)
 
   // 1. Report documents not yet reported (by store: an event belongs to one establishment).
   const unreported = await db.fiscalDocument.findMany({
-    where: { status: 'CONTINGENCY', contingencyId: null },
+    where: { ...here, status: 'CONTINGENCY', contingencyId: null },
     orderBy: { issuedAt: 'asc' },
     take: 1000,
     select: DOCUMENT_SELECT,
@@ -759,13 +801,9 @@ async function resolveContingency(db: TenantDb, services: FiscalServices, tenant
     const first = docs[0]
     const last = docs[docs.length - 1]
     if (!first || !last) continue
-    let result: Awaited<ReturnType<typeof contingency.report>>
+    let result: Awaited<ReturnType<typeof authority.report>>
     try {
-      result = await contingency.report(
-        docs.map(stored),
-        { from: first.issuedAt, to: last.issuedAt },
-        account,
-      )
+      result = await authority.report(docs, { from: first.issuedAt, to: last.issuedAt })
     } catch (error) {
       console.error('tala: contingency report failed', error)
       continue
@@ -773,7 +811,7 @@ async function resolveContingency(db: TenantDb, services: FiscalServices, tenant
     if (result.transmission.status === 'UNREACHABLE') continue
     const eventId = uuidv7()
     const accepted = result.transmission.status === 'ACCEPTED'
-    await db.$transaction(async (tx) => {
+    await underAccount(db, tenantId, async (tx, now) => {
       await tx.fiscalDocument.create({
         data: {
           id: eventId,
@@ -797,10 +835,19 @@ async function resolveContingency(db: TenantDb, services: FiscalServices, tenant
       })
       if (accepted) {
         await tx.fiscalDocument.updateMany({
-          where: { id: { in: docs.map((d) => d.id) } },
+          where: {
+            id: { in: docs.map((d) => d.id) },
+            status: 'CONTINGENCY',
+            contingencyId: null,
+          },
           data: { contingencyId: eventId },
         })
-      } else if (result.transmission.status === 'REJECTED') {
+      } else if (
+        result.transmission.status === 'REJECTED' &&
+        // The account changed to production: its documents are closed, and nobody can fix it.
+        now &&
+        sameEnvironment(now, sending.account)
+      ) {
         await reviewOnce(tx, tenantId, eventId, {
           message: `The contingency report was rejected: ${result.transmission.message}`,
           reason: 'contingency_rejected',
@@ -812,20 +859,22 @@ async function resolveContingency(db: TenantDb, services: FiscalServices, tenant
 
   // 2. Send reported documents, in batches.
   const toSend = await db.fiscalDocument.findMany({
-    where: { status: 'CONTINGENCY', contingencyId: { not: null }, batch: null },
+    where: { ...here, status: 'CONTINGENCY', contingencyId: { not: null }, batch: null },
     orderBy: { issuedAt: 'asc' },
     take: 100,
     select: DOCUMENT_SELECT,
   })
   if (toSend.length > 0) {
     try {
-      const sent = await contingency.send(toSend.map(stored), account)
-      for (const d of toSend) {
-        await db.fiscalDocument.update({
-          where: { id: d.id },
-          data: { batch: sent.batch, signed: sent.signed[d.id] ?? null },
-        })
-      }
+      const sent = await authority.sendBatch(toSend)
+      await underAccount(db, tenantId, async (tx) => {
+        for (const d of toSend) {
+          await tx.fiscalDocument.updateMany({
+            where: { id: d.id, status: 'CONTINGENCY', batch: null },
+            data: { batch: sent.batch, signed: sent.signed[d.id] ?? null },
+          })
+        }
+      })
     } catch (error) {
       console.error('tala: contingency batch failed', error)
     }
@@ -833,24 +882,50 @@ async function resolveContingency(db: TenantDb, services: FiscalServices, tenant
 
   // 3. Collect batch results.
   const batches = await db.fiscalDocument.findMany({
-    where: { status: 'CONTINGENCY', batch: { not: null } },
+    where: { ...here, status: 'CONTINGENCY', batch: { not: null } },
     select: { batch: true },
     distinct: ['batch'],
     take: 20,
   })
   for (const { batch } of batches) {
     if (!batch) continue
-    const results = await contingency.results(batch, account).catch(() => null)
-    if (!results) continue
     const docs = await db.fiscalDocument.findMany({
-      where: { batch, status: 'CONTINGENCY' },
+      where: { ...here, batch, status: 'CONTINGENCY' },
       select: DOCUMENT_SELECT,
     })
+    const results = await authority.batchResults(batch, docs).catch(() => null)
+    if (!results) continue
     for (const d of docs) {
       const t = results[d.externalId]
-      if (t) await record(db, tenantId, d, { ...t, signed: t.signed || d.signed } as Transmission)
+      if (!t) continue
+      const answer = { ...t, signed: t.signed || d.signed } as Transmission
+      await underAccount(db, tenantId, (tx) => record(tx, tenantId, d, answer))
     }
   }
+}
+
+/**
+ * Close the test documents that still wait in an account that is in production: they were left by
+ * a change made before Tala closed them at the change, or while it was deployed.
+ */
+async function closeStragglers(
+  db: TenantDb,
+  adapter: FiscalAdapter,
+  tenantId: string,
+  actor: string,
+) {
+  await underAccount(db, tenantId, async (tx, account) => {
+    if (!account?.production || account.adapter !== adapter.id) return
+    const closed = await closeWaitingTests(tx, actor)
+    if (closed === 0) return
+    await audit(tx, tenantId, {
+      actor,
+      action: 'fiscal_account.updated',
+      subjectType: 'tenant',
+      subjectId: tenantId,
+      details: { adapter: adapter.id, production: true, closedTestDocuments: closed },
+    })
+  })
 }
 
 /**
@@ -858,29 +933,68 @@ async function resolveContingency(db: TenantDb, services: FiscalServices, tenant
  * every 10 minutes next to `sweepCheckouts`). Pass the app's fiscal adapter and encryption key.
  */
 export async function sweepFiscal(db: TalaDb, services: FiscalServices) {
-  if (!services.fiscal) return { sent: 0 }
+  const adapter = services.fiscal
+  if (!adapter) return { sent: 0 }
   const now = new Date()
-  const due = await db.client.fiscalDocument.findMany({
+  const left = await db.client.fiscalAccount.findMany({
     where: {
-      OR: [
-        { status: 'PENDING', OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }] },
-        { status: 'CONTINGENCY' },
-      ],
+      adapter: adapter.id,
+      production: true,
+      tenant: {
+        fiscalDocuments: {
+          some: { ...inEnvironment({ production: false }), status: { in: [...WAITING] } },
+        },
+      },
     },
     select: { tenantId: true },
-    distinct: ['tenantId'],
+    take: 100,
+  })
+  for (const { tenantId } of left) {
+    await closeStragglers(db.forTenant(tenantId), adapter, tenantId, 'system')
+  }
+
+  // Businesses with something this sweep can do. Found through the account: documents of its other
+  // environment, and contingencies that wait for a person or an outage, don't take up the limit.
+  const pending = {
+    status: 'PENDING' as const,
+    OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }],
+  }
+  const due = await db.client.fiscalAccount.findMany({
+    where: {
+      adapter: adapter.id,
+      OR: [{ production: true }, { production: false }].flatMap((environment) => [
+        {
+          ...environment,
+          tenant: { fiscalDocuments: { some: { ...inEnvironment(environment), ...pending } } },
+        },
+        {
+          ...environment,
+          transmission: 'automatic',
+          ...(environment.production
+            ? {}
+            : { OR: [{ outageUntil: null }, { outageUntil: { lte: now } }] }),
+          tenant: {
+            fiscalDocuments: {
+              some: { ...inEnvironment(environment), status: 'CONTINGENCY' as const },
+            },
+          },
+        },
+      ]),
+    },
+    select: { tenantId: true, production: true },
     take: 100,
   })
   let sent = 0
-  for (const { tenantId } of due) {
+  for (const account of due) {
+    const { tenantId } = account
     const tdb = db.forTenant(tenantId)
-    const pending = await tdb.fiscalDocument.findMany({
-      where: { status: 'PENDING', OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }] },
+    const documents = await tdb.fiscalDocument.findMany({
+      where: { ...inEnvironment(account), ...pending },
       orderBy: { issuedAt: 'asc' },
       take: 50,
       select: { id: true },
     })
-    for (const { id } of pending) {
+    for (const { id } of documents) {
       if ((await transmitDocument(tdb, services, id)) === 'ACCEPTED') sent++
     }
     await resolveContingency(tdb, services, tenantId)
@@ -899,6 +1013,7 @@ export interface FiscalDocumentView {
   number: string | null
   externalId: string
   status: string
+  production: boolean
   stamp: string | null
   qrUrl: string | null
   relatedId: string | null
@@ -922,6 +1037,7 @@ function view(adapter: FiscalAdapter | null, row: DocumentRow): FiscalDocumentVi
     number: row.number,
     externalId: row.externalId,
     status: row.status,
+    production: row.production,
     stamp: row.stamp,
     qrUrl: receipt?.qrUrl ?? row.qrUrl,
     relatedId: row.relatedId,
@@ -1005,22 +1121,183 @@ async function loadDocument(ctx: TenantContext, id: string) {
   return row
 }
 
+const notSetUp = () => new HttpError(409, 'invalid_state', 'Set up tax documents first')
+
 async function requireAccount(ctx: TenantContext) {
-  const account = await accountForSending(ctx.db, ctx)
-  if (!account) throw new HttpError(409, 'invalid_state', 'Set up tax documents first')
-  return account
+  const sending = await sendingAccount(ctx.db, ctx)
+  if (!sending) throw notSetUp()
+  return sending
 }
 
-async function resolveReviews(db: Db, documentId: string, actor: string, note: string) {
+/** The account to change a document with: a 409 when the document isn't in its environment. */
+async function requireAccountFor(ctx: TenantContext, doc: Environment) {
+  const sending = await requireAccount(ctx)
+  assertSameEnvironment(sending.account, doc)
+  return sending
+}
+
+/** The same, locked and checked again as it is now: for the transaction that makes the change. */
+async function lockAccountFor(ctx: TenantContext, tx: TenantTx, doc: Environment) {
+  const row = await lockAccount(tx, ctx.tenantId, 'share')
+  if (!row || row.adapter !== ctx.fiscal?.id) throw notSetUp()
+  assertSameEnvironment(row, doc)
+  return { row, account: accountContext(tx, row, ctx.encryptionKey) }
+}
+
+async function resolveReviews(
+  db: Db,
+  documentId: string,
+  actor: string,
+  note: string,
+  /** Only the items with this reason. */
+  reason?: string,
+) {
   await db.reviewItem.updateMany({
     where: {
       kind: 'FISCAL',
       subjectType: 'fiscal_document',
       subjectId: documentId,
       status: 'OPEN',
+      ...(reason ? { details: { path: ['reason'], equals: reason } } : {}),
     },
     data: { status: 'RESOLVED', resolvedAt: new Date(), resolvedBy: actor, resolution: { note } },
   })
+}
+
+// ── a replaced original without a confirmed invalidation ─────────────────────
+
+/** The reason of the review item for a replaced document that Tala can't say is invalidated. */
+const ORIGINAL_VALID = 'original_still_valid'
+
+type Named = Pick<DocumentRow, 'number' | 'externalId'>
+
+/**
+ * For the review item and for the answer to whoever asked for the replacement. It says only what
+ * Tala knows: the authority can have accepted an invalidation whose answer was lost.
+ */
+function originalValidText(original: Named, replacement: Named & Pick<DocumentRow, 'status'>) {
+  const old = original.number ?? original.externalId
+  const by = replacement.number ?? replacement.externalId
+  const stands = replacement.status === 'ACCEPTED'
+  return [
+    `Tax document ${by} replaced ${old} and was accepted, but Tala has no confirmation that ${old} was invalidated.`,
+    stands
+      ? `If ${old} is still valid, the sale counts more than once.`
+      : `${by} was invalidated later.`,
+    `First look up ${old} at the tax authority. Then switch tax documents to production.`,
+    `If ${old} is valid${stands ? '' : ' and the sale was undone'}, invalidate it from its order.`,
+    `If ${old} is already invalidated, set Sending to by hand, invalidate ${old} from its order, record the authority's stamp, then set Sending back.`,
+  ].join(' ')
+}
+
+/**
+ * The account changes to test: a replaced document whose invalidation isn't confirmed can't be
+ * finished there, and nothing else would say so. Make one review item for each. Call it under the
+ * account's exclusive lock: then no change falls between the two steps of a reissue without being
+ * seen, and no other change makes the same items. Sales wait for that lock, so the number of
+ * queries doesn't depend on the number of documents. If the invalidation is already on its way and
+ * the authority accepts it, `originalInvalidated` closes the item.
+ */
+async function reviewReplacedOriginals(tx: TenantTx, adapter: FiscalAdapter, tenantId: string) {
+  const sales = {
+    ...inEnvironment({ production: true }),
+    kind: { in: Object.keys(adapter.kinds) },
+  }
+  const replacements = await tx.fiscalDocument.findMany({
+    where: {
+      ...sales,
+      relatedId: { not: null },
+      // Invalidated replacements were accepted first; they count.
+      OR: [{ status: 'ACCEPTED' }, { status: 'VOIDED', stamp: { not: null } }],
+    },
+    orderBy: { issuedAt: 'asc' },
+    select: { relatedId: true, id: true, number: true, externalId: true, status: true },
+  })
+  // A replacement can be replaced too. For each document, the one to name is the newest valid one
+  // after it in the chain, or the newest if none is valid: later ones overwrite earlier ones.
+  const replaces = new Map(replacements.map((r) => [r.id, r.relatedId]))
+  const replacedBy = new Map<string, (typeof replacements)[number]>()
+  for (const status of ['VOIDED', 'ACCEPTED'] as const) {
+    for (const r of replacements.filter((r) => r.status === status)) {
+      for (let id = r.relatedId; id; id = replaces.get(id) ?? null) replacedBy.set(id, r)
+    }
+  }
+  const originals = await tx.fiscalDocument.findMany({
+    where: { ...sales, status: 'ACCEPTED', id: { in: [...replacedBy.keys()] } },
+    select: { id: true, number: true, externalId: true, orderId: true },
+  })
+  const open = await tx.reviewItem.findMany({
+    where: {
+      kind: 'FISCAL',
+      subjectType: 'fiscal_document',
+      status: 'OPEN',
+      details: { path: ['reason'], equals: ORIGINAL_VALID },
+    },
+    select: { subjectId: true },
+  })
+  const known = new Set(open.map((item) => item.subjectId))
+  await tx.reviewItem.createMany({
+    data: originals.flatMap((original) => {
+      const replacement = replacedBy.get(original.id)
+      if (!replacement || known.has(original.id)) return []
+      return {
+        id: uuidv7(),
+        tenantId,
+        kind: 'FISCAL' as const,
+        subjectType: 'fiscal_document',
+        subjectId: original.id,
+        details: {
+          message: originalValidText(original, replacement),
+          reason: ORIGINAL_VALID,
+          orderId: original.orderId,
+          documentId: original.id,
+          replacementId: replacement.id,
+        },
+      }
+    }),
+  })
+}
+
+/** The authority accepted a document's invalidation: it's void, and nobody has to do it any more. */
+async function originalInvalidated(tx: TenantTx, id: string, actor: string) {
+  await tx.fiscalDocument.updateMany({
+    where: { id, status: 'ACCEPTED' },
+    data: { status: 'VOIDED' },
+  })
+  await resolveReviews(tx, id, actor, 'The original was invalidated', ORIGINAL_VALID)
+}
+
+/**
+ * The second step of a reissue. When it fails because the account changed to test, or after such a
+ * change, the answer says what the review item says: what to do about the original.
+ */
+async function invalidateReplaced(
+  ctx: TenantContext,
+  original: DocumentRow,
+  replacement: DocumentRow,
+  note: string | null,
+) {
+  try {
+    await invalidateRow(ctx, original, { reason: 'error', replacement, note })
+  } catch (error) {
+    if (!(error instanceof HttpError)) throw error
+    const open = await ctx.db.reviewItem.count({
+      where: {
+        kind: 'FISCAL',
+        subjectType: 'fiscal_document',
+        subjectId: original.id,
+        status: 'OPEN',
+        details: { path: ['reason'], equals: ORIGINAL_VALID },
+      },
+    })
+    if (open === 0) throw error
+    const text = originalValidText(original, replacement)
+    throw new HttpError(
+      error.status,
+      error.code,
+      error.code === 'invalid_state' ? text : `${error.message.replace(/\.$/, '')}. ${text}`,
+    )
+  }
 }
 
 /**
@@ -1034,14 +1311,15 @@ export async function resendDocument(
 ) {
   const adapter = requireAdapter(ctx)
   const row = await loadDocument(ctx, id)
+  await requireAccountFor(ctx, row)
   if (row.status !== 'REJECTED') {
     throw new HttpError(409, 'invalid_state', 'Only rejected documents can be sent again')
   }
   if (!row.orderId)
     throw new HttpError(409, 'invalid_state', 'Only sale documents can be sent again')
-  const account = await requireAccount(ctx)
   const orderId = row.orderId
   await ctx.db.$transaction(async (tx) => {
+    const { row: locked, account } = await lockAccountFor(ctx, tx, row)
     if (input.taxProfileId !== undefined) {
       await tx.order.update({ where: { id: orderId }, data: { taxProfileId: input.taxProfileId } })
     }
@@ -1049,11 +1327,12 @@ export async function resendDocument(
     let issued: IssuedDocument
     try {
       issued = await adapter.issue(sale, account, {
-        sequence: (key) => nextInSequence(tx, ctx.tenantId, key),
+        sequence: (key) => nextInSequence(tx, ctx.tenantId, locked, key),
         identity: { number: row.number, externalId: row.externalId },
         at: row.issuedAt,
       })
     } catch (error) {
+      if (error instanceof HttpError) throw error
       throw new HttpError(422, 'fiscal_error', message(error))
     }
     if (issued.kind !== row.kind) {
@@ -1063,8 +1342,8 @@ export async function resendDocument(
         'The document type changed; reissue it instead of sending it again',
       )
     }
-    await tx.fiscalDocument.update({
-      where: { id },
+    const { count } = await tx.fiscalDocument.updateMany({
+      where: { id, status: 'REJECTED' },
       data: {
         document: issued.document as Prisma.InputJsonValue,
         qrUrl: issued.qrUrl,
@@ -1073,9 +1352,16 @@ export async function resendDocument(
         signed: null,
         nextAttemptAt: null,
         lastError: null,
-        taxProfileId: sale.taxProfile ? (input.taxProfileId ?? undefined) : null,
+        ...(sale.taxProfile
+          ? input.taxProfileId
+            ? { taxProfileId: input.taxProfileId }
+            : {}
+          : { taxProfileId: null }),
       },
     })
+    if (count === 0) {
+      throw new HttpError(409, 'invalid_state', 'Only rejected documents can be sent again')
+    }
     await audit(tx, ctx.tenantId, {
       actor: ctx.actor,
       action: 'fiscal_document.resent',
@@ -1092,11 +1378,10 @@ export async function resendDocument(
 async function invalidateRow(
   ctx: TenantContext,
   row: DocumentRow,
-  request: Omit<InvalidationRequest, 'at'>,
+  request: Omit<InvalidationRequest, 'at' | 'replacement'> & { replacement: DocumentRow | null },
 ) {
   const adapter = requireAdapter(ctx)
-  const sending = await sendingAccount(ctx.db, ctx)
-  if (!sending) throw new HttpError(409, 'invalid_state', 'Set up tax documents first')
+  const sending = await requireAccountFor(ctx, row)
   const manual = sending.row.transmission === 'manual'
   if (!manual && inOutage(sending.row)) {
     throw new HttpError(503, 'fiscal_unavailable', 'The tax authority is down (simulated outage)')
@@ -1104,12 +1389,13 @@ async function invalidateRow(
   const at = new Date()
   let result: Awaited<ReturnType<FiscalAdapter['invalidate']>>
   try {
-    result = await adapter.invalidate(
-      stored(row),
-      { ...request, at, send: !manual },
-      sending.account,
-    )
+    result = await authorityFor(adapter, sending.account).invalidate(row, {
+      ...request,
+      at,
+      send: !manual,
+    })
   } catch (error) {
+    if (error instanceof HttpError) throw error
     throw new HttpError(422, 'fiscal_error', message(error))
   }
   const t = result.transmission
@@ -1117,7 +1403,10 @@ async function invalidateRow(
     throw new HttpError(503, 'fiscal_unavailable', `The tax authority didn't answer: ${t.message}`)
   }
   const eventId = uuidv7()
-  await ctx.db.$transaction(async (tx) => {
+  await underAccount(ctx.db, ctx.tenantId, async (tx, now) => {
+    // What the authority answered is always recorded. An event that is only signed isn't: if the
+    // account changed in the meantime, nobody could send it.
+    if (t.status === 'NOT_SENT' && now) assertSameEnvironment(now, row)
     await tx.fiscalDocument.create({
       data: {
         id: eventId,
@@ -1140,9 +1429,7 @@ async function invalidateRow(
         lastError: t.status === 'REJECTED' ? t.message : null,
       },
     })
-    if (t.status === 'ACCEPTED') {
-      await tx.fiscalDocument.update({ where: { id: row.id }, data: { status: 'VOIDED' } })
-    }
+    if (t.status === 'ACCEPTED') await originalInvalidated(tx, row.id, ctx.actor)
     await audit(tx, ctx.tenantId, {
       actor: ctx.actor,
       action: 'fiscal_document.invalidated',
@@ -1157,19 +1444,34 @@ async function invalidateRow(
   return eventId
 }
 
-/** Invalidate an accepted document because the sale was undone (refunded in full). */
+/**
+ * Invalidate an accepted document: because the sale was undone (refunded in full), or because it
+ * was replaced. With an accepted replacement in its environment (the newest, if there are more) the
+ * authority gets what the second step of a reissue sends: reason `error`, naming the replacement.
+ */
 export async function invalidateDocument(
   ctx: TenantContext,
   id: string,
   input: { note?: string | null } = {},
 ) {
   const row = await loadDocument(ctx, id)
+  if (ctx.fiscal) await requireAccountFor(ctx, row)
   if (row.status !== 'ACCEPTED' || !ctx.fiscal || !isSaleKind(ctx.fiscal, row.kind)) {
     throw new HttpError(409, 'invalid_state', 'Only accepted sale documents can be invalidated')
   }
+  const replacement = await ctx.db.fiscalDocument.findFirst({
+    where: {
+      ...inEnvironment(row),
+      relatedId: id,
+      status: 'ACCEPTED',
+      kind: { in: Object.keys(ctx.fiscal.kinds) },
+    },
+    orderBy: { issuedAt: 'desc' },
+    select: DOCUMENT_SELECT,
+  })
   await invalidateRow(ctx, row, {
-    reason: 'rescinded',
-    replacement: null,
+    reason: replacement ? 'error' : 'rescinded',
+    replacement,
     note: input.note ?? null,
   })
   return getFiscalDocument(ctx, id)
@@ -1187,13 +1489,14 @@ export async function reissueDocument(
 ) {
   const adapter = requireAdapter(ctx)
   const row = await loadDocument(ctx, id)
+  await requireAccountFor(ctx, row)
   if (row.status !== 'ACCEPTED' || !row.orderId || !isInvoiceKind(adapter, row.kind)) {
     throw new HttpError(409, 'invalid_state', 'Only accepted sale documents can be reissued')
   }
-  const account = await requireAccount(ctx)
   const orderId = row.orderId
   const newId = uuidv7()
   await ctx.db.$transaction(async (tx) => {
+    const { row: locked, account } = await lockAccountFor(ctx, tx, row)
     if (input.taxProfileId !== undefined) {
       await tx.order.update({ where: { id: orderId }, data: { taxProfileId: input.taxProfileId } })
     }
@@ -1202,10 +1505,11 @@ export async function reissueDocument(
     let issued: IssuedDocument
     try {
       issued = await adapter.issue(sale, account, {
-        sequence: (key) => nextInSequence(tx, ctx.tenantId, key),
+        sequence: (key) => nextInSequence(tx, ctx.tenantId, locked, key),
         at,
       })
     } catch (error) {
+      if (error instanceof HttpError) throw error
       throw new HttpError(422, 'fiscal_error', message(error))
     }
     const order = await tx.order.findUniqueOrThrow({
@@ -1226,7 +1530,7 @@ export async function reissueDocument(
         meta: (issued.meta ?? {}) as Prisma.InputJsonValue,
         relatedId: row.id,
         taxProfileId: order.taxProfileId,
-        production: account.production,
+        production: locked.production,
         issuedAt: at,
       },
     })
@@ -1240,11 +1544,7 @@ export async function reissueDocument(
     where: { id: newId },
     select: DOCUMENT_SELECT,
   })
-  await invalidateRow(ctx, row, {
-    reason: 'error',
-    replacement: stored(replacement),
-    note: input.note ?? null,
-  })
+  await invalidateReplaced(ctx, row, replacement, input.note ?? null)
   return getFiscalDocument(ctx, newId)
 }
 
@@ -1262,6 +1562,50 @@ export async function invalidateIfRefunded(
     select: DOCUMENT_SELECT,
   })
   if (!doc) return null
+  if (await refundedInOtherEnvironment(ctx, doc)) return null
+  try {
+    return await adjustForRefund(ctx, adapter, doc, orderId, refundId)
+  } catch (error) {
+    // The account changed while this ran: a production document still must not be forgotten.
+    if (error instanceof HttpError && error.code === 'invalid_state') {
+      if (await refundedInOtherEnvironment(ctx, doc)) return null
+    }
+    throw error
+  }
+}
+
+/**
+ * A refunded sale whose document isn't in the account's environment: true, and nothing is sent. A
+ * test document needs nothing more. A production document is still legally due an invalidation or
+ * a credit note, so it goes to the review queue.
+ */
+async function refundedInOtherEnvironment(ctx: TenantContext, doc: DocumentRow) {
+  const sending = await sendingAccount(ctx.db, ctx)
+  if (!sending || sameEnvironment(sending.account, doc)) return false
+  if (doc.production) {
+    await reviewOnce(
+      ctx.db,
+      ctx.tenantId,
+      doc.id,
+      {
+        message: `Order refunded, but its production tax document ${doc.number ?? doc.externalId} didn't change: tax documents are in test. Switch them back to production, then correct the document from its order.`,
+        reason: 'other_environment',
+        orderId: doc.orderId,
+        documentId: doc.id,
+      },
+      { perReason: true },
+    )
+  }
+  return true
+}
+
+async function adjustForRefund(
+  ctx: TenantContext,
+  adapter: FiscalAdapter,
+  doc: DocumentRow,
+  orderId: string,
+  refundId: string | null | undefined,
+): Promise<'invalidated' | 'adjusted' | 'partial'> {
   const payments = await ctx.db.payment.findMany({
     where: { orderId, status: 'SUCCESS' },
     select: {
@@ -1319,6 +1663,7 @@ async function adjustRow(
   meta: Record<string, unknown> = {},
 ) {
   const adapter = requireAdapter(ctx)
+  await requireAccountFor(ctx, row)
   if (!adapter.adjust) {
     throw new HttpError(
       422,
@@ -1329,22 +1674,20 @@ async function adjustRow(
   if (row.status !== 'ACCEPTED' || !row.orderId || !isInvoiceKind(adapter, row.kind)) {
     throw new HttpError(409, 'invalid_state', 'Only accepted sale documents can be adjusted')
   }
-  const account = await requireAccount(ctx)
   const orderId = row.orderId
   const id = uuidv7()
   await ctx.db.$transaction(async (tx) => {
+    const { row: locked, account } = await lockAccountFor(ctx, tx, row)
     const sale = await saleOf(tx, orderId, row.taxProfileId)
     const at = new Date()
     let issued: IssuedDocument
     try {
-      issued = await (adapter.adjust as NonNullable<FiscalAdapter['adjust']>)(
-        stored(row),
-        request,
-        sale,
-        account,
-        { sequence: (key) => nextInSequence(tx, ctx.tenantId, key), at },
-      )
+      issued = await authorityFor(adapter, account).adjust(row, request, sale, {
+        sequence: (key) => nextInSequence(tx, ctx.tenantId, locked, key),
+        at,
+      })
     } catch (error) {
+      if (error instanceof HttpError) throw error
       throw new HttpError(422, 'fiscal_error', message(error))
     }
     await tx.fiscalDocument.create({
@@ -1361,7 +1704,7 @@ async function adjustRow(
         meta: { ...(issued.meta ?? {}), ...meta } as Prisma.InputJsonValue,
         relatedId: row.id,
         taxProfileId: row.taxProfileId,
-        production: account.production,
+        production: locked.production,
         issuedAt: at,
       },
     })
@@ -1388,21 +1731,22 @@ export async function adjustDocument(ctx: TenantContext, id: string, request: Ad
   return getFiscalDocument(ctx, noteId)
 }
 
-/** Run one of the adapter's exports over a month of accepted documents. */
+/** Run one of the adapter's exports over a month of accepted documents of the account's environment. */
 export async function runExport(
   ctx: TenantContext,
   exportId: string,
   query: { month: string; storeId?: string | undefined },
 ) {
   const adapter = requireAdapter(ctx)
-  const exporter = adapter.exports?.[exportId]
-  if (!exporter) throw notFound('Export')
+  if (!adapter.exports?.[exportId]) throw notFound('Export')
+  const { account } = await requireAccount(ctx)
   const [year, month] = query.month.split('-').map(Number) as [number, number]
   // A month in the documents' own terms: the adapter filters precisely by issue date.
   const from = new Date(Date.UTC(year, month - 1, 1) - 86_400_000)
   const to = new Date(Date.UTC(year, month, 1) + 86_400_000)
   const rows = await ctx.db.fiscalDocument.findMany({
     where: {
+      ...inEnvironment(account),
       issuedAt: { gte: from, lt: to },
       status: { in: ['ACCEPTED', 'VOIDED'] },
       ...(query.storeId ? { storeId: query.storeId } : {}),
@@ -1411,8 +1755,7 @@ export async function runExport(
     orderBy: { issuedAt: 'asc' },
     select: DOCUMENT_SELECT,
   })
-  const account = await requireAccount(ctx)
-  return exporter.run(rows.map(stored), query.month, account)
+  return authorityFor(adapter, account).runExport(exportId, rows, query.month)
 }
 
 // ── manual transmission and the test stage ──────────────────────────────────
@@ -1463,8 +1806,11 @@ export async function downloadDocuments(
   },
 ) {
   const adapter = requireAdapter(ctx)
+  const sending = await sendingAccount(ctx.db, ctx)
+  if (!sending) throw notFound('Documents')
   const rows = await ctx.db.fiscalDocument.findMany({
     where: {
+      ...inEnvironment(sending.account),
       status: query.status as DocumentRow['status'],
       ...(query.kind ? { kind: query.kind } : {}),
       ...(query.from || query.to
@@ -1512,6 +1858,8 @@ export async function recordResult(
 ) {
   const adapter = requireAdapter(ctx)
   const row = await loadDocument(ctx, id)
+  const sending = await sendingAccount(ctx.db, ctx)
+  if (sending) assertSameEnvironment(sending.account, row)
   if (row.status !== 'MANUAL' && row.status !== 'PENDING' && row.status !== 'REJECTED') {
     throw new HttpError(409, 'invalid_state', `The document is already ${row.status.toLowerCase()}`)
   }
@@ -1543,37 +1891,46 @@ export async function recordResult(
   if (t.status !== 'ACCEPTED' && t.status !== 'REJECTED') {
     throw new HttpError(400, 'validation_error', "That isn't an answer from the authority")
   }
-  await record(ctx.db, ctx.tenantId, row, { ...t, signed: t.signed || row.signed } as Transmission)
-  await audit(ctx.db as unknown as TenantTx, ctx.tenantId, {
-    actor: ctx.actor,
-    action: 'fiscal_document.recorded',
-    subjectType: 'fiscal_document',
-    subjectId: id,
-    details: { status: t.status, number: row.number },
-  })
-  if (t.status === 'ACCEPTED') {
-    await resolveReviews(ctx.db, id, ctx.actor, 'Accepted (recorded by hand)')
+  const answer = { ...t, signed: t.signed || row.signed } as Transmission
+  const original = await underAccount(ctx.db, ctx.tenantId, async (tx, now) => {
+    if (now) assertSameEnvironment(now, row)
+    if (!(await record(tx, ctx.tenantId, row, answer))) {
+      throw new HttpError(
+        409,
+        'invalid_state',
+        'The document changed in the meantime. Reload it and try again.',
+      )
+    }
+    await audit(tx, ctx.tenantId, {
+      actor: ctx.actor,
+      action: 'fiscal_document.recorded',
+      subjectType: 'fiscal_document',
+      subjectId: id,
+      details: { status: answer.status, number: row.number },
+    })
+    if (answer.status !== 'ACCEPTED') return null
+    await resolveReviews(tx, id, ctx.actor, 'Accepted (recorded by hand)')
     const related = row.relatedId
-      ? await ctx.db.fiscalDocument.findUnique({
+      ? await tx.fiscalDocument.findUnique({
           where: { id: row.relatedId },
           select: DOCUMENT_SELECT,
         })
       : null
     if (related && !isSaleKind(adapter, row.kind)) {
       // An event about a document (an invalidation): it's now invalidated.
-      await ctx.db.fiscalDocument.update({ where: { id: related.id }, data: { status: 'VOIDED' } })
+      await originalInvalidated(tx, related.id, ctx.actor)
     } else if (related && related.status === 'ACCEPTED' && isInvoiceKind(adapter, row.kind)) {
-      // A replacement (reissue): now invalidate the original, naming it.
-      const replacement = await ctx.db.fiscalDocument.findUniqueOrThrow({
-        where: { id },
-        select: DOCUMENT_SELECT,
-      })
-      await invalidateRow(ctx, related, {
-        reason: 'error',
-        replacement: stored(replacement),
-        note: null,
-      })
+      return related
     }
+    return null
+  })
+  if (original) {
+    // A replacement (reissue): now invalidate the original, naming it.
+    const replacement = await ctx.db.fiscalDocument.findUniqueOrThrow({
+      where: { id },
+      select: DOCUMENT_SELECT,
+    })
+    await invalidateReplaced(ctx, original, replacement, null)
   }
   return getFiscalDocument(ctx, id)
 }
@@ -1599,15 +1956,21 @@ export async function simulateOutage(ctx: TenantContext, minutes: number) {
 
 /** Send what's due and work through contingency for this business now, instead of waiting. */
 export async function sweepNow(ctx: TenantContext) {
-  requireAdapter(ctx)
+  const adapter = requireAdapter(ctx)
+  await closeStragglers(ctx.db, adapter, ctx.tenantId, ctx.actor)
+  const sending = await sendingAccount(ctx.db, ctx)
+  if (!sending) return getFiscalAccount(ctx)
   const pending = await ctx.db.fiscalDocument.findMany({
-    where: { status: 'PENDING' },
+    where: { ...inEnvironment(sending.account), status: 'PENDING' },
     orderBy: { issuedAt: 'asc' },
     take: 50,
     select: { id: true },
   })
   for (const { id } of pending) {
-    await ctx.db.fiscalDocument.update({ where: { id }, data: { nextAttemptAt: null } })
+    await ctx.db.fiscalDocument.updateMany({
+      where: { id, status: 'PENDING' },
+      data: { nextAttemptAt: null },
+    })
     await transmitDocument(ctx.db, ctx, id)
   }
   await resolveContingency(ctx.db, ctx, ctx.tenantId)
@@ -1620,9 +1983,10 @@ export async function receiptAttachments(db: TenantDb, services: FiscalServices,
   if (!adapter?.attachments) return []
   const row = await db.fiscalDocument.findUnique({ where: { id }, select: DOCUMENT_SELECT })
   if (!row || (row.status !== 'ACCEPTED' && row.status !== 'CONTINGENCY')) return []
-  const account = await accountForSending(db, services)
-  if (!account) return []
-  return adapter.attachments(stored(row), account)
+  const sending = await sendingAccount(db, services)
+  // A document of the account's other environment: the email goes without files.
+  if (!sending || !sameEnvironment(sending.account, row)) return []
+  return authorityFor(adapter, sending.account).attachments(row)
 }
 
 export type { DocumentRow }

@@ -385,6 +385,10 @@ Verified, in `examples/worker/test/spike-db.test.ts` (inside workerd, through a 
     - **Shop menu:** kept in isolate memory up to 15 s, dropped on any write for the business in that isolate, only while the shop takes orders, with an `ETag`. A malformed shop key is turned away without a lookup.
     - **Polling:** the register's Online button polls every 60 s while hidden. An `ETag` on the orders list is left until production numbers are in (it needs an `updated_at` on orders).
     - **Guard:** tests that requests turned away, preflights and cached menus do no database work; no CPU budget in CI (workerd doesn't expose CPU time, and runner CPU is too noisy).
+27. **Test and production tax documents stay apart (2026-12-31).** Design: [`docs/design/dte.md`](design/dte.md), "Test and production".
+    - A document belongs to the environment that issued it, and is sent, changed, counted and exported only there. One module holds the rule, for every path and every adapter.
+    - The change to production closes waiting test documents (new final status `CLOSED`) instead of sending or deleting them. The change back to test is refused while production documents wait.
+    - Each environment has its own numbers. Production keeps the counters it has; a business that only tested starts production at 1.
 11. **MCP server for merchants (2026-11-29).** A new, optional `@talajs/mcp` lets people manage their business from Claude (custom connectors) and other MCP clients, as themselves. Design: [`docs/design/mcp.md`](design/mcp.md).
     - **Sign-in:** OAuth 2.1 through `@talajs/auth`, on `@better-auth/oauth-provider`. No API keys.
     - **Scope of a connection:** each one is bound to one business and to the person's current role. Tools call the REST API in-process as the person, so there's no second permission system.
@@ -675,6 +679,10 @@ Things only the maintainer can do. Updated at each milestone; tick them off here
 - [ ] Hacienda asks for infrastructure in jurisdictions with extradition and legal-assistance treaties with El Salvador: check the database's region.
 - [ ] `@talajs/dte-sv` is a new package: first publish by hand, then its trusted publisher (RELEASING.md, "Adding a package").
 - [ ] Rotate the npm token in `~/.npmrc`: it was printed into a Claude session on 2026-12-03.
+
+**Test and production tax documents (§7.27)**
+- [ ] In this order: `tala-db migrate` (migration `0027`), deploy, and only then change an account to production. The release before can't read a closed document.
+- [ ] Before you change an account to production, type the production API password and certificate in the same dialog: the account otherwise keeps the test ones.
 
 **CPU per request (§7.26)**
 - [ ] After deploying 0.22 to the café: `wrangler tail` (or Workers analytics) for a day, and compare CPU per request with the 0.21 numbers in the design doc. If authenticated lists are still over 10 ms on the free plan, decide between Workers Paid ($5/month) and the orders-list `ETag`.

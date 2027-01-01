@@ -64,7 +64,17 @@ To change a sale's buyer afterwards (or turn a *factura* into a *comprobante*), 
 
 **The test stage:** set **Sending** to *by hand* to sign documents without sending them: download each (or all) from **To send**, send them to Hacienda yourself, and record the answer (paste Hacienda's JSON). Progress toward Hacienda's minimums shows on the same page, and **Simulate outage** (test environment only) practises contingency: documents issued during it are reported and sent once it ends.
 
-**Going live** needs Hacienda's minimum successful test transmissions: 90 *facturas*, 75 *comprobantes de crédito fiscal*, 5 invalidations and 5 contingency events (and, for businesses that issue them, 50 *notas de crédito* and 25 *de débito*). Then Hacienda authorizes production and the business switches its account to production.
+**Going live** needs Hacienda's minimum successful test transmissions: 90 *facturas*, 75 *comprobantes de crédito fiscal*, 5 invalidations and 5 contingency events (and, for businesses that issue them, 50 *notas de crédito* and 25 *de débito*). Then Hacienda authorizes production and the business switches its account to production (**Edit**, then **Production**). What the switch does:
+- It **closes the test documents that still wait** to be sent; the dialog says how many. They stay in the history as *Closed* and are never sent. Test documents keep a *Test* label, and can't be sent again, reissued, adjusted or invalidated.
+- **Production has its own control numbers**, starting at 1. Test numbers continue apart.
+- **The F-07 exports contain only production documents.** In test, they contain only test ones.
+- The password and the certificate stay as they are: enter the production ones in the same dialog.
+
+**Back to test:** possible, but refused while production documents wait to be sent. Send them or record their results first. If a production sale is refunded while the account is in test, its invoice isn't invalidated: a review item says so, and you correct it after switching back to production. The same if the switch interrupts a reissue, with the replacement accepted and no confirmation that the original was invalidated: a review item names the original. Look it up at Hacienda first, then switch back to production:
+- **If it's valid,** choose **Invalidate** next to it in the order's history: Hacienda gets reason 1 (error in the document) and the replacement's code, as from any reissue.
+- **If it's already invalidated** (Hacienda's answer was lost), set **Sending** to *by hand*, choose **Invalidate**, record Hacienda's stamp with **Record result**, then set **Sending** back.
+
+Until then the sale is in the F-07 export twice.
 
 **Notes:**
 - **Tax rates:** lines must be IVA 13% or exempt (0%). Set the store's prices to include tax.

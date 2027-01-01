@@ -15,6 +15,11 @@ export const FiscalDocumentStatus = z.enum([
   'VOIDED',
   /** Signed, waiting to be sent to the authority by hand (manual transmission). */
   'MANUAL',
+  /**
+   * A test document that was still waiting when the account changed to production. Final: it stays
+   * in the history and is never sent.
+   */
+  'CLOSED',
 ])
 export type FiscalDocumentStatus = z.infer<typeof FiscalDocumentStatus>
 
@@ -72,8 +77,15 @@ export const FiscalAccount = z
         accepted: z.number().int(),
       }),
     ),
-    /** Documents waiting to be sent by hand. */
+    /** Documents of the account's environment waiting to be sent by hand. */
     manualCount: z.number().int(),
+    /**
+     * Test documents that aren't sent yet (`PENDING`, `MANUAL` or `CONTINGENCY`): changing the
+     * account to production closes them. Always 0 in production.
+     */
+    waitingTestDocuments: z.number().int(),
+    /** Only in the answer of `PUT /fiscal`: the test documents that this change closed. */
+    closedTestDocuments: z.number().int().optional(),
   })
   .meta({ id: 'FiscalAccount' })
 export type FiscalAccount = z.infer<typeof FiscalAccount>
@@ -101,6 +113,8 @@ export const FiscalDocument = z
     /** The authority's identifier. */
     externalId: z.string(),
     status: FiscalDocumentStatus,
+    /** Issued for the authority's production system (otherwise its test one). Never changes. */
+    production: z.boolean(),
     /** The authority's acceptance stamp. */
     stamp: z.string().nullable(),
     /** The public lookup link, for the receipt's QR code. */
