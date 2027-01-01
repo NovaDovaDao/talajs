@@ -68,6 +68,12 @@ The index on `(tenant_id, status, next_attempt_at)` exists, so there is no migra
   still its own lease, so a refund that arrives in the meantime is not lost.
 - **Full refund while a different worker has the lease:** the consumer sets the due time to just after
   that lease and does not start. Thus two workers do not ask for the same invalidation.
+- **One request for each document:** the full refund, the reissue and a person take the same lease under
+  the lock before they ask (`holdDocument`), and a worker checks that the lease is still its own. A
+  reissue that finds the original held sets the due time to just after that lease and answers 200. The
+  sweep then invalidates a replaced original, with reason 1, if the other worker did not.
+- **A document that becomes `VOIDED`** makes the refunds due on the other valid invoice of the order, if
+  there is one. Without this, a full refund that invalidates the replacement first loses the original.
 - **Not finished** (no answer, or a document that waits): due again after 10 minutes.
 - **Order of locks:** the account, then the order if the transaction changes it, then the documents of
   the order, by id.
@@ -79,6 +85,22 @@ is not `ACCEPTED`, the refund waits for it. This includes a replacement that is 
 invoice counts only when the order has no other: without this, a rejected replacement would hide the
 original, which is still valid, and its refund would be lost. Thus `record` also sets the due time on
 the original when a replacement is rejected.
+
+**The answer to an invalidation is lost.** Hacienda then refuses the next request with code 15,
+"[campo] DOCUMENTO SE ENCUENTRA INVALIDADO" (MT 4.2, p. 22). Is that proof that it is the same document?
+
+| Event | Proof |
+|---|---|
+| No replacement (full refund) | **Yes.** The event names one document, by its generation code, and the answer has the code of the event. |
+| With a replacement (reissue) | **Only if the answer names a field of the document.** If not, or if it names `codigoGeneracionR`, it can be about the replacement. |
+
+- **With proof:** the document is `VOIDED`. The event is `ACCEPTED` without a stamp, so that the
+  document is one time in the voided documents of the F-07. If the first answer arrives later, the event
+  with the stamp replaces it.
+- **Without proof:** one review item says what occurred and the next step.
+- **No status query:** MT 4.3.1 (p. 23 and 24) gives `consultadte` only the states of the reception and
+  the stamp of the DTE. It does not describe an invalidated document or the stamp of an invalidation. Thus
+  it cannot prove the state and cannot give the stamp.
 
 Rejected: a new table, or a new column with a unique index. They need a migration and give no more
 safety than the row lock.
@@ -295,7 +317,7 @@ All tests use the mock of Hacienda or an adapter in memory, with certificates fr
 
 | Scenarios | Command |
 |---|---|
-| R1 to R8 | `pnpm --filter @talajs/api exec vitest run test/fiscal-refunds.test.ts -t "<id> "` |
+| R1 to R11 | `pnpm --filter @talajs/api exec vitest run test/fiscal-refunds.test.ts -t "<id> "` |
 | E1 to E19 | `pnpm --filter @talajs/dte-sv exec vitest run test/worker/return-events.test.ts -t "<id> "` |
 | S1 to S5 | `pnpm --filter @talajs/dte-sv exec vitest run test/unit/return-event.test.ts -t "<id> "` |
 | B1, B2 | `pnpm --filter @talajs/dte-sv exec vitest run test/unit/books.test.ts -t "<id> "` |
@@ -335,6 +357,14 @@ Seed one fault, run the tests, and remove it. At least one named test must fail.
 | 21. Remove the 409 on reissue and invalidate | E16 |
 | 22. Ignore review items of an older release | E17 |
 | 23. Put the invalidation of an ER in the voided documents file | B1 |
+| 24. Clear the due time without a check of the lease | R3 |
+| 25. Do not check for a replacement before a note | R6 |
+| 26. Start work that a different worker holds | R3 |
+| 27. Do not take the lease before an invalidation | R9 |
+| 28. Do not make the refunds due on the other invoice of the order | R9 |
+| 29. Ignore that the document is already invalidated | R10 |
+| 30. Treat an answer that is not clear as proof | R10 |
+| 31. Do not close the old `partial_refund` item | R11 |
 
 ### What a build VM needs
 
@@ -374,5 +404,11 @@ The VM needs the network only to install. It needs no secret. Run `pnpm install`
 - Email to the customer with the return event or the invalidation.
 - *Comprobantes*: a full refund after credit notes must first invalidate the notes (MF p. 14).
 - N annex, field 9 rule 4, for the date in the invalidation of other documents: compare each type.
+- **A credit note that Hacienda refuses:** **Send again** answers 409 with an incorrect reason ("The
+  document type changed"). A new note by hand works, but the review item of the refused note stays open.
+- In the test environment of Hacienda (owner): read the answer of `consultadte` for an invalidated
+  document, and the `[campo]` text of code 15. If the query gives a state or a stamp, use it.
+- The date of an event without a stamp is the date of the second request. If the lost answer was in the
+  month before, the F-07 shows the document in the wrong month.
 - Send again for rejected credit and debit notes, and their counts (50 and 25) on the progress page.
 - Show the time limits on the order page.

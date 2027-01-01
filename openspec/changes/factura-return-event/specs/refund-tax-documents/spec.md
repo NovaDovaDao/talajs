@@ -46,6 +46,21 @@ person what to do. This applies to each invoice kind.
 - **WHEN** the authority refuses the invalidation of an invoice that never had a return event
 - **THEN** one open review item contains the reason, and the sweep does not send it again
 
+#### Scenario: R9 A full refund during a reissue
+- **WHEN** an order is refunded in full while its invoice is reissued
+- **THEN** the original and its replacement are both invalidated
+- **AND** the authority gets one request for each of them
+
+#### Scenario: R10 The answer to an invalidation is lost
+- **WHEN** the authority invalidates the document, its answer does not arrive, and it refuses the next
+  request because the document is already invalidated
+- **THEN** the document is `VOIDED`, if the answer can only be about that document
+- **AND** if not, one review item says what occurred and what the person does next
+
+#### Scenario: R11 A review item that is not true now
+- **WHEN** a sale has an open `partial_refund` item and the rest of it is then refunded
+- **THEN** the item closes when the document is invalidated
+
 ### Requirement: An invoice shows the full sale
 Tala SHALL build each invoice from the payments of the completed sale. A later refund SHALL NOT change
 the payments on an invoice.

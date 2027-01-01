@@ -22,6 +22,8 @@ the identifier (`R1 …`). Each numbered part is one pull request.
   leaves that note on an invalidated document. Before, such a reissue stopped with an error.
 - [x] 1.9 `docs/design/dte.md`: the meaning of `next_attempt_at` on an accepted document. Changeset,
   **patch**, for users.
+- [x] 1.9a Corrections after the validation: R9 (one request during a reissue), R10 (the answer is lost),
+  R11 (old items close), tests for the lease and for the replacement before a note, and the changeset.
 - [ ] 1.10 `pnpm build`, `pnpm format`, `pnpm check`. The tests in `fiscal.test.ts` and `dte-sv.test.ts`
   pass without changes to their expectations.
 
