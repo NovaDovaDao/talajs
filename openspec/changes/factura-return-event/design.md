@@ -67,19 +67,25 @@ The index on `(tenant_id, status, next_attempt_at)` exists, so there is no migra
   same way as `claim`, does the steps below, and then sets null. It sets null only if the value is
   still its own lease, so a refund that arrives in the meantime is not lost.
 - **Not finished** (no answer, or a document that waits): due again after 10 minutes.
+- **Order of locks:** the account, then the order if the transaction changes it, then the documents of
+  the order, by id.
 - **Callers:** the consumer, immediately after the first step, and `sweepFiscal` and `sweepNow`. An
   error in this call is logged; the sweep continues the work.
 
 "Newest invoice" means the newest document of an invoice kind that is not `VOIDED` or `CLOSED`. If it
-is not `ACCEPTED`, the refund waits for it. This includes a replacement that is on its way.
+is not `ACCEPTED`, the refund waits for it. This includes a replacement that is on its way. A `REJECTED`
+invoice counts only when the order has no other: without this, a rejected replacement would hide the
+original, which is still valid, and its refund would be lost. Thus `record` also sets the due time on
+the original when a replacement is rejected.
 
 Rejected: a new table, or a new column with a unique index. They need a migration and give no more
 safety than the row lock.
 
 ### 2. A document shows the full sale
 
-`saleOf` subtracts only the refunds that are older than the first invoice of the order. These are
-corrections before the sale completed. Later refunds have their own document. Thus resend and reissue
+`saleOf` subtracts only the refunds that are older than the first invoice of the order. The time of a
+refund is the time of its success (`updated_at`), because a card refund can start before the sale
+completes and succeed after it. Older refunds are corrections before the sale completed. Later refunds have their own document. Thus resend and reissue
 work after a partial refund. A replacement gets its own return events, because its events are found by
 `related_id`.
 
@@ -266,10 +272,19 @@ Part 3 starts when the answer is in this section, with the expected rows for thi
 - `production` of each new event comes from the FE, and `ambiente` from the FE document.
 - Results are written with the expected status. `record` gets one more step (decision 1).
 - `CLOSED`, which is never live.
-- Scenarios F4 and F5 of BAD-63 keep their results. Additional: the work stays due while the account is
-  in the other environment, the sweep skips it, and it continues after the change back.
+- Scenarios F4 and F5 of BAD-63 keep their results. Additional: the work of a production document
+  continues after the change back.
 
-If BAD-63 changes one of these names, change this plan before the build.
+**Result of the comparison (task 1.1), with the merged code `71b718d`:** all names are correct. Two
+points are different:
+
+- The tests of F4 and F5 compare the full row, `next_attempt_at` included. Thus a refund in the other
+  environment does not write the due time on the document. For a production document, the open
+  `other_environment` item keeps the work. `PUT /fiscal` with production as its result sets the due time
+  for these documents, in its transaction. For a test document nothing is necessary (F5). Work that was
+  due before the change keeps its due time, and the sweep skips it until the change back.
+- `originalInvalidated` is the one place that sets `VOIDED`. It also clears the due time, and closes the
+  items `other_environment`, `invalidation_rejected` and `invalidation_failed`.
 
 ## Validation
 

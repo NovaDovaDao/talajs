@@ -5,20 +5,22 @@ the identifier (`R1 …`). Each numbered part is one pull request.
 
 ## 1. Part 1: refunds are not lost
 
-- [ ] 1.1 Compare the merged BAD-63 code with "What this change needs from BAD-63" in the design. If a
+- [x] 1.1 Compare the merged BAD-63 code with "What this change needs from BAD-63" in the design. If a
   name or a rule differs, correct this plan first.
-- [ ] 1.2 Write `packages/api/test/fiscal-refunds.test.ts`: R1 to R8, with an adapter in memory. R5 uses
+- [x] 1.2 Write `packages/api/test/fiscal-refunds.test.ts`: R1 to R8, with an adapter in memory. R5 uses
   a promise in `adapter.adjust` to hold the sweep inside its transaction; do not use a fixed wait.
-- [ ] 1.3 `saleOf`: subtract only refunds that are older than the first invoice of the order.
-- [ ] 1.4 `record`: one transaction; set the due time at acceptance of an invoice (decision 1).
-- [ ] 1.5 Replace `invalidateIfRefunded` with `settleRefunds`: lease, locks, partial and full steps for
+- [x] 1.3 `saleOf`: subtract only refunds that are older than the first invoice of the order.
+- [x] 1.4 `record`: one transaction; set the due time at acceptance of an invoice (decision 1).
+- [x] 1.5 Replace `invalidateIfRefunded` with `settleRefunds`: lease, locks, partial and full steps for
   the kinds that exist now, and `refundId` in each review item.
-- [ ] 1.6 `events/consumer.ts`: set the due time outside the `catch`, then call `settleRefunds`.
-- [ ] 1.7 `sweepFiscal` and `sweepNow`: find due invoices in the environment of the account, also for
+- [x] 1.6 `events/consumer.ts`: set the due time outside the `catch`, then call `settleRefunds`.
+- [x] 1.7 `sweepFiscal` and `sweepNow`: find due invoices in the environment of the account, also for
   accounts that send by hand.
-- [ ] 1.8 Add a review item when an invalidation is refused or cannot be built. Close an
+- [x] 1.8 Add a review item when an invalidation is refused or cannot be built. Close an
   `other_environment` item when the work is done.
-- [ ] 1.9 `docs/design/dte.md`: the meaning of `next_attempt_at` on an accepted document. Changeset,
+- [x] 1.8a `reissueDocument`: 409 when a note for a refund is live. Without it, 1.3 permits a reissue that
+  leaves that note on an invalidated document. Before, such a reissue stopped with an error.
+- [x] 1.9 `docs/design/dte.md`: the meaning of `next_attempt_at` on an accepted document. Changeset,
   **patch**, for users.
 - [ ] 1.10 `pnpm build`, `pnpm format`, `pnpm check`. The tests in `fiscal.test.ts` and `dte-sv.test.ts`
   pass without changes to their expectations.
