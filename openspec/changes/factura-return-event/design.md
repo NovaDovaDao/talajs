@@ -365,6 +365,11 @@ Seed one fault, run the tests, and remove it. At least one named test must fail.
 | 29. Ignore that the document is already invalidated | R10 |
 | 30. Treat an answer that is not clear as proof | R10 |
 | 31. Do not close the old `partial_refund` item | R11 |
+| 32. Do not check, before a request, that the lease is still its own | R3 |
+| 33. A reissue that finds the original held does not set the due time | R9 |
+| 34. Ignore an invalidation that waits to be sent by hand | R9 |
+| 35. Count a refusal that names the replacement as a refusal of the refund | R9 |
+| 36. Keep the lease after a request that failed | R9 |
 
 ### What a build VM needs
 

@@ -955,6 +955,61 @@ describe('a full refund during a reissue', () => {
     await settled(ctx, order)
   })
 
+  it('R9 a person gets no answer during a reissue: the sweep invalidates the original', async () => {
+    const { ctx, order, original } = await refunded()
+    const asking = gate()
+    const release = gate()
+    authority.onInvalidate = async () => {
+      asking.open()
+      await release.opened
+    }
+    authority.invalidations = 'down'
+    const person = ctx.api.post(`/fiscal-documents/${original.id}/invalidate`, {})
+    await asking.opened
+    const reissued = await ctx.api.post(`/fiscal-documents/${original.id}/reissue`, {})
+    expect(reissued.status).toBe(200)
+    release.open()
+    expect((await person).status).toBe(503)
+    authority.invalidations = 'up'
+    await leasesEnd(order.id)
+    await sweepFiscal(db, services)
+    expect((await invoices(ctx, order)).map((d) => d.status)).toEqual(['ACCEPTED', 'VOIDED'])
+    expect(authority.requests).toEqual([original.externalId, original.externalId])
+  })
+
+  it('R9 a refusal that names the replacement does not stop the one for the refund', async () => {
+    const { ctx, order, original, full } = await refunded()
+    await full()
+    authority.invalidations = 'reject'
+    const reissued = await ctx.api.post(`/fiscal-documents/${original.id}/reissue`, {})
+    expect(reissued.status).toBe(422)
+    authority.invalidations = 'up'
+    authority.requests = []
+    await processEvents(order.id)
+    await settled(ctx, order)
+  })
+
+  it('R9 sent by hand: a reissue adds no second invalidation to send', async () => {
+    const { ctx, order, original, full } = await refunded()
+    await ctx.api.put('/fiscal', { transmission: 'manual' })
+    await full()
+    await processEvents(order.id)
+    const reissued = await ctx.api.post(`/fiscal-documents/${original.id}/reissue`, {})
+    await ctx.api.post(`/fiscal-documents/${reissued.body.id}/result`, { stamp: 'BY-HAND' })
+    const waiting = await documents(ctx, 'kind=test:invalidation&status=MANUAL')
+    expect(waiting.filter((e) => e.relatedId === original.id)).toHaveLength(1)
+  })
+
+  it('R9 no answer to a person: they can try again at once', async () => {
+    const { ctx, original } = await refunded()
+    authority.invalidations = 'down'
+    const path = `/fiscal-documents/${original.id}/invalidate`
+    expect((await ctx.api.post(path, {})).status).toBe(503)
+    expect(await due(original.id)).toBeNull()
+    authority.invalidations = 'up'
+    expect((await ctx.api.post(path, {})).status).toBe(200)
+  })
+
   it('R9 both at the same moment, ten times', async () => {
     for (let round = 0; round < 10; round++) {
       const { ctx, order, original, full } = await refunded()
@@ -1157,6 +1212,35 @@ describe('leases and replacements', () => {
     await Promise.all([one, other])
     for (const order of orders) expect((await invoice(ctx, order)).status).toBe('VOIDED')
     expect(authority.requests).toHaveLength(2)
+  })
+
+  it('R3 a worker whose lease ended before it asks leaves it to the one that took over', async () => {
+    const ctx = await connected()
+    const order = await sale(ctx)
+    await processEvents(order.id)
+    const doc = await invoice(ctx, order)
+    await refund(ctx, order)
+    const data = { nextAttemptAt: new Date() }
+    await db.client.fiscalDocument.update({ where: { id: doc.id }, data })
+    let slow: Promise<unknown> = Promise.resolve()
+    await db.client.$transaction(async (tx) => {
+      const { tenantId } = await tx.fiscalDocument.findUniqueOrThrow({
+        where: { id: doc.id },
+        select: { tenantId: true },
+      })
+      await tx.$queryRaw`SELECT id FROM tala.fiscal_account WHERE tenant_id = ${tenantId}::uuid FOR UPDATE`
+      slow = sweepFiscal(db, services)
+      await somebodyWaits()
+      // Another worker has the lease now.
+      const taken = { nextAttemptAt: new Date(Date.now() + 60_000) }
+      await tx.fiscalDocument.update({ where: { id: doc.id }, data: taken })
+    })
+    await slow
+    expect(authority.asked).toBe(0)
+    await leasesEnd(order.id)
+    await sweepFiscal(db, services)
+    expect(authority.asked).toBe(1)
+    expect((await invoice(ctx, order)).status).toBe('VOIDED')
   })
 
   it('R6 a replacement issued just before a note: the refund gets one note, on the replacement', async () => {
