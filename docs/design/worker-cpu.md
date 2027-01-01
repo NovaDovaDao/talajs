@@ -1,6 +1,6 @@
 # CPU per request on Workers
 
-Status: built in 0.22 (PLAN §7.26).
+Status: built in 0.22 (PLAN §7.26). The batch loader for each request came after it.
 
 ## Problem
 
@@ -42,11 +42,16 @@ simply be hoisted with its driver pool. Instead:
   makes the connection current for `fn`, and Tala's request handlers, queue consumer, auth and
   MCP server run inside it. A transaction started outside any `run()` gets a connection of its
   own, closed when it commits or rolls back: correct, one extra connection.
-- Prisma batches `findUnique` calls made in the same tick (a `setTimeout(0)` per client). With a
-  shared client, two requests' lookups can land in one batch, which then runs on the connection of
-  the request that scheduled it. That request is still waiting on its own lookup in the same
-  batch, so its connection is open; the other request's promise resolves from it. Tested with
-  concurrent `TalaDb`s in `packages/db/src/db.test.ts` and through the API suite in workerd.
+- Each `TalaDb` has its own batch loader (`ownLoader` in `packages/db/src/db.ts`). Prisma puts
+  `findUnique` queries, and all queries in a transaction, in one list for each client, and one
+  timer sends the list. In 0.22 all requests used the same list, and this document said that it was
+  safe. That was incorrect: the timer of one request also sent the queries of another, and Workers
+  do not let a request use the connection of a different one. When requests overlapped, a read
+  failed with error 500, or an order change got no answer and its transaction kept the order locked.
+- Prisma has no public option for the batch loader, so `ownLoader` uses private parts of the client:
+  `_originalClient`, and `_requestHandler` with its constructor and `logEmitter`. For this reason the
+  Prisma version is exact, and `createDb()` stops with a clear error if a part is absent. The cost
+  is one small object for each request; the client and its compiled queries stay shared.
 - `createDb({ reuse: false })` builds a private client every time, as before.
 
 `AsyncLocalStorage` comes from `node:async_hooks`, which needs `nodejs_compat` (or `nodejs_als`).
@@ -59,6 +64,9 @@ Every deployment already has it: `@talajs/db` imports node-postgres, which needs
   Hyperdrive users would still need something else.
 - **Cache Prisma's compiler and plans and keep a client per request.** Not possible through
   Prisma's public API: the compiler and plan cache are private to the client engine.
+- **A pool of Prisma clients, one for each request that runs.** It uses only public functions, but
+  the first use of each extra client costs 40 to 60 ms of CPU, when requests overlap, and about
+  2.5 MB. It is the alternative if a later Prisma removes the private parts.
 - **Move hot paths off Prisma.** A second data layer to keep in step with the tenant scoping.
   Not needed once the client is shared.
 
@@ -113,8 +121,14 @@ driver's own work (node-postgres over `cloudflare:sockets`), per query.
 ## Guarded by
 
 - `packages/db/src/db.test.ts`: no connection before the first query; one connection per
-  `TalaDb`, closed by `dispose()`; separate connections for concurrent `TalaDb`s (with batched
-  lookups); transactions inside and outside `run()`; `reuse: false`.
+  `TalaDb`, closed by `dispose()`; separate connections for concurrent `TalaDb`s; transactions
+  inside and outside `run()`; `reuse: false`.
+- `packages/db/src/batch-loader.test.ts`: requests at the same time each send their own queries on
+  their own connection, for both drivers; one Prisma client for all of them; the error for a Prisma
+  without the private parts. It needs no database. Run it at each Prisma update.
+- `examples/worker/test/concurrent-orders.test.ts`: groups of 2 and 3 order changes at the same time
+  in workerd all succeed, and no lock stays.
+- `scripts/check-versions.mjs` (`pnpm lint`): the Prisma packages have one exact version.
 - `packages/api/test/worker-cpu.test.ts`: a missing token, a bad shop key, an unknown route and a
   CORS preflight do no database work; a cached menu does none either, and comes with an `ETag` and
   `304`; a change to the business shows at once; a closed shop's menu isn't kept.
