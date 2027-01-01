@@ -199,20 +199,28 @@ export function mockHacienda(options: MockHaciendaOptions = {}) {
       const target = (doc?.documento as Record<string, unknown> | undefined)?.codigoGeneracion
       const original = documents.get(String(target))
       const id = (doc?.identificacion as Record<string, unknown> | undefined)?.codigoGeneracion
+      const replacement = (doc?.documento as Record<string, unknown> | undefined)?.codigoGeneracionR
+      const INVALIDATED = 'DOCUMENTO SE ENCUENTRA INVALIDADO'
       const wrong = wrongEnvironment(doc, at)
-      if (!doc || wrong || !original || original.invalidated) {
+      // Hacienda's codes: 014 doesn't exist, 015 is invalidated already.
+      const [code, refused] = wrong
+        ? ['096', wrong]
+        : !doc || !original
+          ? ['014', '[documento.codigoGeneracion] NO EXISTE UN REGISTRO CON ESTE DATO']
+          : original.invalidated
+            ? ['015', `[documento.codigoGeneracion] ${INVALIDATED}`]
+            : documents.get(String(replacement))?.invalidated
+              ? ['015', `[documento.codigoGeneracionR] ${INVALIDATED}`]
+              : [null, null]
+      if (!original || refused) {
         return json(
           {
             version: 2,
             estado: 'RECHAZADO',
             codigoGeneracion: id ?? null,
             selloRecibido: null,
-            codigoMsg: '014',
-            descripcionMsg:
-              wrong ??
-              (original
-                ? 'DOCUMENTO SE ENCUENTRA INVALIDADO'
-                : 'NO EXISTE UN REGISTRO CON ESTE DATO'),
+            codigoMsg: code,
+            descripcionMsg: refused,
             observaciones: [],
           },
           400,

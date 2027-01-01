@@ -34,12 +34,18 @@ const authority = {
   notes: true,
   invalidated: [] as { of: string; production: boolean }[],
   asked: 0,
+  /** What each invalidation that reached it was about. */
+  requests: [] as string[],
+  /** What it says about a second invalidation of the same document. */
+  repeated: 'this' as 'this' | 'unclear',
   batches: new Map<string, string[]>(),
   /** Runs while a note is being issued, inside its transaction. */
   onAdjust: null as null | (() => Promise<void>),
   /** Runs while a document, or an invalidation, is on its way. */
   onTransmit: null as null | (() => Promise<void>),
-  onInvalidate: null as null | (() => Promise<void>),
+  onInvalidate: null as null | ((of: string) => Promise<void>),
+  /** Runs after it invalidated a document, before its answer arrives. */
+  onInvalidated: null as null | (() => Promise<void>),
 }
 
 const answer = (mode: string, stamp: string): Transmission =>
@@ -106,11 +112,25 @@ const adapter: FiscalAdapter = {
       return { event: issued, transmission: { status: 'NOT_SENT', signed: 'sig' } }
     }
     authority.asked++
-    await authority.onInvalidate?.()
+    authority.requests.push(doc.externalId)
+    await authority.onInvalidate?.(doc.externalId)
     if (authority.invalidations === 'throw') throw new Error('Wrong password')
+    if (authority.invalidated.some((i) => i.of === doc.externalId)) {
+      return {
+        event: issued,
+        transmission: {
+          status: 'REJECTED',
+          message: 'Already invalidated',
+          signed: 'sig',
+          response: {},
+          alreadyInvalidated: authority.repeated,
+        },
+      }
+    }
     const transmission = answer(authority.invalidations, 'VOID')
     if (transmission.status === 'ACCEPTED') {
       authority.invalidated.push({ of: doc.externalId, production: account.production })
+      await authority.onInvalidated?.()
     }
     return { event: issued, transmission }
   },
@@ -148,7 +168,7 @@ const consumer = createTalaConsumer<Cloudflare.Env>({
 })
 
 /** Deliver messages to the consumer; returns how many it asked to have again. */
-async function deliver(ids: string[]) {
+async function deliver(ids: string[], through = consumer) {
   let retried = 0
   const messages: QueueMessage[] = ids.map((eventId) => ({
     body: { eventId },
@@ -158,9 +178,54 @@ async function deliver(ids: string[]) {
       retried++
     },
   }))
-  await consumer({ messages }, env)
+  await through({ messages }, env)
   return retried
 }
+
+/** A worker that can be killed (`kill -9`): from then on nothing it does reaches the database. */
+function mortal() {
+  let killed = false
+  const dead = () => Promise.reject(new Error('killed'))
+  const wrap = <T extends object>(real: T, depth: number): T =>
+    new Proxy(real, {
+      get(at, key) {
+        const value = Reflect.get(at, key)
+        if (typeof value === 'function') {
+          return (...args: unknown[]) => {
+            if (killed) return dead()
+            const result = value.apply(at, args)
+            return key === 'forTenant' ? wrap(result, 2) : result
+          }
+        }
+        return depth > 0 && value && typeof value === 'object' ? wrap(value, depth - 1) : value
+      },
+    })
+  return {
+    kill: () => {
+      killed = true
+    },
+    consumer: createTalaConsumer<Cloudflare.Env>({
+      db: (e) => {
+        const real = testDb(e)
+        return new Proxy(real, {
+          get(at, key) {
+            if (key === 'run') return at.run.bind(at)
+            return Reflect.get(wrap(at, 2), key)
+          },
+        })
+      },
+      fiscal: adapter,
+      encryptionKey: KEY,
+    }),
+  }
+}
+
+/** Two minutes later: what a killed worker held is free. */
+const leasesEnd = (orderId: string) =>
+  db.client.fiscalDocument.updateMany({
+    where: { orderId, nextAttemptAt: { not: null } },
+    data: { nextAttemptAt: new Date(Date.now() - 1) },
+  })
 
 const unprocessed = async (orderId: string) =>
   (
@@ -181,6 +246,7 @@ interface Doc {
   status: string
   number: string | null
   relatedId: string | null
+  stamp: string | null
 }
 
 async function connected(settings: Record<string, unknown> = {}) {
@@ -190,9 +256,12 @@ async function connected(settings: Record<string, unknown> = {}) {
     notes: true,
     invalidated: [],
     asked: 0,
+    requests: [],
+    repeated: 'this',
     onAdjust: null,
     onTransmit: null,
     onInvalidate: null,
+    onInvalidated: null,
   })
   const ctx = await cafe({ target, pricesIncludeTax: true })
   expect((await ctx.api.put('/fiscal', settings)).status).toBe(200)
@@ -493,6 +562,13 @@ describe('the tax work of a refund is never lost', () => {
     const doc = await invoice(ctx, order)
     authority.onInvalidate = async () => {
       authority.onInvalidate = null
+      // While a worker holds it, nobody else asks.
+      const busy = await ctx.api.post(`/fiscal-documents/${doc.id}/invalidate`, {})
+      expect(busy.status).toBe(409)
+      expect(busy.body.error.message).toContain('Wait two minutes')
+      expect(authority.asked).toBe(1)
+      // This worker takes longer than its lease.
+      await leasesEnd(order.id)
       await ctx.api.post(`/fiscal-documents/${doc.id}/invalidate`, {})
       authority.invalidations = 'reject'
     }
@@ -501,6 +577,8 @@ describe('the tax work of a refund is never lost', () => {
     expect((await invoice(ctx, order)).status).toBe('VOIDED')
     expect(timesInvalidated(doc)).toBe(1)
     expect(await reviews(ctx)).toEqual([])
+    const events = await documents(ctx, 'kind=test:invalidation&status=ACCEPTED')
+    expect(events).toEqual([expect.objectContaining({ stamp: 'VOID' })])
   })
 
   it('R8 an older review item about the same invoice does not hide the refusal', async () => {
@@ -759,5 +837,410 @@ describe('the environment of the invoice', () => {
     await ctx.api.post('/fiscal/sweep')
     expect(authority.invalidated).toEqual([expect.objectContaining({ production: true })])
     expect((await invoice(ctx, order)).status).toBe('VOIDED')
+  })
+})
+
+/** The order's invoices, newest first. */
+const invoices = async (ctx: Cafe, order: { id: string }) =>
+  (await documents(ctx, `orderId=${order.id}`)).filter((d) => d.kind === 'test:invoice')
+const due = async (id: string) =>
+  (await db.client.fiscalDocument.findUniqueOrThrow({ where: { id } })).nextAttemptAt
+/** Waits until a query of another connection waits for a lock. */
+async function somebodyWaits() {
+  for (;;) {
+    const [waiting] = await db.client.$queryRaw<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM pg_stat_activity
+      WHERE datname = current_database() AND wait_event_type = 'Lock'`
+    if ((waiting?.n ?? 0) > 0) return
+  }
+}
+
+describe('a full refund during a reissue', () => {
+  /** A sale with an accepted invoice; `full` records a full refund, whose event then waits. */
+  async function refunded() {
+    const ctx = await connected()
+    const order = await sale(ctx)
+    await processEvents(order.id)
+    const original = await invoice(ctx, order)
+    return { ctx, order, original, full: () => refund(ctx, order) }
+  }
+  const settled = async (ctx: Cafe, order: { id: string }) => {
+    for (let i = 0; i < 3; i++) {
+      await leasesEnd(order.id)
+      await ctx.api.post('/fiscal/sweep')
+    }
+    const all = await invoices(ctx, order)
+    expect(all.map((d) => d.status)).toEqual(all.map(() => 'VOIDED'))
+    // One request for each document, and nothing for a person to do.
+    expect([...authority.requests].sort()).toEqual(all.map((d) => d.externalId).sort())
+    expect(await reviews(ctx)).toEqual([])
+  }
+
+  it('R9 the refund is asking when the reissue wants to: the authority is asked once', async () => {
+    const { ctx, order, original, full } = await refunded()
+    await full()
+    const asking = gate()
+    const release = gate()
+    authority.onInvalidate = async () => {
+      asking.open()
+      await release.opened
+    }
+    const delivery = processEvents(order.id)
+    await asking.opened
+    const reissued = await ctx.api.post(`/fiscal-documents/${original.id}/reissue`, {})
+    expect(reissued.status).toBe(200)
+    expect(reissued.body.status).toBe('ACCEPTED')
+    expect(authority.asked).toBe(1)
+    release.open()
+    await delivery
+    await settled(ctx, order)
+  })
+
+  it('R9 the refund invalidates the original while its replacement is on its way', async () => {
+    const { ctx, order, original, full } = await refunded()
+    await full()
+    const asking = gate()
+    const release = gate()
+    authority.onInvalidate = async () => {
+      asking.open()
+      await release.opened
+    }
+    const delivery = processEvents(order.id)
+    await asking.opened
+    authority.onTransmit = async () => {
+      release.open()
+      await delivery
+    }
+    const reissued = await ctx.api.post(`/fiscal-documents/${original.id}/reissue`, {})
+    expect(reissued.status).toBe(200)
+    await settled(ctx, order)
+  })
+
+  it('R9 the reissue is asking when the sale is refunded', async () => {
+    const { ctx, order, original, full } = await refunded()
+    const asking = gate()
+    const release = gate()
+    authority.onInvalidate = async (of) => {
+      if (of !== original.externalId) return
+      asking.open()
+      await release.opened
+    }
+    const reissue = ctx.api.post(`/fiscal-documents/${original.id}/reissue`, {})
+    await asking.opened
+    await full()
+    await processEvents(order.id)
+    release.open()
+    expect((await reissue).status).toBe(200)
+    await settled(ctx, order)
+  })
+
+  it('R9 the refund gets no answer: the sweep invalidates the replaced original', async () => {
+    const { ctx, order, original, full } = await refunded()
+    await full()
+    const asking = gate()
+    const release = gate()
+    authority.onInvalidate = async () => {
+      asking.open()
+      await release.opened
+    }
+    authority.invalidations = 'down'
+    const delivery = processEvents(order.id)
+    await asking.opened
+    await ctx.api.post(`/fiscal-documents/${original.id}/reissue`, {})
+    release.open()
+    await delivery
+    expect(await due(original.id)).not.toBeNull()
+    authority.invalidations = 'up'
+    authority.requests = []
+    await settled(ctx, order)
+  })
+
+  it('R9 both at the same moment, ten times', async () => {
+    for (let round = 0; round < 10; round++) {
+      const { ctx, order, original, full } = await refunded()
+      const [reissued] = await Promise.all([
+        ctx.api.post(`/fiscal-documents/${original.id}/reissue`, {}),
+        full().then(() => processEvents(order.id)),
+      ])
+      expect([200, 409]).toContain(reissued.status)
+      await settled(ctx, order)
+    }
+  })
+
+  it('R9 a replacement invalidated first: the original is invalidated too', async () => {
+    const { ctx, order, original, full } = await refunded()
+    authority.invalidations = 'down'
+    const reissued = await ctx.api.post(`/fiscal-documents/${original.id}/reissue`, {})
+    expect(reissued.status).toBe(503)
+    authority.invalidations = 'up'
+    authority.requests = []
+    await full()
+    await processEvents(order.id)
+    await settled(ctx, order)
+  })
+})
+
+describe('a worker that is killed while it asks for an invalidation', () => {
+  /** Kills the worker before the authority has the request, or after it did it. */
+  async function killed(when: 'onInvalidate' | 'onInvalidated') {
+    const ctx = await connected()
+    const order = await sale(ctx)
+    await processEvents(order.id)
+    await refund(ctx, order)
+    const worker = mortal()
+    authority[when] = async () => {
+      worker.kill()
+      if (when === 'onInvalidate') throw new Error('killed')
+    }
+    await expect(deliver(await unprocessed(order.id), worker.consumer)).rejects.toThrow('killed')
+    authority[when] = null
+    const doc = await invoice(ctx, order)
+    expect(doc.status).toBe('ACCEPTED')
+    expect(await documents(ctx, 'kind=test:invalidation')).toEqual([])
+    // Nobody starts before its lease ends.
+    await ctx.api.post('/fiscal/sweep')
+    expect(authority.asked).toBe(1)
+    await leasesEnd(order.id)
+    return { ctx, order, doc }
+  }
+
+  it('R10 before the authority did it: the next sweep asks again', async () => {
+    const { ctx, order } = await killed('onInvalidate')
+    await sweepFiscal(db, services)
+    expect((await invoice(ctx, order)).status).toBe('VOIDED')
+    expect(await reviews(ctx)).toEqual([])
+  })
+
+  it('R10 after the authority did it: the document is invalidated, without a stamp', async () => {
+    const { ctx, order, doc } = await killed('onInvalidated')
+    await sweepFiscal(db, services)
+    expect((await invoice(ctx, order)).status).toBe('VOIDED')
+    expect(await reviews(ctx)).toEqual([])
+    expect(await documents(ctx, 'kind=test:invalidation')).toEqual([
+      expect.objectContaining({
+        status: 'ACCEPTED',
+        stamp: null,
+        relatedId: doc.id,
+        lastError: expect.stringContaining('no stamp'),
+      }),
+    ])
+    await ctx.api.post('/fiscal/sweep')
+    expect(authority.asked).toBe(2)
+  })
+
+  it('R10 a person can invalidate it by hand too', async () => {
+    const { ctx, order, doc } = await killed('onInvalidated')
+    const done = await ctx.api.post(`/fiscal-documents/${doc.id}/invalidate`, {})
+    expect(done.status).toBe(200)
+    expect((await invoice(ctx, order)).status).toBe('VOIDED')
+  })
+
+  it('R10 the first answer arrives after all: one invalidation counts, with its stamp', async () => {
+    const ctx = await connected()
+    const order = await sale(ctx)
+    await processEvents(order.id)
+    await refund(ctx, order)
+    authority.onInvalidated = async () => {
+      authority.onInvalidated = null
+      await leasesEnd(order.id)
+      await ctx.api.post('/fiscal/sweep')
+      expect((await invoice(ctx, order)).status).toBe('VOIDED')
+    }
+    await processEvents(order.id)
+    expect((await invoice(ctx, order)).status).toBe('VOIDED')
+    expect(await documents(ctx, 'kind=test:invalidation&status=ACCEPTED')).toEqual([
+      expect.objectContaining({ stamp: 'VOID' }),
+    ])
+  })
+
+  it('R10 during a reissue, and the answer is not clear: the review item says what to do', async () => {
+    const ctx = await connected()
+    const order = await sale(ctx)
+    await processEvents(order.id)
+    const original = await invoice(ctx, order)
+    authority.onInvalidated = () => Promise.reject(new Error('connection lost'))
+    const reissued = await ctx.api.post(`/fiscal-documents/${original.id}/reissue`, {})
+    expect(reissued.status).toBe(422)
+    authority.onInvalidated = null
+    authority.repeated = 'unclear'
+    // As a killed worker leaves it: its lease ended.
+    await db.client.fiscalDocument.update({
+      where: { id: original.id },
+      data: { nextAttemptAt: new Date(Date.now() - 1) },
+    })
+    await sweepFiscal(db, services)
+    await ctx.api.post('/fiscal/sweep')
+    expect(authority.asked).toBe(2)
+    const replacement = (await invoices(ctx, order)).find((d) => d.relatedId === original.id)
+    expect((await reviews(ctx)).map((r) => r.details)).toEqual([
+      expect.objectContaining({ reason: 'invalidation_rejected', documentId: original.id }),
+    ])
+    const text = String((await reviews(ctx))[0]?.details.message)
+    expect(text).toContain(`Document replaced by ${replacement?.number}`)
+    expect(text).toContain(`can be ${original.number} or ${replacement?.number}`)
+    expect(text).toContain(`Look up ${original.number} at the tax authority`)
+    expect(text).toContain('set Sending to by hand')
+
+    // The steps of the item work.
+    await ctx.api.put('/fiscal', { transmission: 'manual' })
+    await ctx.api.post(`/fiscal-documents/${original.id}/invalidate`, {})
+    const [event] = await documents(ctx, 'kind=test:invalidation&status=MANUAL')
+    await ctx.api.post(`/fiscal-documents/${event?.id}/result`, { stamp: 'BY-HAND' })
+    const now = (await ctx.api.get(`/fiscal-documents/${original.id}`)).body
+    expect(now.status).toBe('VOIDED')
+    expect(await reviews(ctx)).toEqual([])
+  })
+})
+
+describe('leases and replacements', () => {
+  it('R3 a refund during other work on the same invoice stays due', async () => {
+    const ctx = await connected()
+    const order = await sale(ctx)
+    await processEvents(order.id)
+    await refund(ctx, order, 200)
+    const sending = gate()
+    const release = gate()
+    authority.onTransmit = async () => {
+      sending.open()
+      await release.opened
+    }
+    const first = processEvents(order.id)
+    await sending.opened
+    // The note is on its way. The rest is refunded: the sale is undone, and its event is processed.
+    await refund(ctx, order, 500)
+    await deliver((await unprocessed(order.id)).slice(-1))
+    release.open()
+    await first
+    const doc = await invoice(ctx, order)
+    expect(doc.status).toBe('ACCEPTED')
+    expect(await due(doc.id)).not.toBeNull()
+    await leasesEnd(order.id)
+    await sweepFiscal(db, services)
+    expect((await invoice(ctx, order)).status).toBe('VOIDED')
+  })
+
+  it('R3 a sweep leaves the work that another one started after it made its list', async () => {
+    const ctx = await connected()
+    const orders = [await sale(ctx), await sale(ctx)]
+    authority.invalidations = 'down'
+    const docs: Doc[] = []
+    for (const order of orders) {
+      await processEvents(order.id)
+      await refund(ctx, order)
+      await processEvents(order.id)
+      docs.push(await invoice(ctx, order))
+      await leasesEnd(order.id)
+    }
+    authority.invalidations = 'up'
+    authority.requests = []
+    const gates = docs.map(() => ({ asking: gate(), release: gate() }))
+    authority.onInvalidate = async (of) => {
+      const at = gates[docs.findIndex((d) => d.externalId === of)]
+      at?.asking.open()
+      await at?.release.opened
+    }
+    const one = sweepFiscal(db, services)
+    const first = await Promise.race(gates.map((g, i) => g.asking.opened.then(() => i)))
+    const second = 1 - first
+    const other = ctx.api.post('/fiscal/sweep')
+    await gates[second]?.asking.opened
+    gates[first]?.release.open()
+    // The first sweep goes on with its list: the second invoice is on it, and is held.
+    await Promise.race([
+      one,
+      (async () => {
+        while (authority.requests.length < 3) await new Promise((r) => setTimeout(r, 5))
+      })(),
+    ])
+    expect(authority.requests).toHaveLength(2)
+    gates[second]?.release.open()
+    await Promise.all([one, other])
+    for (const order of orders) expect((await invoice(ctx, order)).status).toBe('VOIDED')
+    expect(authority.requests).toHaveLength(2)
+  })
+
+  it('R6 a replacement issued just before a note: the refund gets one note, on the replacement', async () => {
+    const ctx = await connected()
+    const order = await sale(ctx)
+    await processEvents(order.id)
+    const original = await invoice(ctx, order)
+    await refund(ctx, order, 200)
+    await db.client.fiscalDocument.update({
+      where: { id: original.id },
+      data: { nextAttemptAt: new Date() },
+    })
+    const replacementId = crypto.randomUUID()
+    let sweep: Promise<unknown> = Promise.resolve()
+    await db.client.$transaction(async (tx) => {
+      // The sweep is about to issue the note: it waits for the account.
+      const { tenantId } = await tx.fiscalDocument.findUniqueOrThrow({
+        where: { id: original.id },
+        select: { tenantId: true },
+      })
+      await tx.$queryRaw`SELECT id FROM tala.fiscal_account WHERE tenant_id = ${tenantId}::uuid FOR UPDATE`
+      sweep = sweepFiscal(db, services)
+      await somebodyWaits()
+      await tx.$executeRaw`
+        INSERT INTO tala.fiscal_document
+          (id, tenant_id, store_id, order_id, kind, number, external_id, document, related_id, production, issued_at, updated_at)
+        SELECT ${replacementId}::uuid, tenant_id, store_id, order_id, kind, 'I-R', ${replacementId},
+          document, id, production, now(), now()
+        FROM tala.fiscal_document WHERE id = ${original.id}::uuid`
+    })
+    await sweep
+    expect(await notes(ctx, order)).toEqual([])
+    for (let i = 0; i < 3; i++) await ctx.api.post('/fiscal/sweep')
+    expect(await notes(ctx, order)).toEqual([expect.objectContaining({ relatedId: replacementId })])
+  })
+
+  it('R6 a full refund waits while a replacement is on its way', async () => {
+    const ctx = await connected()
+    const order = await sale(ctx)
+    await processEvents(order.id)
+    const original = await invoice(ctx, order)
+    authority.invalidations = 'down'
+    await refund(ctx, order)
+    await processEvents(order.id)
+    await ctx.api.put('/fiscal', { transmission: 'manual' })
+    const reissued = await ctx.api.post(`/fiscal-documents/${original.id}/reissue`, {})
+    expect(reissued.body.status).toBe('MANUAL')
+    await ctx.api.post('/fiscal/sweep')
+    expect(await documents(ctx, 'kind=test:invalidation')).toEqual([])
+    expect(await due(original.id)).not.toBeNull()
+  })
+})
+
+describe('review items that are not true any more', () => {
+  it('R11 the rest is refunded after a partial refund: both are closed with the document', async () => {
+    const ctx = await connected()
+    const order = await sale(ctx)
+    await processEvents(order.id)
+    authority.notes = false
+    await refund(ctx, order, 200)
+    await processEvents(order.id)
+    expect((await reviews(ctx)).map((r) => r.details.reason)).toEqual(['partial_refund'])
+    // Not while the document is still valid.
+    authority.invalidations = 'down'
+    await refund(ctx, order, 500)
+    await processEvents(order.id)
+    expect((await reviews(ctx)).map((r) => r.details.reason)).toEqual(['partial_refund'])
+    authority.invalidations = 'up'
+    await ctx.api.post('/fiscal/sweep')
+    expect((await invoice(ctx, order)).status).toBe('VOIDED')
+    expect(await reviews(ctx)).toEqual([])
+  })
+
+  it('R11 the item of another sale stays', async () => {
+    const ctx = await connected()
+    authority.notes = false
+    const other = await sale(ctx)
+    await processEvents(other.id)
+    await refund(ctx, other, 200)
+    await processEvents(other.id)
+    const order = await sale(ctx)
+    await processEvents(order.id)
+    await refund(ctx, order)
+    await processEvents(order.id)
+    expect((await reviews(ctx)).map((r) => r.details.orderId)).toEqual([other.id])
   })
 })

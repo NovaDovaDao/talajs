@@ -31,6 +31,7 @@ import {
   signDocument,
 } from './certificate.js'
 import {
+  alreadyInvalidated,
   type HaciendaError,
   HaciendaUnreachable,
   haciendaClient,
@@ -311,6 +312,17 @@ export function dteSv(options: DteSvOptions = {}): FiscalAdapter {
           signed,
           response: r,
         }
+
+  /** The answer to an invalidation: it can say that the document is invalidated already. */
+  const invalidationOutcome = (
+    r: Reception,
+    event: Parameters<typeof alreadyInvalidated>[1],
+    signed: string,
+  ): Transmission => {
+    const t = transmissionOf(r, signed)
+    const already = alreadyInvalidated(r, event)
+    return t.status === 'REJECTED' && already ? { ...t, alreadyInvalidated: already } : t
+  }
 
   const identity = (doc: StoredDocument) =>
     (
@@ -618,7 +630,14 @@ export function dteSv(options: DteSvOptions = {}): FiscalAdapter {
           response: raw,
         }
       }
-      return transmissionOf(reception(raw as Parameters<typeof reception>[0]), doc.signed ?? '')
+      const answer = reception(raw as Parameters<typeof reception>[0])
+      return doc.kind === 'sv:invalidation'
+        ? invalidationOutcome(
+            answer,
+            doc.document as Parameters<typeof alreadyInvalidated>[1],
+            doc.signed ?? '',
+          )
+        : transmissionOf(answer, doc.signed ?? '')
     },
 
     exports: {
@@ -820,7 +839,11 @@ export function dteSv(options: DteSvOptions = {}): FiscalAdapter {
       try {
         return {
           event: issued,
-          transmission: transmissionOf(await (await client(account)).invalidate(signed), signed),
+          transmission: invalidationOutcome(
+            await (await client(account)).invalidate(signed),
+            event,
+            signed,
+          ),
         }
       } catch (error) {
         if (error instanceof HaciendaUnreachable) {

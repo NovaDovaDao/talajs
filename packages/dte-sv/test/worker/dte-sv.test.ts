@@ -18,7 +18,18 @@ const NIT = '06142803901121'
 
 let down = false
 const hacienda = mockHacienda({ password: 'api-pw', down: () => down })
-const adapter = dteSv({ fetch: hacienda.fetch })
+/** Hacienda gets the next invalidation and does it, but its answer never arrives. */
+let loseAnswer = false
+const adapter = dteSv({
+  fetch: async (input, init) => {
+    const res = await hacienda.fetch(input, init)
+    if (loseAnswer && String(input).endsWith('/fesv/anulardte')) {
+      loseAnswer = false
+      throw new TypeError('connection reset')
+    }
+    return res
+  },
+})
 const db = (e: Cloudflare.Env) => createDb({ url: e.HYPERDRIVE.connectionString, driver: 'pg' })
 const app = createTalaApp<Cloudflare.Env>({
   db,
@@ -243,6 +254,89 @@ describe('selling', () => {
     expect(hacienda.documents.get(doc.externalId)?.invalidated).toBe(true)
     const events = (await call('GET', `${c.base}/fiscal-documents?kind=sv:invalidation`)).body.data
     expect(events[0]).toMatchObject({ status: 'ACCEPTED', relatedId: doc.id })
+  })
+})
+
+describe('an invalidation whose answer was lost', () => {
+  const requests = () => hacienda.requests.filter((r) => r.path === '/fesv/anulardte').length
+  const events = async (c: Awaited<ReturnType<typeof cafe>>) =>
+    (await call('GET', `${c.base}/fiscal-documents?kind=sv:invalidation`)).body.data
+  const get = async (c: Awaited<ReturnType<typeof cafe>>, id: string) =>
+    (await call('GET', `${c.base}/fiscal-documents/${id}`)).body
+  const openItems = async (c: Awaited<ReturnType<typeof cafe>>) =>
+    (await call('GET', `${c.base}/review-items?status=OPEN`)).body.data
+  async function voidedBook(c: Awaited<ReturnType<typeof cafe>>, month: string) {
+    const res = await app.request(
+      `${c.base}/fiscal/exports/documentos-anulados?month=${month}`,
+      { headers: { authorization: `Bearer ${SERVICE}` } },
+      env,
+    )
+    return (await res.text()).split('\r\n').filter(Boolean)
+  }
+
+  it('R10 a full refund: the refusal of the second one proves it, and the books have it once', async () => {
+    const c = await cafe()
+    const order = await sale(c)
+    await processEvents(order.id)
+    const before = requests()
+    loseAnswer = true
+    await call('POST', `${c.base}/orders/${order.id}/refunds`, {
+      paymentId: order.payments[0].id,
+      amountMinor: order.payments[0].amountMinor,
+      reason: 'x',
+    })
+    await processEvents(order.id)
+    const doc = await get(c, order.fiscal.id)
+    expect(doc.status).toBe('ACCEPTED')
+    expect(hacienda.documents.get(doc.externalId)?.invalidated).toBe(true)
+
+    await call('POST', `${c.base}/fiscal/sweep`)
+    await call('POST', `${c.base}/fiscal/sweep`)
+    expect(requests() - before).toBe(2)
+    expect((await get(c, doc.id)).status).toBe('VOIDED')
+    expect(await events(c)).toEqual([
+      expect.objectContaining({ status: 'ACCEPTED', stamp: null, relatedId: doc.id }),
+    ])
+    expect(await openItems(c)).toEqual([])
+    const book = await voidedBook(c, doc.document.identificacion.fecEmi.slice(0, 7))
+    expect(book).toEqual([expect.stringContaining(doc.externalId)])
+  })
+
+  it('R10 a reissue: Invalidate by hand finishes it', async () => {
+    const c = await cafe()
+    const order = await sale(c)
+    await processEvents(order.id)
+    loseAnswer = true
+    const reissued = await call('POST', `${c.base}/fiscal-documents/${order.fiscal.id}/reissue`, {})
+    expect(reissued.status).toBe(503)
+    const done = await call('POST', `${c.base}/fiscal-documents/${order.fiscal.id}/invalidate`, {})
+    expect(done.status, JSON.stringify(done.body)).toBe(200)
+    expect((await get(c, order.fiscal.id)).status).toBe('VOIDED')
+  })
+
+  it("R10 sent by hand: Hacienda's pasted answer proves it too", async () => {
+    const c = await cafe()
+    const order = await sale(c)
+    await processEvents(order.id)
+    loseAnswer = true
+    await call('POST', `${c.base}/fiscal-documents/${order.fiscal.id}/invalidate`, {})
+    await call('PUT', `${c.base}/fiscal`, { issuer, responsible, transmission: 'manual' })
+    await call('POST', `${c.base}/fiscal-documents/${order.fiscal.id}/invalidate`, {})
+    const [event] = await events(c)
+    expect(event.status).toBe('MANUAL')
+    const recorded = await call('POST', `${c.base}/fiscal-documents/${event.id}/result`, {
+      response: {
+        estado: 'RECHAZADO',
+        codigoGeneracion: event.externalId,
+        selloRecibido: null,
+        codigoMsg: '015',
+        descripcionMsg: 'DOCUMENTO SE ENCUENTRA INVALIDADO',
+      },
+    })
+    expect(recorded.status, JSON.stringify(recorded.body)).toBe(200)
+    expect(recorded.body).toMatchObject({ status: 'ACCEPTED', stamp: null })
+    expect((await get(c, order.fiscal.id)).status).toBe('VOIDED')
+    expect(await openItems(c)).toEqual([])
   })
 })
 

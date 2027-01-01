@@ -108,6 +108,37 @@ export function reception(raw: RawReception): Reception {
   }
 }
 
+/** Hacienda's code 15: "[campo] DOCUMENTO SE ENCUENTRA INVALIDADO" (Manual técnico v2.0, §4.2). */
+const INVALIDATED = { code: 15, text: 'DOCUMENTO SE ENCUENTRA INVALIDADO' }
+
+/**
+ * Does a refused invalidation say that a document is invalidated already? An event names the
+ * document to invalidate and, in `codigoGeneracionR`, its replacement. Without a replacement the
+ * answer can only be about the document (`this`). With one, only when it names a field of the
+ * document; otherwise it's `unclear`. Null when it was refused for another reason. The status query
+ * can't tell: the manual gives it no state for an invalidated document.
+ */
+export function alreadyInvalidated(
+  answer: Reception,
+  event: {
+    identificacion: { codigoGeneracion: string }
+    documento: { codigoGeneracionR: unknown }
+  },
+): 'this' | 'unclear' | null {
+  if (answer.status !== 'rejected') return null
+  const texts = [answer.message, ...answer.observations]
+  const says = texts.filter((t) => t.toUpperCase().includes(INVALIDATED.text))
+  if (Number(answer.code) !== INVALIDATED.code && says.length === 0) return null
+  const about = answer.codigoGeneracion?.trim().toUpperCase()
+  if (about && about !== event.identificacion.codigoGeneracion.toUpperCase()) return 'unclear'
+  if (!event.documento.codigoGeneracionR) return 'this'
+  const names = (field: RegExp) => says.some((t) => field.test(t))
+  return names(/\b(codigoGeneracion|numeroControl|selloRecibido)\b/) &&
+    !names(/\bcodigoGeneracionR\b/)
+    ? 'this'
+    : 'unclear'
+}
+
 /** A correlative for `idEnvio` where Hacienda wants an integer. */
 const sendId = () => Math.floor(Date.now() / 1000) % 2_000_000_000
 
