@@ -1405,7 +1405,11 @@ async function invalidateRow(
   return eventId
 }
 
-/** Invalidate an accepted document because the sale was undone (refunded in full). */
+/**
+ * Invalidate an accepted document: because the sale was undone (refunded in full), or because it
+ * was replaced. With an accepted replacement in its environment (the newest, if there are more) the
+ * authority gets what the second step of a reissue sends: reason `error`, naming the replacement.
+ */
 export async function invalidateDocument(
   ctx: TenantContext,
   id: string,
@@ -1416,9 +1420,19 @@ export async function invalidateDocument(
   if (row.status !== 'ACCEPTED' || !ctx.fiscal || !isSaleKind(ctx.fiscal, row.kind)) {
     throw new HttpError(409, 'invalid_state', 'Only accepted sale documents can be invalidated')
   }
+  const replacement = await ctx.db.fiscalDocument.findFirst({
+    where: {
+      ...inEnvironment(row),
+      relatedId: id,
+      status: 'ACCEPTED',
+      kind: { in: Object.keys(ctx.fiscal.kinds) },
+    },
+    orderBy: { issuedAt: 'desc' },
+    select: DOCUMENT_SELECT,
+  })
   await invalidateRow(ctx, row, {
-    reason: 'rescinded',
-    replacement: null,
+    reason: replacement ? 'error' : 'rescinded',
+    replacement,
     note: input.note ?? null,
   })
   return getFiscalDocument(ctx, id)

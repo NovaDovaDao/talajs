@@ -53,6 +53,8 @@ const authority = {
     account: boolean
     documents: { id: string; production: boolean }[]
   }[],
+  /** What each invalidation said. */
+  invalidations: [] as { id: string; reason: string; replacement: string | null }[],
   batches: new Map<string, { id: string; production: boolean }[]>(),
   held: {} as Partial<Record<Held, Gate>>,
   /** Signs in during `transmit`, after the gate. */
@@ -153,6 +155,11 @@ const adapter: FiscalAdapter = {
   },
   async invalidate(doc, request, account) {
     seen('invalidate', account, doc, ...(request.replacement ? [request.replacement] : []))
+    authority.invalidations.push({
+      id: doc.externalId,
+      reason: request.reason,
+      replacement: request.replacement?.externalId ?? null,
+    })
     const voided = event('env:invalidation', account)
     await hold('invalidate')
     return request.send === false
@@ -265,6 +272,7 @@ const consumer = createTalaConsumer<Cloudflare.Env>({
 beforeEach(() => {
   authority.answer = 'accept'
   authority.calls = []
+  authority.invalidations = []
   authority.held = {}
   authority.signIn = false
   between.steps = null
@@ -1237,6 +1245,84 @@ describe('a replaced production document that is still valid', () => {
     expect((await put(ctx, { production: false })).status).toBe(200)
     expect(await reviews(ctx)).toEqual([])
   })
+
+  /** A reissue whose second step gets no answer: both documents are valid. */
+  async function unfinished(ctx: Cafe, id: string) {
+    const g = gate()
+    between.steps = g
+    const working = reissue(ctx, id)
+    await g.reached
+    authority.answer = 'silent'
+    g.open()
+    expect((await working).status).toBe(503)
+    authority.answer = 'accept'
+    const replacement = await replacementOf(id)
+    expect([await status(id), replacement.status]).toEqual(['ACCEPTED', 'ACCEPTED'])
+    return replacement
+  }
+
+  /** What the authority gets when a person invalidates the document. */
+  async function byHand(ctx: Cafe, id: string) {
+    authority.invalidations = []
+    const done = await ctx.api.post(`/fiscal-documents/${id}/invalidate`, {})
+    expect(done.status, JSON.stringify(done.body)).toBe(200)
+    expect(await status(id)).toBe('VOIDED')
+    expect(authority.invalidations.map((i) => i.id)).toEqual([(await row(id)).externalId])
+    return authority.invalidations.map(({ reason, replacement }) => [reason, replacement])[0]
+  }
+
+  for (const production of [true, false]) {
+    const environment = production ? 'production' : 'test'
+
+    it(`F10 by hand, a replaced document names its replacement (${environment})`, async () => {
+      const ctx = await connected({ production })
+      const { fiscal } = await sold(ctx)
+      const replacement = await unfinished(ctx, fiscal.id)
+      const [automatic] = authority.invalidations
+      expect(await byHand(ctx, fiscal.id)).toEqual(['error', replacement.externalId])
+      // The same as the second step of the reissue sent.
+      expect(authority.invalidations).toEqual([automatic])
+      expect(await status(replacement.id)).toBe('ACCEPTED')
+    })
+
+    it(`F11 a replacement in the other environment isn't named (${environment})`, async () => {
+      const ctx = await connected({ production })
+      const { fiscal } = await sold(ctx)
+      const { id } = await unfinished(ctx, fiscal.id)
+      await change(id, { production: !production, document: { production: !production } })
+      expect(await byHand(ctx, fiscal.id)).toEqual(['rescinded', null])
+    })
+  }
+
+  it('F10 with two accepted replacements, the newest is named', async () => {
+    const ctx = await connected({ production: true })
+    const { fiscal } = await sold(ctx)
+    const first = await unfinished(ctx, fiscal.id)
+    const second = await unfinished(ctx, fiscal.id)
+    expect(second.id).not.toBe(first.id)
+    expect(await byHand(ctx, fiscal.id)).toEqual(['error', second.externalId])
+  })
+
+  it('F11 without a replacement, the sale was rescinded; a credit note is none', async () => {
+    const ctx = await connected({ production: true })
+    expect(await byHand(ctx, (await sold(ctx)).fiscal.id)).toEqual(['rescinded', null])
+    const credited = await sold(ctx)
+    await refund(ctx, credited, 200)
+    const note = await db.client.fiscalDocument.findFirstOrThrow({
+      where: { relatedId: credited.fiscal.id },
+    })
+    expect([note.kind, note.status]).toEqual(['env:credit', 'ACCEPTED'])
+    expect(await byHand(ctx, credited.fiscal.id)).toEqual(['rescinded', null])
+  })
+
+  for (const state of ['PENDING', 'MANUAL', 'CONTINGENCY', 'REJECTED', 'VOIDED'] as const) {
+    it(`F11 a replacement that isn't accepted isn't named (${state})`, async () => {
+      const ctx = await connected({ production: true })
+      const { fiscal } = await sold(ctx)
+      await change((await unfinished(ctx, fiscal.id)).id, { status: state })
+      expect(await byHand(ctx, fiscal.id)).toEqual(['rescinded', null])
+    })
+  }
 })
 
 describe('each environment has its own numbers', () => {

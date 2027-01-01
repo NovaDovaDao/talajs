@@ -376,9 +376,9 @@ export function registerFiscalRoutes<E>(app: TalaApp<E>) {
       method: 'post',
       path: tenantPath('/fiscal-documents/{id}/invalidate'),
       tags,
-      summary: 'Invalidate an accepted document (the sale was undone)',
+      summary: 'Invalidate an accepted document (the sale was undone, or it was replaced)',
       description:
-        "Managers. For a sale refunded in full (Tala does this on its own after a full refund). Within the authority's deadline.",
+        "Managers. For a sale refunded in full (Tala does this on its own after a full refund), or for a document whose accepted replacement is named to the authority. Within the authority's deadline.",
       request: { params: DocumentParams, ...jsonBody(InvalidateFiscalDocument) },
       responses: { 200: json(FiscalDocumentDetail, 'The document'), ...errorResponses },
     }),
