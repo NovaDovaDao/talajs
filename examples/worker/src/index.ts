@@ -113,6 +113,9 @@ const tala = createTalaApp<AppEnv>({
   // Domain events go to a queue; the `queue` handler below processes them.
   events: { queue: (env) => env.TALA_EVENTS },
   images,
+  // Where customers download their tax documents. It's on printed receipts: keep this address for
+  // good, and outside Cloudflare Access. Without it, a link read on OPERATOR_HOST would point there.
+  documents: { url: (env) => `${env.PUBLIC_ORIGIN}/tala/v1/public/documents` },
   // Shop customers sign in with a code by email (logged to the console without Resend).
   shopAccounts: { mailer: (env) => mailer(env, env.RECEIPTS_FROM) },
 })

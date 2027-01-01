@@ -33,6 +33,17 @@ export function newPairingCode(): string {
 /** Normalise what a person typed: case, spaces and dashes don't matter. */
 export const normalisePairingCode = (code: string) => code.toUpperCase().replace(/[\s-]/g, '')
 
+/**
+ * The link to a sale's tax document: 16 random bytes, as 32 hexadecimal digits. Cloudflare redacts a
+ * part of a URL with that many digits in Worker logs; base64url would not always match.
+ */
+export function newDocumentToken(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+export const isDocumentToken = (value: string) => /^[0-9a-f]{32}$/.test(value)
+
 /** Invitation tokens: 32 random bytes, base64url, with a recognisable prefix. */
 export const INVITATION_TOKEN_PREFIX = 'tala_i_'
 

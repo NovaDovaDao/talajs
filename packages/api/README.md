@@ -200,6 +200,36 @@ createTalaApp<Env>({ db, auth, checkout: { url: (env) => env.CHECKOUT_ORIGIN } }
 
 `checkoutToken` is still there for clients that build the link themselves.
 
+## The customer's tax document page
+
+A customer who gives no email downloads the tax document of a sale from a page of the API, `GET /v1/public/documents/{token}`, with no sign-in. Each sale that gets a tax document gets its own link, `documentPage.url` on the order, and the register shows it as the first QR code of the receipt. The page is plain HTML in Spanish and English, with no script. It says the state of the document, and gives the PDF and the JSON (`…/pdf`, `…/json`) once the tax authority stamped it. It says nothing about the customer, the items or the amounts: those are only in the files.
+
+```ts
+createTalaApp<Env>({
+  db,
+  auth,
+  fiscal,
+  documents: { url: (env) => `${env.PUBLIC_ORIGIN}/tala/v1/public/documents` },
+})
+```
+
+**Whoever has the link has the document.** It's random (128 bits) and has no end date, because the document must always be available. `POST /orders/{id}/document-link` (managers) replaces it, and the old one stops at once. It also makes the first link of a sale from before the page. The token is only in `documentPage`: keep it out of your own logs and exports.
+
+What the operator must do:
+
+- **One permanent HTTPS address.** It's printed on receipts, so a host that changes breaks them. All businesses of the deployment share it. Set `documents.url` when the API answers on more than one host: without it, the link has the host of the request. After a business closes, its page must stay for at least 60 business days (El Salvador).
+- **Outside Cloudflare Access,** and outside anything else that asks for a sign-in.
+- **Logs.** Tala never logs the token, but Workers Logs record the URL of each request. Cloudflare redacts a part with 32 hexadecimal digits, and calls that a heuristic. To keep URLs out of them, turn invocation logs off in `wrangler.jsonc`; your own `console` lines stay:
+
+  ```jsonc
+  "observability": { "enabled": true, "logs": { "invocation_logs": false } }
+  ```
+
+  Look at what else records URLs: Logpush, the zone's analytics, and any proxy or log service in front of the Worker. Tala can't change those.
+- **Traffic:** 60 pages and 30 files a minute for each IP address, counted in the database.
+
+**Your own fiscal adapter:** set `language`, and check two methods. `attachments` must work from the document alone: for the page, `account.secrets()` rejects and there's no session. The lines of `receipt` are public, so they can't name the customer.
+
 ## Terminals and offline sync
 
 Registers pair with a one-time code and then use their own token (`tala_t_…`), which is checked before your auth adapters. They push offline sales to `/sync/push` and pull catalog changes from `/sync/pull`. Conflicts and anything odd land in the review queue (`/review-items`). The protocol is in [`docs/sync-protocol.md`](../../docs/sync-protocol.md).

@@ -389,6 +389,10 @@ Verified, in `examples/worker/test/spike-db.test.ts` (inside workerd, through a 
     - A document belongs to the environment that issued it, and is sent, changed, counted and exported only there. One module holds the rule, for every path and every adapter.
     - The change to production closes waiting test documents (new final status `CLOSED`) instead of sending or deleting them. The change back to test is refused while production documents wait.
     - Each environment has its own numbers. Production keeps the counters it has; a business that only tested starts production at 1.
+28. **A page where customers download their tax document (2026-12-31).** Design: [`docs/design/dte.md`](design/dte.md), "The customer's page".
+    - Each sale with a tax document gets a private link: a random token on the order, with no end date. A manager can replace it; the old one is then unknown.
+    - The API serves the page as HTML without script, so every deployment gets it with the upgrade. Personal data is only in the PDF and the JSON.
+    - The receipt shows two codes: the page first, the authority's lookup second. The stamp says "Pendiente" at the sale, and the page shows it later.
 11. **MCP server for merchants (2026-11-29).** A new, optional `@talajs/mcp` lets people manage their business from Claude (custom connectors) and other MCP clients, as themselves. Design: [`docs/design/mcp.md`](design/mcp.md).
     - **Sign-in:** OAuth 2.1 through `@talajs/auth`, on `@better-auth/oauth-provider`. No API keys.
     - **Scope of a connection:** each one is bound to one business and to the person's current role. Tools call the REST API in-process as the person, so there's no second permission system.
@@ -679,6 +683,12 @@ Things only the maintainer can do. Updated at each milestone; tick them off here
 - [ ] Hacienda asks for infrastructure in jurisdictions with extradition and legal-assistance treaties with El Salvador: check the database's region.
 - [ ] `@talajs/dte-sv` is a new package: first publish by hand, then its trusted publisher (RELEASING.md, "Adding a package").
 - [ ] Rotate the npm token in `~/.npmrc`: it was printed into a Claude session on 2026-12-03.
+
+**The customer's tax document page (§7.28)**
+- [ ] `tala-db migrate` (migration `0028`), then deploy.
+- [ ] Set `documents.url` in `createTalaApp` (the example worker does) to one permanent HTTPS address, outside Cloudflare Access. It goes on receipts.
+- [ ] Look at the log settings: turn `invocation_logs` off if Workers Logs are on, and check Logpush and anything else that records URLs (`packages/api/README.md`, "The customer's tax document page").
+- [ ] Scan both codes of a receipt with an iPhone and an Android phone.
 
 **Test and production tax documents (§7.27)**
 - [ ] In this order: `tala-db migrate` (migration `0027`), deploy, and only then change an account to production. The release before can't read a closed document.

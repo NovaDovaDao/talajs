@@ -659,6 +659,10 @@ model Order {
   statusToken      String?           @unique @map("status_token")
   /// The status page's whole link, for emails sent from the queue.
   statusUrl        String?           @map("status_url")
+  /// The token of the page where the customer downloads the sale's tax document: 32 random
+  /// hexadecimal digits. Whoever has it has the document, so it stays out of logs, lists, events
+  /// and exports. Null without a tax document, and for sales from before the page.
+  documentToken    String?           @unique @map("document_token")
   /// When the "your payment didn't go through" email went out.
   remindedAt       DateTime?         @map("reminded_at") @db.Timestamptz(3)
   /// Where the tab is (docs/design/tables.md). A table can have several.

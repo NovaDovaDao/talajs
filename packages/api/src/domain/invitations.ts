@@ -8,6 +8,7 @@ import {
 import type { TalaDb } from '@talajs/db'
 import type { Mailer } from '../email/types.js'
 import { conflict, HttpError, notFound } from '../errors.js'
+import { escapeHtml } from '../lib/html.js'
 import { toPage, withCursor } from '../lib/pagination.js'
 import { newInvitationToken, sha256Hex } from '../lib/secrets.js'
 import type { Identity, TenantContext } from '../types.js'
@@ -351,12 +352,6 @@ export async function hasPendingInvitation(db: TalaDb, email: string) {
   })
   return row !== null
 }
-
-const escapeHtml = (s: string) =>
-  s.replace(
-    /[&<>"']/g,
-    (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch] ?? ch,
-  )
 
 /** A plain invitation email. Pass `invitations.render` to brand it. */
 export function renderInvitation(data: InvitationEmailData) {

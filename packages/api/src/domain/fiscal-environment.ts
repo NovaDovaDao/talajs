@@ -4,6 +4,7 @@ import type {
   AdjustmentRequest,
   FiscalAccountContext,
   FiscalAdapter,
+  FiscalAttachment,
   FiscalSale,
   InvalidationRequest,
   IssueContext,
@@ -135,6 +136,29 @@ export function authorityFor(adapter: FiscalAdapter, account: FiscalAccountConte
       return exporter.run(docs, month, account)
     },
   }
+}
+
+const noSecrets = () =>
+  Promise.reject(new FiscalError("The customer's copy is made without the account's secrets"))
+
+/**
+ * The customer's copy of a stored document: for reading, in the document's own environment, also
+ * when the account is in the other one. The adapter gets no secrets and no session, so a public
+ * request can't sign or sign in. Nothing without a signature and a stamp.
+ */
+export async function customerCopy(
+  adapter: FiscalAdapter,
+  account: Pick<FiscalAccountContext, 'tenantId' | 'config'>,
+  row: StoredRow,
+): Promise<FiscalAttachment[]> {
+  if (!adapter.attachments || !row.signed || !row.stamp) return []
+  return adapter.attachments(stored(row), {
+    tenantId: account.tenantId,
+    config: account.config,
+    production: row.production,
+    secrets: noSecrets,
+    session: { get: async () => null, set: noSecrets },
+  })
 }
 
 // ── the account's lock ──────────────────────────────────────────────────────

@@ -1,9 +1,9 @@
 import type { Order } from '@talajs/contracts'
-import { lineDiscountLabel } from '@talajs/contracts'
+import { DOCUMENT_TEXT, documentLanguage, lineDiscountLabel } from '@talajs/contracts'
 import { Button } from '@talajs/ui/components/button'
 import { QrCode } from '@talajs/ui/components/qr-code'
 import { CheckCircle2 } from 'lucide-react'
-import { Fragment, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { money } from '../money'
 import { Panel } from './panel'
 
@@ -110,24 +110,93 @@ export function ReceiptSheet({
             {order.customer.loyaltyPoints} points now
           </p>
         )}
-        {order.fiscal && (
-          <div className="flex flex-col items-center gap-2 border-t pt-3 text-xs" data-fiscal>
-            <span className="font-medium">{order.fiscal.label}</span>
-            <dl className="grid w-full grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
-              {(order.fiscal.receipt.length
-                ? order.fiscal.receipt
-                : [{ label: 'Number', value: order.fiscal.number ?? order.fiscal.externalId }]
-              ).map((l) => (
-                <Fragment key={l.label}>
-                  <dt className="text-muted-foreground">{l.label}</dt>
-                  <dd className="text-right break-all">{l.value}</dd>
-                </Fragment>
-              ))}
-            </dl>
-            {order.fiscal.qrUrl && <QrCode value={order.fiscal.qrUrl} size={128} />}
-          </div>
-        )}
+        <TaxReceipt order={order} />
       </div>
     </Panel>
+  )
+}
+
+/** A code under what it's for: in the document's language, then in English. */
+function Code({
+  url,
+  size,
+  language,
+  caption,
+  hint,
+}: {
+  url: string
+  size: number | string
+  language: string
+  caption: string[]
+  hint?: string[]
+}) {
+  const lines = (texts: string[], style: string) =>
+    texts.map((text, i) => (
+      <span key={text} lang={i === 0 ? language : 'en'} className={i === 0 ? style : undefined}>
+        {text}
+      </span>
+    ))
+  return (
+    <div className="flex w-full flex-col items-center gap-0.5 text-center">
+      {lines(caption, 'font-medium')}
+      <div className="py-1">
+        <QrCode value={url} size={size} label={caption.join(' · ')} />
+      </div>
+      {hint && lines(hint, '')}
+    </div>
+  )
+}
+
+/**
+ * The sale's tax document. Two codes that must not be confused: first and larger, the page where
+ * the customer downloads it; after the document's lines, so a camera sees one at a time, the
+ * authority's own lookup. It fits the 48 mm that a 58 mm printer prints (181 px).
+ */
+export function TaxReceipt({ order }: { order: Order }) {
+  const { fiscal, documentPage } = order
+  if (!fiscal) return null
+  const language = documentLanguage(documentPage?.language) ?? 'en'
+  const own = DOCUMENT_TEXT[language]
+  const { en } = DOCUMENT_TEXT
+  const both = (text: string, english: string) => (language === 'en' ? [english] : [text, english])
+  return (
+    <div className="@container w-full border-t pt-3 text-xs" data-fiscal>
+      <div className="flex flex-col items-center gap-6">
+        <span className="text-center font-medium" lang={documentPage?.language}>
+          {fiscal.label}
+        </span>
+        {documentPage && (
+          <Code
+            url={documentPage.url}
+            size="clamp(144px, 79cqw, 160px)"
+            language={language}
+            caption={both(own.pageCaption, en.pageCaption)}
+            hint={both(own.pageHint, en.pageHint)}
+          />
+        )}
+        <dl
+          className="grid w-full grid-cols-1 gap-x-3 @min-[16rem]:grid-cols-[auto_1fr] @min-[16rem]:gap-y-0.5"
+          lang={documentPage?.language}
+        >
+          {(fiscal.receipt.length
+            ? fiscal.receipt
+            : [{ label: 'Number', value: fiscal.number ?? fiscal.externalId }]
+          ).map((l) => (
+            <div key={l.label} className="contents">
+              <dt className="text-muted-foreground">{l.label}</dt>
+              <dd className="break-all @max-[16rem]:mb-1 @min-[16rem]:text-right">{l.value}</dd>
+            </div>
+          ))}
+        </dl>
+        {fiscal.qrUrl && (
+          <Code
+            url={fiscal.qrUrl}
+            size={112}
+            language={language}
+            caption={both(own.lookupCaption, en.lookupCaption)}
+          />
+        )}
+      </div>
+    </div>
   )
 }

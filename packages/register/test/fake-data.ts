@@ -371,6 +371,7 @@ export function fakeData(
         refunds: [],
         discounts: [],
         fiscal: null,
+        documentPage: null,
         customer: null,
         loyalty: null,
       } as unknown as Order
@@ -451,6 +452,10 @@ export function fakeData(
         completedAt: now(),
         taxProfileId: business ?? null,
         fiscal,
+        documentPage: fiscal && {
+          url: `https://pos.example.com/tala/v1/public/documents/${'0123456789abcdef'.repeat(2)}`,
+          language: 'es',
+        },
         loyalty,
         customer: person ? summary(person) : o.customer,
       } as Order)

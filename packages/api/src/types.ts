@@ -70,6 +70,8 @@ export interface TenantContext {
   imageBase?: string | undefined
   /** Where the customer's checkout page is served, without a trailing slash. */
   checkoutBase?: string | undefined
+  /** Where customers download their tax documents, without a trailing slash. */
+  documentBase?: string | undefined
 }
 
 export interface TalaVariables {

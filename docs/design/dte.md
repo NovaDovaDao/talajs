@@ -97,11 +97,22 @@ An account is in one environment at a time. A document belongs for good to the o
 - **Numbers:** each environment has its own counters. Before 0.23 they shared one. A test counter continues from it, and the first change to production without a production document moves it to test, so production starts at 1. When a production document exists, the counter stays with production: a production number never repeats.
 - **At the same time:** each transaction that creates or changes a document locks the account row first (`FOR SHARE`), and `PUT /fiscal` takes it `FOR UPDATE`. An answer is written only on a document that still has the status it was sent with, so a late answer never reopens a closed one.
 
+### The customer's page
+
+A customer who gives no email still has the right to the document. Hacienda permits a secure download page, by link or QR code (Normativa 2.0, rule 11), and then wants more data on the receipt (annex I, rule 4). Plan: `openspec/changes/customer-document-page`.
+
+- **The link** is a random token on the order (`order.document_token`), made with the invoice in the same transaction. It's on the order because a reissue makes a new document, and the code on the receipt must keep working. It has no end date. **New link** writes over it, so an old link is the same as one that never was. Older sales have none until a manager makes it.
+- **The page** is HTML from the API, with no script (`/v1/public/documents/{token}`). It shows the newest accepted invoice, so a reissue in progress still shows the valid one. It has files only with a signature and a stamp. An invalidated document keeps its files, below a warning.
+- **The adapter gets no secrets.** `customerCopy`, next to `authorityFor`, is the only other way to give it a stored document: for reading, in the document's own environment, without credentials or a session.
+- **Privacy:** personal data is only in the files. Every answer, errors too, has headers against caches, search engines and referrers. Errors are logged by name and code only, because a database message can repeat the token.
+- **On the receipt,** the page's code is first and larger, then the document's lines, then the authority's code. The stamp says "Pendiente" at the sale, and the page shows it later (the owner's decision, 2026-12-31).
+- **Not yet:** files of invalidations, credit and debit notes, and the link in the emailed receipt.
+
 **At checkout:** a **Business invoice** choice on the payment screen picks or adds a customer's tax details; without it, the sale gets a consumer invoice with no buyer details. An email, if the customer offers one, gets the PDF and JSON.
 
 **In the admin:**
 - **Settings → Tax documents:** connect (test or production), upload the certificate, issuer details, responsible person, codes, **Check connection**.
-- **Order page:** the document, status, stamp and QR; Resend, Reissue, Invalidate; deadlines.
+- **Order page:** the document, status, stamp and QR; Resend, Reissue, Invalidate; deadlines; the customer's page, with **New link**.
 - **Tax documents:** list by status and type; **sales books** export by month.
 - **Review queue:** rejections, contingency deadlines.
 - **Customers:** tax details.
@@ -154,3 +165,4 @@ The secrets go into the admin settings, encrypted; I never need to see them. Unt
 3. Rejections and contingency deadlines go to the review queue.
 4. Partial refunds on a `03` warn until credit notes come.
 5. PDFs built in the Worker, emailed with the JSON when the customer gives an address.
+6. Without an address, the customer downloads both from a page, by the private link on the receipt.

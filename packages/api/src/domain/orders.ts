@@ -201,6 +201,8 @@ const discountSelect = {
 
 const orderSelect = {
   ...headerSelect,
+  // Only for `documentPage`: `loadOrder` takes it out of the result.
+  documentToken: true,
   discounts: {
     where: { removedAt: null },
     select: discountSelect,
@@ -228,6 +230,12 @@ const sumWhere = (rows: Money[], status: string) =>
 export const checkoutLink = (ctx: Pick<TenantContext, 'checkoutBase'>, token: string) =>
   `${ctx.checkoutBase ?? '/pay'}/${encodeURIComponent(token)}`
 
+/** The page where the customer downloads the sale's tax document, if it has one. */
+function documentPage(ctx: Pick<TenantContext, 'documentBase' | 'fiscal'>, token: string | null) {
+  if (!token || !ctx.fiscal || !ctx.documentBase) return null
+  return { url: `${ctx.documentBase}/${token}`, language: ctx.fiscal.language ?? 'en' }
+}
+
 /** Paid = successful payments − successful refunds. Balance due only applies to open orders. */
 function withBalance<
   O extends { status: string; totalMinor: number; payments: (Money & { refunds: Money[] })[] },
@@ -249,10 +257,11 @@ export async function loadOrder(
   const row = await tx.order.findUnique({ where: { id }, select: orderSelect })
   if (!row) throw notFound('Order')
   assertStoreAccess(ctx, row.storeId)
-  const { table, ...order } = withBalance(row)
+  const { table, documentToken, ...order } = withBalance(row)
   const allocated = allocate(row.lines, row.discounts)
   return {
     fiscal: row.status === 'COMPLETED' ? await orderDocument(ctx, tx, id) : null,
+    documentPage: documentPage(ctx, documentToken),
     ...(await orderLoyalty(tx, id, row.customerId)),
     ...order,
     tableName: table?.name ?? null,

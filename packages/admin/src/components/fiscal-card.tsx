@@ -6,8 +6,9 @@ import { Field, FieldLabel } from '@talajs/ui/components/field'
 import { Input } from '@talajs/ui/components/input'
 import { QrCode } from '@talajs/ui/components/qr-code'
 import { ToggleGroup, ToggleGroupItem } from '@talajs/ui/components/toggle-group'
-import { FileCheck2, RefreshCw, Replace } from 'lucide-react'
-import { useState } from 'react'
+import { Copy, FileCheck2, RefreshCw, Replace } from 'lucide-react'
+import { type ReactNode, useState } from 'react'
+import { toast } from 'sonner'
 import { Confirm } from '@/components/confirm'
 import { FormDialog } from '@/components/form-dialog'
 import { DownloadButton, RecordResultDialog } from '@/components/manual-send'
@@ -110,7 +111,15 @@ export function FiscalCard({ order }: { order: Order }) {
       api.post(tenant.path(`/fiscal-documents/${doc?.id}/invalidate`), note ? { note } : {}),
     { success: 'Invalidated' },
   )
-  if (!doc) return manager && order.status === 'COMPLETED' ? <History order={order} /> : null
+  // Every invoice is voided: the customer's link still works.
+  if (!doc) {
+    if (manager && order.status === 'COMPLETED') return <History order={order} />
+    return order.documentPage ? (
+      <Documents>
+        <CustomerPage order={order} />
+      </Documents>
+    ) : null
+  }
   const s = FISCAL_STATUS[doc.status]
   // Only in the document's own environment: the API refuses anything else.
   const changeable = manager && canChange(account, doc)
@@ -209,6 +218,7 @@ export function FiscalCard({ order }: { order: Order }) {
             )}
           </pre>
         )}
+        <CustomerPage order={order} />
         {manager && <History order={order} bare />}
       </CardContent>
     </Card>
@@ -285,14 +295,80 @@ function History({ order, bare = false }: { order: Order; bare?: boolean }) {
     )
   }
   return (
+    <Documents>
+      {list}
+      <CustomerPage order={order} />
+    </Documents>
+  )
+}
+
+/** The card of a sale without a current document. */
+function Documents({ children }: { children: ReactNode }) {
+  return (
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <FileCheck2 className="size-4" /> Tax documents
         </CardTitle>
       </CardHeader>
-      <CardContent>{list}</CardContent>
+      <CardContent className="flex flex-col gap-3 text-sm">{children}</CardContent>
     </Card>
+  )
+}
+
+/**
+ * The page where the customer downloads the document: its code again, and for managers a new link
+ * when the wrong person has the old one, or the first one of an older sale.
+ */
+function CustomerPage({ order }: { order: Order }) {
+  const manager = useTenant().can('MANAGER')
+  const page = order.documentPage
+  const replace = useAction(
+    (_: void, { api, tenant }) => api.post(tenant.path(`/orders/${order.id}/document-link`), {}),
+    { success: page ? 'New link ready' : 'Link ready' },
+  )
+  if (!page && !manager) return null
+  const button = (label: string, onClick?: () => void) => (
+    <Button size="sm" variant="ghost" disabled={replace.isPending} onClick={onClick}>
+      {label}
+    </Button>
+  )
+  return (
+    <section className="flex flex-col gap-2 border-t pt-3" aria-label="Customer's page">
+      <span className="font-medium">Customer's page</span>
+      <p className="text-muted-foreground">
+        {page
+          ? "The customer scans this code to download the document. It's also on the receipt."
+          : 'This sale has no link yet. Create one for a customer who asks for the document.'}
+      </p>
+      {page && <QrCode value={page.url} size={144} label="Code of the customer's page" />}
+      <div className="flex flex-wrap gap-2">
+        {page && (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() =>
+              navigator.clipboard?.writeText(page.url).then(() => toast.success('Link copied'))
+            }
+          >
+            <Copy /> Copy link
+          </Button>
+        )}
+        {manager &&
+          (page ? (
+            <Confirm
+              trigger={button('New link')}
+              title="Make a new link?"
+              description="The old link stops working, also on the customer's receipt. Give the customer the new one."
+              confirmLabel="New link"
+              destructive
+              onConfirm={() => replace.mutate()}
+            />
+          ) : (
+            button('Create link', () => replace.mutate())
+          ))}
+      </div>
+    </section>
   )
 }
 

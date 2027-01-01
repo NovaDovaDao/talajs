@@ -1,4 +1,5 @@
 import { createTranslator, type ShopLocalePack } from '@talajs/contracts'
+import { escapeHtml } from '../lib/html.js'
 import type { RenderedEmail } from './receipt.js'
 
 /** The emails an online order's customer gets (docs/design/online-ordering.md §5). */
@@ -29,12 +30,6 @@ export interface OnlineEmailData {
   /** The language the order was placed in (BCP 47), or null for English. */
   locale?: string | null
 }
-
-const escapeHtml = (s: string) =>
-  s.replace(
-    /[&<>"']/g,
-    (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch] ?? ch,
-  )
 
 export interface EmailLanguageOptions {
   /** Language packs (`@talajs/contracts/i18n`); English is built in. */

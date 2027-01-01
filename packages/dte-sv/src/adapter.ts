@@ -59,7 +59,7 @@ import {
 } from './documents.js'
 import { FORMS } from './forms.js'
 import { mockHacienda } from './mock.js'
-import { representation } from './pdf.js'
+import { modelName, representation, transmissionName } from './pdf.js'
 
 export const DTE_SV = 'dte-sv'
 
@@ -322,6 +322,8 @@ export function dteSv(options: DteSvOptions = {}): FiscalAdapter {
           fecEmi: string
           ambiente: Ambiente
           numeroControl: string
+          tipoModelo: number
+          tipoOperacion: number
         }
       }
     ).identificacion
@@ -333,6 +335,7 @@ export function dteSv(options: DteSvOptions = {}): FiscalAdapter {
   const adapter: FiscalAdapter = {
     id: DTE_SV,
     label: 'El Salvador DTE (Ministerio de Hacienda)',
+    language: 'es',
     kinds: DTE_KINDS,
     adjustmentKinds: ADJUSTMENT_KINDS,
     adjustable: ['sv:03'],
@@ -909,8 +912,10 @@ export function dteSv(options: DteSvOptions = {}): FiscalAdapter {
     receipt(doc) {
       const id = identity(doc)
       const { date, time } = salvadorDateTime(doc.issuedAt)
+      const { emisor } = doc.document as { emisor: { nombre: string; nit: string } }
+      // An invalidated document keeps its stamp: the customer's page still shows it.
       const status =
-        doc.status === 'ACCEPTED'
+        doc.status === 'ACCEPTED' || doc.status === 'VOIDED'
           ? (doc.stamp ?? '')
           : doc.status === 'CONTINGENCY'
             ? 'Pendiente (contingencia)'
@@ -920,10 +925,16 @@ export function dteSv(options: DteSvOptions = {}): FiscalAdapter {
                 ? 'Cerrado (prueba)'
                 : 'Pendiente'
       return {
+        // What Hacienda wants next to the code of a download page (Normativa 2.0, annex I, rule 4),
+        // in the words of the PDF. Public: nothing about the buyer.
         lines: [
+          { label: 'Emisor', value: emisor.nombre },
+          { label: 'NIT del emisor', value: emisor.nit },
           { label: 'Número de control', value: id.numeroControl },
           { label: 'Código de generación', value: id.codigoGeneracion },
           { label: 'Sello de recepción', value: status },
+          { label: 'Modelo de facturación', value: modelName(id.tipoModelo) },
+          { label: 'Tipo de transmisión', value: transmissionName(id.tipoOperacion) },
           { label: 'Fecha y hora', value: `${date} ${time}` },
         ],
         qrUrl: lookupUrl(id.ambiente, id.codigoGeneracion, doc.issuedAt),

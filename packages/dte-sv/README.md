@@ -60,6 +60,15 @@ To change a sale's buyer afterwards (or turn a *factura* into a *comprobante*), 
 
 **Emailed receipts** carry the *representación gráfica* (a PDF with the QR code, control number, generation code and stamp) and the DTE as JSON (signed, with Hacienda's stamp), when the customer gave an email.
 
+**A customer without an email** scans the first QR code of the receipt: it opens a page where they download the same PDF and JSON, with no sign-in (Normativa 2.0, rule 11; see [the customer's page](../api#the-customers-tax-document-page) for what the operator must set). The receipt has two codes, one below the other:
+
+| | First, larger | Second |
+|---|---|---|
+| Opens | The customer's page | Hacienda's public lookup |
+| For | Getting the PDF and the JSON | Checking that Hacienda has the document |
+
+Between them are the data that Hacienda asks for next to a download code: issuer, NIT, control number, generation code, stamp, model, type of transmission, date and time. At the sale the stamp says *Pendiente*, because the document is sent in the background; the page shows it some seconds later. If the wrong person has the link, a manager makes a **New link** on the order page, and the old one stops.
+
 **Monthly reports:** Settings → Tax documents → Exports downloads the F-07 annexes for a month, in Hacienda's layout (*Manual de usuario para carga de archivo de los anexos de la declaración F-07*, v14): sales to taxpayers (annex 1: *comprobantes*, *notas de crédito* and *de débito*), sales to consumers (annex 2: *facturas* by day), and voided documents. Set the Renta codes (columns R/S and U/V) under the account's settings. Check the totals against the orders list for the same days before uploading.
 
 **The test stage:** set **Sending** to *by hand* to sign documents without sending them: download each (or all) from **To send**, send them to Hacienda yourself, and record the answer (paste Hacienda's JSON). Progress toward Hacienda's minimums shows on the same page, and **Simulate outage** (test environment only) practises contingency: documents issued during it are reported and sent once it ends.
@@ -78,5 +87,5 @@ Until then the sale is in the F-07 export twice.
 
 **Notes:**
 - **Tax rates:** lines must be IVA 13% or exempt (0%). Set the store's prices to include tax.
-- **Not yet:** export (`11`) and *sujeto excluido* (`14`) invoices, and the document on printed receipts (with the print station).
+- **Not yet:** export (`11`) and *sujeto excluido* (`14`) invoices, printed receipts (with the print station: today the customer scans the codes on the screen), and the files of invalidations and of credit and debit notes on the customer's page.
 - Hacienda asks that the infrastructure run in jurisdictions with extradition and mutual legal assistance treaties with El Salvador; check your database's region.

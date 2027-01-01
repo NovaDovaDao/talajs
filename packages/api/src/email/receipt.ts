@@ -1,4 +1,5 @@
 import { formatMoney } from '@talajs/contracts'
+import { escapeHtml } from '../lib/html.js'
 
 export interface ReceiptData {
   tenantName: string
@@ -43,12 +44,6 @@ export interface RenderedEmail {
   html: string
   text: string
 }
-
-const escapeHtml = (s: string) =>
-  s.replace(
-    /[&<>"']/g,
-    (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch] ?? ch,
-  )
 
 /** A plain, dependency-free receipt. Pass your own `render` to `createTalaConsumer` to brand it. */
 export function renderReceipt({

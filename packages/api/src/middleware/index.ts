@@ -129,17 +129,21 @@ export function paymentServices<E>(options: PaymentServices<E>, env: E) {
   }
 }
 
+/** Where this API is mounted, worked out from a request to it: `https://host/tala`. */
+function mountOf(requestUrl: string) {
+  const url = new URL(requestUrl)
+  return url.origin + url.pathname.slice(0, Math.max(0, url.pathname.indexOf('/v1/')))
+}
+
 /**
  * The image storage, and the public URL pictures are served under: `publicUrl` if set, otherwise
  * this API's own `/v1/public/images`, worked out from the request so any mount path works.
  */
 export function imageServices<E>(images: ImageOptions<E> | undefined, env: E, requestUrl: string) {
   if (!images) return {}
-  const url = new URL(requestUrl)
-  const mount = url.pathname.slice(0, Math.max(0, url.pathname.indexOf('/v1/')))
   const base = images.publicUrl
     ? resolveConfig(images.publicUrl, env).replace(/\/+$/, '')
-    : `${url.origin}${mount}/v1/public/images`
+    : `${mountOf(requestUrl)}/v1/public/images`
   return { imageStorage: resolveConfig(images.storage, env), imageBase: base }
 }
 
@@ -158,16 +162,33 @@ export function checkoutBase<E>(
   return new URL(configured, requestUrl).href.replace(/\/+$/, '')
 }
 
+export interface DocumentOptions<E> {
+  /** A full URL, or a path on the API's host. Default: this API's own `/v1/public/documents`. */
+  url?: Configurable<string, E>
+}
+
+/** Where customers download their tax documents, as a full URL without a trailing slash. */
+export function documentBase<E>(
+  documents: DocumentOptions<E> | undefined,
+  env: E,
+  requestUrl: string,
+) {
+  if (!documents?.url) return `${mountOf(requestUrl)}/v1/public/documents`
+  return new URL(resolveConfig(documents.url, env), requestUrl).href.replace(/\/+$/, '')
+}
+
 export function tenantMiddleware<E>(
   options: PaymentServices<E> = {},
   images?: ImageOptions<E>,
   checkout?: CheckoutOptions<E>,
+  documents?: DocumentOptions<E>,
 ) {
   return createMiddleware<TalaEnv<E>>(async (c, next) => {
     const services = {
       ...paymentServices(options, c.env),
       ...imageServices(images, c.env, c.req.url),
       checkoutBase: checkoutBase(checkout, c.env, c.req.url),
+      documentBase: documentBase(documents, c.env, c.req.url),
     }
     const parsed = Id.safeParse(c.req.param('tenantId'))
     if (!parsed.success) throw notFound('Tenant')

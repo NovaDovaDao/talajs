@@ -16,12 +16,14 @@ import { menuChanged } from './lib/menu-cache.js'
 import {
   authenticate,
   type CheckoutOptions,
+  type DocumentOptions,
   dbMiddleware,
   tenantMiddleware,
 } from './middleware/index.js'
 import type { PaymentAdapter } from './payments.js'
 import { registerCatalogRoutes } from './routes/catalog.js'
 import { registerCustomerRoutes } from './routes/customers.js'
+import { registerDocumentRoutes } from './routes/documents.js'
 import { registerFiscalRoutes } from './routes/fiscal.js'
 import { registerFloorRoutes } from './routes/floor.js'
 import { registerItemImageRoutes, registerPublicImageRoute } from './routes/images.js'
@@ -104,6 +106,14 @@ export interface TalaAppOptions<E> {
    */
   checkout?: CheckoutOptions<E>
   /**
+   * The public page where a customer downloads the tax document of a sale (`documentPage` on an
+   * order): `url` is its address for customers, e.g.
+   * `` (env) => `${env.PUBLIC_ORIGIN}/tala/v1/public/documents` ``. The default is this API's own
+   * `/v1/public/documents` on the host of the request, so set it when the API answers on more than
+   * one host. It's printed on receipts: keep it for good, on HTTPS, and outside Cloudflare Access.
+   */
+  documents?: DocumentOptions<E>
+  /**
    * Let shop customers sign in with a code sent by email, to see their orders and spend their
    * points online (docs/design/online-ordering-2.md). The receipts mailer can be reused.
    */
@@ -168,6 +178,8 @@ export function createTalaApp<E = unknown>(options: TalaAppOptions<E>) {
   // Pictures are public: storefronts and chat clients have no sign-in.
   app.use('/v1/public/images/*', dbMiddleware(options.db))
   registerPublicImageRoute(app, options.images)
+  // A customer's tax document, by the link on the receipt.
+  registerDocumentRoutes(app, { db: options.db, fiscal: options.fiscal })
   if (options.invitations) {
     app.on('GET', '/v1/invitations/:token{tala_i_[A-Za-z0-9_-]+}', dbMiddleware(options.db))
     registerInvitationPreviewRoute(app)
@@ -194,11 +206,11 @@ export function createTalaApp<E = unknown>(options: TalaAppOptions<E>) {
   )
   app.use(
     '/v1/tenants/:tenantId',
-    tenantMiddleware<E>(paymentOptions, options.images, options.checkout),
+    tenantMiddleware<E>(paymentOptions, options.images, options.checkout, options.documents),
   )
   app.use(
     '/v1/tenants/:tenantId/*',
-    tenantMiddleware<E>(paymentOptions, options.images, options.checkout),
+    tenantMiddleware<E>(paymentOptions, options.images, options.checkout, options.documents),
   )
   // Any change to a business may change its shop menu, which is cached for a few seconds.
   const menuChanges = createMiddleware<TalaEnv<E>>(async (c, next) => {

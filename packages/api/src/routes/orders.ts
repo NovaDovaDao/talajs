@@ -19,6 +19,7 @@ import {
   VoidRequest,
 } from '@talajs/contracts'
 import { z } from 'zod'
+import { replaceDocumentLink } from '../domain/document-page.js'
 import * as orderList from '../domain/order-list.js'
 import { EXPORT_LIMIT } from '../domain/order-list.js'
 import * as orders from '../domain/orders.js'
@@ -217,6 +218,23 @@ export function registerOrderRoutes<E>(app: TalaApp<E>) {
       requireRole(c, 'STAFF')
       const { id } = c.req.valid('param')
       return send(c, Order, await orders.completeOrder(tenantOf(c), id, c.req.valid('json')))
+    },
+  )
+
+  app.openapi(
+    createRoute({
+      method: 'post',
+      path: `${orderPath}/document-link`,
+      tags,
+      summary: "Make a new link to the sale's tax document",
+      description:
+        "Managers only. `documentPage` gets a new address and the old one stops working, also on the customer's receipt: for a link that the wrong person has. It also makes the first link of a sale from before the page. 409 when the sale has no tax document.",
+      request: { params: TenantResourceParams },
+      responses: { 200: json(Order, 'The order with its new link'), ...errorResponses },
+    }),
+    async (c) => {
+      requireRole(c, 'MANAGER')
+      return send(c, Order, await replaceDocumentLink(tenantOf(c), c.req.valid('param').id))
     },
   )
 

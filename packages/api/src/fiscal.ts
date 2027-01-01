@@ -26,6 +26,11 @@ export interface FiscalAdapter {
   readonly id: string
   /** Shown in the admin, e.g. "El Salvador DTE (Ministerio de Hacienda)". */
   readonly label: string
+  /**
+   * The language of the authority's documents and of the `receipt` labels (BCP 47, e.g. `"es"`). The
+   * customer's page and the receipt use it first, where Tala has their texts. Default: English.
+   */
+  readonly language?: string
   /** Document kinds this adapter issues, by kind, with their names, e.g. `{ "sv:01": "Factura" }`. */
   readonly kinds: Readonly<Record<string, string>>
   /**
@@ -92,8 +97,13 @@ export interface FiscalAdapter {
    */
   downloads?(document: StoredDocument): FiscalFile[]
   /**
-   * Files the customer gets with an emailed receipt, e.g. the document's printable PDF and its
-   * signed JSON. Called once the document is accepted (or issued in contingency).
+   * Files the customer gets, with an emailed receipt or from the document's page, e.g. its
+   * printable PDF and its signed JSON. Called once the document is accepted (or, for the email,
+   * issued in contingency).
+   *
+   * It must work from the document alone, without secrets: on the page nobody is signed in, so
+   * `account.secrets()` rejects and there is no session. There, `account.production` is the
+   * document's own environment.
    */
   attachments?(document: StoredDocument, account: FiscalAccountContext): Promise<FiscalAttachment[]>
   /**
@@ -118,7 +128,10 @@ export interface FiscalAdapter {
   ): Promise<{ event: IssuedDocument; transmission: Transmission }>
   /** The authority can't be reached: work offline, report later. */
   contingency?: ContingencyAdapter
-  /** What a receipt shows for the document: labelled lines, and the QR code's link. */
+  /**
+   * What a receipt shows for the document: labelled lines, and the QR code's link. The document's
+   * public page shows them too, so never put the customer's data, the items or the amounts here.
+   */
   receipt(document: StoredDocument): {
     lines: { label: string; value: string }[]
     qrUrl: string | null
